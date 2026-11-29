@@ -165,6 +165,8 @@
   .alert-warning { @apply border-warning/50 bg-warning-tint text-warning-text; }
   .alert-warning .alert-description { @apply text-warning-text; }
   .alert-info { @apply border-info/50 bg-info-tint text-info-text; }
+  .alert-success { @apply border-success/50 bg-success-tint text-success-text; }
+  .alert-success .alert-description { @apply text-success-text; }
   .alert-info .alert-description { @apply text-info-text; }
 
   /* Avatar */

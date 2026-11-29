@@ -2,7 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { ApiError, checkInAttendance, fetchClassSessions, type ClassSessionSummary } from '#lib/api.js';
-	import AttendanceCodeStep from '#lib/components/AttendanceCodeStep.svelte';
+	import AttendanceCodeStep, { type StepOutcome } from '#lib/components/AttendanceCodeStep.svelte';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
@@ -25,6 +25,13 @@
 	const EMPTY_DECK: DeckSnapshot = { ready: false, total: null, position: null, clicksTotal: null };
 	const UNPUBLISHED = '교수님이 슬라이드를 비공개로 바꿨습니다. 교수 화면을 따라갑니다.';
 	const CLOSE_GRACE_MS = 500; // 마감 시각이 지난 뒤 조금 기다려 다시 받는다(시계 차이)
+	// 출석 결과 안내(003 AC12, AC14, AC16). 서버 문구와 같다
+	const CHECKED_IN = '출석했습니다.';
+	const ALREADY = '이미 출석했습니다.';
+	const CLOSED_NOTICE = '출석 시간이 끝났습니다. 교수님께 수기 출석을 요청하세요.';
+	// 코드로 출석했는데 교수님이 결석으로 바꾼 뒤 다시 넣었다(서버는 already, absent). 스펙에 없는 문구(T008 노트, T021에서 정함)
+	const MARKED_ABSENT = '교수님이 이 회차를 결석으로 처리했습니다. 교수님께 수기 출석을 요청하세요.';
+	const NETWORK = '출석하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.';
 	let {
 		classroomId,
 		title,
@@ -181,8 +188,15 @@
 	// 출석코드 단계를 본다. 요청이 거절됐으면 코드를 다시 넣을 수 있다. 입장 흐름 끝(채팅 이용 안내 다음)이든 수업 화면에
 	// 있다가 창이 열렸든 같은 조건이다. 출석하거나 창이 닫히면 수업 화면으로 돌아간다(결과 안내는 T021)
 	const attendance = $derived(liveState?.attendance ?? null);
+	// 방금 코드로 출석했다. 서버의 다음 상태(attendance.mine, 다시 받기)가 올 때까지 단계를 닫아 두어 다시 누르지 않게 한다
+	let justCheckedIn = $state(false);
+	$effect(() => {
+		void attendance; // 새 출석 상태가 오면 서버를 따른다
+		untrack(() => (justCheckedIn = false));
+	});
 	const showStep = $derived(
-		!!attendance?.window?.open &&
+		!justCheckedIn &&
+			!!attendance?.window?.open &&
 			attendance.status === 'absent' &&
 			(attendance.request ?? 'none') !== 'pending' &&
 			attendance.request !== 'approved'
@@ -201,9 +215,13 @@
 			if (now) {
 				// 단계로 왔다. 처음 열 때(입장 흐름 끝, 새로 고침)는 제목으로 초점만, 수업 화면에서 바뀌었으면 알리기도 한다
 				if (before === false) announce('출석을 받고 있습니다. 출석코드를 입력하세요.');
+				attendanceNotice = null; // 새 창: 지난 결과 안내는 지운다
 				void tick().then(() => stepHeading?.focus());
 			} else if (before === true) {
-				// 단계를 떠났다(출석함, 창이 닫힘). 초점이 사라진 단계에 남지 않게 수업 제목으로 옮긴다
+				// 단계를 떠났다(출석함, 창이 닫힘). 결석인 채 창이 닫혔으면 AC14 안내를 남긴다(이미 다른 안내가 있으면 그대로)
+				if (attendance?.status === 'absent' && !attendance.window?.open && !attendanceNotice)
+					attendanceNotice = { tone: 'warning', text: CLOSED_NOTICE };
+				// 초점이 사라진 단계에 남지 않게 수업 제목으로 옮긴다
 				void tick().then(() => heading?.focus());
 			}
 		});
@@ -236,20 +254,56 @@
 		return key;
 	}
 
-	async function checkIn(code: string): Promise<string | null> {
+	// 단계가 사라진 뒤에도 수업 화면에 남는 결과 안내. 회차가 바뀌면 지운다
+	let attendanceNotice = $state<{ tone: 'success' | 'info' | 'warning'; text: string } | null>(null);
+	let noticeSession: number | null = null;
+	$effect(() => {
+		const id = liveState?.session.id ?? null;
+		if (id !== noticeSession) {
+			noticeSession = id;
+			untrack(() => (attendanceNotice = null));
+		}
+	});
+	// 안내가 지금 상태와 맞지 않게 되면 지운다(리뷰): 출석 안내 뒤 교수님이 결석으로 바꿈, 마감 안내 뒤 출석·요청함
+	$effect(() => {
+		const done = attended;
+		const asked = attendance?.request === 'pending';
+		untrack(() => {
+			const n = attendanceNotice;
+			if (!n) return;
+			if (n.tone !== 'warning' && !done && !justCheckedIn) attendanceNotice = null;
+			else if (n.tone === 'warning' && (done || asked)) attendanceNotice = null;
+		});
+	});
+	// 출석 완료 배지(AC12, AC19): 코드 출석이나 수기 출석. 요청이 남아 있어도 출석이 먼저다(T010 노트)
+	const attended = $derived(attendance?.status === 'present' || attendance?.status === 'manual');
+
+	async function checkIn(code: string): Promise<StepOutcome | null> {
 		const sessionId = liveState?.session.id;
 		if (sessionId == null) return null;
 		const key = keyFor(code);
 		try {
-			await checkInAttendance(classroomId, sessionId, code, key);
+			const res = await checkInAttendance(classroomId, sessionId, code, key);
 			pressKey = null;
+			if (res.already && res.status === 'absent') return { message: MARKED_ABSENT, clear: true };
+			attendanceNotice = res.already ? { tone: 'info', text: ALREADY } : { tone: 'success', text: CHECKED_IN };
+			justCheckedIn = true;
 			classLive?.reload(); // 출석 상태를 확인한다(보통은 attendance.mine이 먼저 와서 수업 화면으로 바뀐다)
 			return null;
 		} catch (e) {
-			if (!(e instanceof ApiError)) return '출석하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.';
+			if (!(e instanceof ApiError)) return { message: NETWORK }; // 숫자를 남겨 같은 누름으로 다시 보낸다
 			pressKey = null;
-			if (e.status === 409) classLive?.reload(); // 마감됐거나 수업이 끝났다. 화면을 지금 상태로 맞춘다
-			return e.message;
+			if (e.status === 409) {
+				// 마감됐거나 수업이 끝났다(AC14). 안내를 남기고 화면을 지금 상태로 맞춘다
+				attendanceNotice = { tone: 'warning', text: e.message };
+				classLive?.reload();
+				return null; // 안내는 위의 알림 자리 하나에만 둔다(두 번 보이지 않게)
+			}
+			if (e.status === 429) {
+				const seconds = Number(e.data?.retry_after);
+				return { message: e.message, clear: true, lockSeconds: Number.isFinite(seconds) ? seconds : 60 };
+			}
+			return { message: e.message, clear: e.status === 422 };
 		}
 	}
 
@@ -449,6 +503,22 @@
 </div>
 <p role="status" data-class-status class="sr-only">{announcement}</p>
 
+<!-- 출석 결과 안내: 늘 있는 알림 자리. 출석코드 단계가 사라진 뒤 수업 화면 위에 남는다(AC12, AC14, AC16) -->
+<div role="status" data-attendance-notice class={attendanceNotice ? '' : 'sr-only'}>
+	{#if attendanceNotice}
+		<p
+			class="alert {attendanceNotice.tone === 'warning'
+				? 'alert-warning'
+				: attendanceNotice.tone === 'success'
+					? 'alert-success'
+					: 'alert-info'}"
+		>
+			<Icon name={attendanceNotice.tone === 'warning' ? 'warning-circle' : attendanceNotice.tone === 'success' ? 'check' : 'info-circle'} />
+			{attendanceNotice.text}
+		</p>
+	{/if}
+</div>
+
 {#if liveState && showStep}
 	{#key liveState.session.id}
 		<AttendanceCodeStep classroom={title} session={liveState.session.title} onSubmit={checkIn} bind:heading={stepHeading} />
@@ -481,7 +551,12 @@
 		<!-- 수업 정보 줄 -->
 		<div class="flex flex-col gap-0.5">
 			<h1 bind:this={heading} tabindex="-1" class="text-lg leading-tight font-bold break-all outline-none">{title}</h1>
-			<p class="text-sm">{liveState.session.title}</p>
+			<p class="flex flex-wrap items-center gap-2 text-sm">
+				{liveState.session.title}
+				{#if attended}
+					<span data-attendance-badge class="badge badge-success"><Icon name="check" />출석 완료</span>
+				{/if}
+			</p>
 			<p class="flex items-center gap-1 text-sm">
 				<Icon name="user" class="size-4" /><span class="text-muted-foreground">내 닉네임</span>
 				<span class="font-medium">{nickname}</span>

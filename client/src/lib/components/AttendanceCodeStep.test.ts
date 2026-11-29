@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import AttendanceCodeStep from './AttendanceCodeStep.svelte';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import AttendanceCodeStep, { type StepOutcome } from './AttendanceCodeStep.svelte';
 
 const GUIDE = '교실 화면의 숫자 6자리를 입력하세요. 15초마다 바뀌니 보이는 숫자를 바로 입력하세요.';
 
-function setup(onSubmit = vi.fn(async () => null as string | null)) {
+function setup(onSubmit = vi.fn(async (_code: string) => null as StepOutcome | null)) {
 	const view = render(AttendanceCodeStep, { classroom: '웹 프로그래밍 · 월수반', session: '3주차 1회차', onSubmit });
 	return { onSubmit, view };
 }
@@ -58,7 +58,7 @@ describe('출석코드 단계 (AC10)', () => {
 	});
 
 	it('보내는 동안에는 다시 보내지 않는다', async () => {
-		const onSubmit = vi.fn(() => new Promise<string | null>(() => {}));
+		const onSubmit = vi.fn(() => new Promise<StepOutcome | null>(() => {}));
 		setup(onSubmit);
 		await fireEvent.input(input(), { target: { value: '482913' } });
 		await fireEvent.click(submit());
@@ -68,7 +68,7 @@ describe('출석코드 단계 (AC10)', () => {
 	});
 
 	it('서버가 거절하면 그 안내를 입력 칸 아래에 보인다', async () => {
-		setup(vi.fn(async () => '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.'));
+		setup(vi.fn(async () => ({ message: '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.' })));
 		await fireEvent.input(input(), { target: { value: '000000' } });
 		await fireEvent.click(submit());
 		const error = await screen.findByText('코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.');
@@ -77,7 +77,7 @@ describe('출석코드 단계 (AC10)', () => {
 	});
 
 	it('다시 입력하면 지난 안내를 지운다', async () => {
-		setup(vi.fn(async () => '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.'));
+		setup(vi.fn(async () => ({ message: '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.' })));
 		await fireEvent.input(input(), { target: { value: '000000' } });
 		await fireEvent.click(submit());
 		await screen.findByText('코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.');
@@ -94,7 +94,7 @@ describe('출석코드 단계 (AC10)', () => {
 
 describe('검증에서 더한 경우', () => {
 	it('거절되거나 6자리가 아니면 입력 칸으로 초점을 돌린다', async () => {
-		setup(vi.fn(async () => '코드가 맞지 않습니다.'));
+		setup(vi.fn(async () => ({ message: '코드가 맞지 않습니다.' })));
 		await fireEvent.input(input(), { target: { value: '12' } });
 		await fireEvent.click(submit());
 		expect(document.activeElement).toBe(input());
@@ -110,5 +110,119 @@ describe('검증에서 더한 경우', () => {
 		await fireEvent.input(input(), { target: { value: '123' } });
 		await fireEvent.input(input(), { target: { value: '123a' } });
 		expect(input().value).toBe('123');
+	});
+});
+
+describe('코드 입력 결과 (AC13, T021)', () => {
+	it('틀렸다고 하면 안내를 보이고 입력 칸을 비운다', async () => {
+		setup(
+			vi.fn(async () => ({ message: '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.', clear: true }))
+		);
+		await fireEvent.input(input(), { target: { value: '000000' } });
+		await fireEvent.click(submit());
+		await screen.findByText('코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.');
+		expect(input().value).toBe('');
+		expect(document.activeElement).toBe(input());
+	});
+
+	it('연결 실패처럼 비우라고 하지 않으면 숫자를 남긴다', async () => {
+		setup(vi.fn(async () => ({ message: '출석하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.' })));
+		await fireEvent.input(input(), { target: { value: '482913' } });
+		await fireEvent.click(submit());
+		await screen.findByText(/출석하지 못했습니다/);
+		expect(input().value).toBe('482913');
+	});
+
+	describe('막힘', () => {
+		beforeEach(() =>
+			vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] })
+		);
+		afterEach(() => vi.useRealTimers());
+
+		it('막히면 남은 초를 세며 보이고, 그동안 입력하거나 보낼 수 없다', async () => {
+			const { onSubmit } = setup(
+				vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (3초)', clear: true, lockSeconds: 3 }))
+			);
+			await fireEvent.input(input(), { target: { value: '000000' } });
+			await fireEvent.click(submit());
+			expect(await screen.findByText('잠시 뒤에 다시 입력해 주세요. (3초)')).toBeTruthy();
+			expect(input().disabled).toBe(true);
+			expect(submit().getAttribute('aria-disabled')).toBe('true');
+			await act(() => vi.advanceTimersByTimeAsync(1_000));
+			expect(screen.getByText('잠시 뒤에 다시 입력해 주세요. (2초)')).toBeTruthy();
+			await fireEvent.submit(input().form!);
+			expect(onSubmit).toHaveBeenCalledTimes(1);
+			await act(() => vi.advanceTimersByTimeAsync(2_000));
+			expect(screen.queryByText(/잠시 뒤에 다시 입력해 주세요/)).toBeNull();
+			expect(input().disabled).toBe(false);
+			expect(document.activeElement).toBe(input()); // 풀리면 바로 입력할 수 있게
+		});
+
+		it('남은 초는 화면 낭독기가 매초 읽지 않는다(처음 한 번만 알린다)', async () => {
+			setup(vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (3초)', clear: true, lockSeconds: 3 })));
+			await fireEvent.input(input(), { target: { value: '000000' } });
+			await fireEvent.click(submit());
+			const alert = document.querySelector('[role="alert"]') as HTMLElement;
+			expect(alert.textContent).toContain('잠시 뒤에 다시 입력해 주세요.');
+			await act(() => vi.advanceTimersByTimeAsync(1_000));
+			expect(alert.textContent).not.toContain('(2초)'); // 알림 자리의 글은 그대로, 세는 숫자는 알림 밖에
+			expect(screen.getByText('잠시 뒤에 다시 입력해 주세요. (2초)').closest('[role="alert"]')).toBeNull();
+		});
+	});
+});
+
+describe('막힘: 검증에서 더한 경우', () => {
+	beforeEach(() =>
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] })
+	);
+	afterEach(() => vi.useRealTimers());
+
+	it('알림 자리의 글은 막힌 동안 바뀌지 않고, 마지막 1초까지 막혀 있다', async () => {
+		setup(vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (3초)', clear: true, lockSeconds: 3 })));
+		await fireEvent.input(input(), { target: { value: '000000' } });
+		await fireEvent.click(submit());
+		const alert = document.querySelector('[role="alert"]') as HTMLElement;
+		const first = alert.textContent;
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(alert.textContent).toBe(first);
+		expect(screen.getByText('잠시 뒤에 다시 입력해 주세요. (1초)')).toBeTruthy();
+		expect(input().disabled).toBe(true);
+	});
+
+	it('0초 막힘은 막지 않는다', async () => {
+		setup(vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (0초)', clear: true, lockSeconds: 0 })));
+		await fireEvent.input(input(), { target: { value: '000000' } });
+		await fireEvent.click(submit());
+		await screen.findByText(/잠시 뒤에 다시 입력해 주세요/);
+		expect(input().disabled).toBe(false);
+	});
+
+	it('막힌 동안에는 비우지 않은 숫자가 있어도 보내지 않는다', async () => {
+		const { onSubmit } = setup(vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (3초)', lockSeconds: 3 })));
+		await fireEvent.input(input(), { target: { value: '000000' } });
+		await fireEvent.click(submit());
+		await screen.findByText('잠시 뒤에 다시 입력해 주세요. (3초)');
+		await fireEvent.submit(input().form!);
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+	});
+
+	it('입력 칸에서 Enter로 보냈다가 막히면 초점을 출석하기 버튼으로 옮긴다', async () => {
+		setup(vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (3초)', clear: true, lockSeconds: 3 })));
+		await fireEvent.input(input(), { target: { value: '000000' } });
+		input().focus();
+		await fireEvent.submit(input().form!);
+		await screen.findByText('잠시 뒤에 다시 입력해 주세요. (3초)');
+		await waitFor(() => expect(document.activeElement).toBe(submit()));
+	});
+
+	it('막힌 채 화면을 떠나도 남은 타이머가 아무것도 바꾸지 않는다', async () => {
+		const { view } = setup(
+			vi.fn(async () => ({ message: '잠시 뒤에 다시 입력해 주세요. (3초)', clear: true, lockSeconds: 3 }))
+		);
+		await fireEvent.input(input(), { target: { value: '000000' } });
+		await fireEvent.click(submit());
+		await screen.findByText('잠시 뒤에 다시 입력해 주세요. (3초)');
+		view.unmount();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
