@@ -16,7 +16,12 @@ afterEach(cleanup);
 
 describe('출석코드 단계 (AC10)', () => {
 	it('안내 문구, 6자리 입력 칸, 출석하기, 수기 출석 요청 안내가 있다', () => {
-		setup();
+		render(AttendanceCodeStep, {
+			classroom: '웹 프로그래밍 · 월수반',
+			session: '3주차 1회차',
+			onSubmit: vi.fn(async () => null),
+			onRequest: vi.fn()
+		});
 		expect(screen.getByRole('heading', { level: 1, name: '출석코드' })).toBeTruthy();
 		expect(screen.getByText(GUIDE)).toBeTruthy();
 		expect(input().getAttribute('inputmode')).toBe('numeric');
@@ -224,5 +229,21 @@ describe('막힘: 검증에서 더한 경우', () => {
 		await screen.findByText('잠시 뒤에 다시 입력해 주세요. (3초)');
 		view.unmount();
 		expect(vi.getTimerCount()).toBe(0);
+	});
+});
+
+describe('수기 출석 요청 안내 (T022)', () => {
+	it('요청할 수 있으면 안내와 수기 출석 요청 보내기가 있고, 누르면 그 버튼을 알린다', async () => {
+		const onRequest = vi.fn();
+		render(AttendanceCodeStep, { classroom: 'c', session: 's', onSubmit: vi.fn(async () => null), onRequest });
+		const button = screen.getByRole('button', { name: '수기 출석 요청 보내기' });
+		await fireEvent.click(button);
+		expect(onRequest).toHaveBeenCalledWith(button);
+	});
+
+	it('요청할 수 없으면(보냈음, 거절됨) 안내 카드가 없다', () => {
+		setup();
+		expect(screen.queryByRole('region', { name: '코드를 넣을 수 없나요?' })).toBeNull();
+		expect(document.body.textContent).not.toContain('수기 출석을 요청할 수 있습니다');
 	});
 });

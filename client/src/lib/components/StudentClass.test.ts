@@ -42,14 +42,16 @@ const api = vi.hoisted(() => ({
 	fetchClassSessions: vi.fn(),
 	fetchDeckNotes: vi.fn(),
 	fetchClassLive: vi.fn(),
-	checkInAttendance: vi.fn()
+	checkInAttendance: vi.fn(),
+	requestAttendance: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	fetchClassSessions: api.fetchClassSessions,
 	fetchDeckNotes: api.fetchDeckNotes,
 	fetchClassLive: api.fetchClassLive,
-	checkInAttendance: api.checkInAttendance
+	checkInAttendance: api.checkInAttendance,
+	requestAttendance: api.requestAttendance
 }));
 
 const prefetch = vi.hoisted(() => ({ prefetchDeck: vi.fn() }));
@@ -1766,5 +1768,231 @@ describe('출석 결과: 검증에서 더한 경우', () => {
 		expect(api.checkInAttendance).toHaveBeenCalledTimes(1);
 		await server(withAttendance({ window: OPEN, status: 'present', request: 'none' }));
 		expect(step()).toBeNull();
+	});
+});
+
+describe('수기 출석 요청 (003 AC14, AC17, AC19, T022)', () => {
+	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:10:00+00:00', closed_at: null };
+	const CLOSED: AttendanceWindow = { ...OPEN, open: false, closed_at: '2026-03-04T05:08:00+00:00' };
+	type Mine = { window: AttendanceWindow | null; status?: string; request?: string };
+	const withAttendance = (attendance: Mine) => snapshot({ state: { ...STATE, attendance } });
+	const step = () => screen.queryByRole('heading', { level: 1, name: '출석코드' });
+	const requestButton = () => screen.queryByRole('button', { name: /수기 출석 요청/ });
+	const notice = () => document.querySelector('[data-attendance-notice]') as HTMLElement;
+	const SENT = '요청을 보냈습니다. 교수님이 확인하면 출석 처리됩니다.';
+	const REJECTED = '수기 출석 요청이 받아들여지지 않았습니다. 교수님께 직접 말씀해 주세요.';
+
+	beforeEach(() => {
+		api.requestAttendance.mockReset();
+		api.requestAttendance.mockResolvedValue({ id: 3, request: 'pending' });
+		live.reload.mockReset();
+	});
+
+	async function sendFrom(button: HTMLElement) {
+		await fireEvent.click(button);
+		await screen.findByRole('dialog', { name: '수기 출석 요청' });
+		await fireEvent.input(screen.getByLabelText('사유'), { target: { value: '휴대폰 배터리가 없었습니다' } });
+		await fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
+	}
+
+	it('출석코드 단계에서 요청을 열어 보내면 AC17 문구가 보이고 수업 화면으로 간다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await sendFrom(screen.getByRole('button', { name: '수기 출석 요청 보내기' }));
+		expect(api.requestAttendance).toHaveBeenCalledWith(7, 5, '휴대폰 배터리가 없었습니다');
+		await waitFor(() => expect(notice().textContent).toContain(SENT));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'pending' })); // attendance.mine
+		expect(step()).toBeNull();
+		expect(document.body.textContent).toContain(SENT);
+	});
+
+	it('마감 뒤 수업 화면에 수기 출석 요청 버튼이 남고, 거기서도 보낼 수 있다(AC14)', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		expect(notice().textContent).toContain('출석 시간이 끝났습니다.');
+		await sendFrom(requestButton()!);
+		await waitFor(() => expect(notice().textContent).toContain(SENT));
+	});
+
+	it('창이 열리지 않은 수업에서도 결석이면 요청할 수 있다', async () => {
+		mount();
+		await server(withAttendance({ window: null, status: 'absent', request: 'none' }));
+		expect(requestButton()).toBeTruthy();
+	});
+
+	it('보낸 뒤에는 같은 회차에 다시 보낼 수 없다(버튼이 없고 보냈다는 안내가 남는다)', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'pending' }));
+		expect(requestButton()).toBeNull();
+		expect(document.body.textContent).toContain(SENT);
+	});
+
+	it('출석했거나(코드·수기) 수업이 진행 중이 아니면 버튼이 없다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'present', request: 'none' }));
+		expect(requestButton()).toBeNull();
+		await server(withAttendance({ window: CLOSED, status: 'manual', request: 'none' }));
+		expect(requestButton()).toBeNull();
+		await server(snapshot({ liveSessionId: null, state: null }));
+		expect(requestButton()).toBeNull();
+	});
+
+	it('승인되면(attendance.mine) 배지가 생기고 보냈다는 안내는 사라진다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'pending' }));
+		await server(withAttendance({ window: CLOSED, status: 'manual', request: 'approved' }));
+		expect(screen.getByText('출석 완료')).toBeTruthy();
+		expect(document.body.textContent).not.toContain(SENT);
+	});
+
+	it('거절되면 AC19 문구가 보이고 다시 보낼 수 없다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'pending' }));
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'rejected' }));
+		expect(document.body.textContent).toContain(REJECTED);
+		expect(requestButton()).toBeNull();
+		expect(screen.queryByText('출석 완료')).toBeNull();
+	});
+
+	it('거절된 뒤 창이 열려 출석코드 단계에 오면 단계에서도 거절 안내가 보이고 요청 버튼은 없다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'rejected' }));
+		expect(step()).toBeTruthy();
+		expect(document.body.textContent).toContain(REJECTED);
+		expect(requestButton()).toBeNull();
+	});
+
+	it('요청 상태 안내는 알림 자리에 있어 바뀌면 읽힌다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'pending' }));
+		const region = document.querySelector('[data-request-status]') as HTMLElement;
+		expect(region.getAttribute('role')).toBe('status');
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'rejected' }));
+		expect(region.textContent).toContain(REJECTED);
+	});
+
+	it('대화상자를 닫으면 연 버튼으로 초점이 돌아온다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		const button = requestButton()!;
+		await fireEvent.click(button);
+		await screen.findByRole('dialog', { name: '수기 출석 요청' });
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(requestButton()));
+	});
+});
+
+describe('수기 출석 요청: 검증에서 더한 경우', () => {
+	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:10:00+00:00', closed_at: null };
+	const CLOSED: AttendanceWindow = { ...OPEN, open: false, closed_at: '2026-03-04T05:08:00+00:00' };
+	type Mine = { window: AttendanceWindow | null; status?: string; request?: string };
+	const withAttendance = (attendance: Mine, session = STATE.session) => snapshot({ state: { ...STATE, session, attendance } });
+	const step = () => screen.queryByRole('heading', { level: 1, name: '출석코드' });
+	const classHeading = () => screen.getByRole('heading', { level: 1, name: '웹 프로그래밍 · 월수반' });
+	const requestButton = () => screen.queryByRole('button', { name: '수기 출석 요청' });
+	const dialog = () => screen.queryByRole('dialog', { name: '수기 출석 요청' });
+	const notice = () => document.querySelector('[data-attendance-notice]') as HTMLElement;
+	const REJECTED = '수기 출석 요청이 받아들여지지 않았습니다. 교수님께 직접 말씀해 주세요.';
+
+	beforeEach(() => {
+		api.requestAttendance.mockReset();
+		api.requestAttendance.mockResolvedValue({ id: 3, request: 'pending' });
+		live.reload.mockReset();
+	});
+
+	async function open(button: HTMLElement) {
+		await fireEvent.click(button);
+		await screen.findByRole('dialog', { name: '수기 출석 요청' });
+	}
+	async function send() {
+		await fireEvent.input(screen.getByLabelText('사유'), { target: { value: '배터리' } });
+		await fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
+		await waitFor(() => expect(dialog()).toBeNull());
+	}
+
+	it('보내면 서버의 다음 상태 전에도 단계와 요청 버튼을 닫고, 수업 상태를 다시 받으며, 초점은 수업 제목으로 간다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await open(screen.getByRole('button', { name: '수기 출석 요청 보내기' }));
+		await send();
+		expect(step()).toBeNull();
+		expect(requestButton()).toBeNull();
+		expect(live.reload).toHaveBeenCalled();
+		await waitFor(() => expect(document.activeElement).toBe(classHeading()));
+	});
+
+	it('보낸 뒤 서버가 아직 요청이 없다고 하면 그 상태를 따른다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		await open(requestButton()!);
+		await send();
+		expect(requestButton()).toBeNull();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		expect(requestButton()).toBeTruthy();
+	});
+
+	it('이미 보냈다는 거절(409)을 받으면 수업 상태를 다시 받는다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		api.requestAttendance.mockRejectedValue(new ApiError(409, '이미 요청을 보냈습니다. 교수님이 확인하면 출석 처리됩니다.'));
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		await open(requestButton()!);
+		await fireEvent.input(screen.getByLabelText('사유'), { target: { value: '배터리' } });
+		await fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
+		await screen.findByText('이미 요청을 보냈습니다. 교수님이 확인하면 출석 처리됩니다.');
+		expect(live.reload).toHaveBeenCalled();
+	});
+
+	it('창이 열린 채 요청할 수 없게 되면(출석함, 수업이 끝남, 회차가 바뀜) 창을 닫는다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		await open(requestButton()!);
+		await server(withAttendance({ window: CLOSED, status: 'manual', request: 'none' })); // 교수님이 직접 출석으로
+		await waitFor(() => expect(dialog()).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(classHeading()));
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		await open(requestButton()!);
+		await server(snapshot({ liveSessionId: null, state: null })); // 수업이 끝남
+		await waitFor(() => expect(dialog()).toBeNull());
+		// 다음 수업이 시작돼도 저절로 열리지 않는다
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }, { ...STATE.session, id: 6, title: '3주차 2회차' }));
+		expect(dialog()).toBeNull();
+	});
+
+	it('출석코드 단계에서 연 창은 그사이 마감돼도 열려 있고(마감 뒤에도 보낼 수 있다), 초점을 빼앗지 않는다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await open(screen.getByRole('button', { name: '수기 출석 요청 보내기' }));
+		const textarea = screen.getByLabelText('사유');
+		textarea.focus();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		expect(dialog()).toBeTruthy();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(document.activeElement).toBe(textarea);
+	});
+
+	it('수업 화면에서 연 창은 그사이 출석이 열려 단계로 바뀌어도 초점을 빼앗지 않고, 닫으면 단계 제목으로 간다', async () => {
+		mount();
+		await server(withAttendance({ window: null, status: 'absent', request: 'none' }));
+		await open(requestButton()!);
+		const textarea = screen.getByLabelText('사유');
+		textarea.focus();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(document.activeElement).toBe(textarea);
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(document.activeElement).toBe(step())); // 연 버튼은 사라졌다
+	});
+
+	it('거절됐으면 먼저 받은 마감 안내보다 거절 안내가 보이고, 단계의 요청 안내 카드는 없다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'rejected' }));
+		expect(document.body.textContent).not.toContain('수기 출석을 요청할 수 있습니다');
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'rejected' }));
+		expect(notice().textContent).toContain(REJECTED);
+		expect(notice().textContent).not.toContain('출석 시간이 끝났습니다');
 	});
 });
