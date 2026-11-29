@@ -1,11 +1,6 @@
 <script lang="ts">
-	import {
-		connectAttendanceCode,
-		SLOT_MS,
-		type AttendanceCode,
-		type AttendanceCodeSnapshot
-	} from '#lib/attendanceCode.js';
-	import { untrack } from 'svelte';
+	import { SLOT_MS } from '#lib/attendanceCode.js';
+	import { trackAttendanceCode } from '#lib/attendanceCodeState.svelte.js';
 	import type { AttendanceWindow } from '#lib/classLive.js';
 	import Icon from './Icon.svelte';
 
@@ -24,14 +19,13 @@
 	};
 	let { classroomId, sessionId, attendanceWindow, offline, onClosed }: Props = $props();
 
-	const TICK_MS = 250;
 	const OFFLINE = '연결이 끊겼습니다. 다시 연결하는 중…';
 
-	let snap = $state<AttendanceCodeSnapshot | null>(null);
-	let serverNow = $state(0);
-	let connection: AttendanceCode | null = null;
-
-	const active = $derived(attendanceWindow?.open === true);
+	// 창이 열려 있는 동안 이 회차의 코드를 받고, 연장·다시 받기에 다시 받는다(공통, attendanceCodeState)
+	const code = trackAttendanceCode(() => ({ classroomId, sessionId, attendanceWindow, onClosed }));
+	const snap = $derived(code.snap);
+	const serverNow = $derived(code.serverNow);
+	const active = $derived(code.active);
 	const visible = $derived(active && snap?.status !== 'closed');
 	const denied = $derived(snap?.status === 'denied');
 	const blurred = $derived(!denied && (offline || !!snap?.stale));
@@ -48,41 +42,6 @@
 	const barPercent = $derived(
 		snap?.slotEndsAt == null ? 0 : Math.min(100, Math.max(0, ((snap.slotEndsAt - serverNow) / SLOT_MS) * 100))
 	);
-
-	// 창이 열려 있는 동안 이 회차의 코드를 받는다. 회차가 바뀌거나 창이 닫히거나 화면을 떠나면 멈춘다.
-	// 연결은 (강좌, 회차, 열림)이 바뀔 때만 다시 만든다. 연장으로 창 요약만 바뀌면 아래에서 다시 받기만 한다
-	const target = $derived(active ? `${classroomId}:${sessionId}` : null);
-	$effect(() => {
-		if (target === null) return;
-		return untrack(() => start(classroomId, sessionId));
-	});
-
-	function start(classroomId: number, sessionId: number) {
-		const live = connectAttendanceCode(classroomId, sessionId, { onClosed: () => onClosed() });
-		connection = live;
-		const unsubscribe = live.subscribe((s) => {
-			snap = s;
-			serverNow = live.serverNow();
-		});
-		const timer = setInterval(() => (serverNow = live.serverNow()), TICK_MS);
-		return () => {
-			clearInterval(timer);
-			unsubscribe();
-			live.stop();
-			connection = null;
-			snap = null;
-		};
-	}
-
-	// 연장·다시 받기로 창 요약이 바뀌면(attendance.updated) 새 마감 시각을 받는다. 받는 중인 동안의 변화만 본다:
-	// 처음 연 때와 닫혔다 다시 열린 때는 새로 연결하며 이미 받는다(두 번 받지 않게)
-	let lastWindow = '';
-	$effect(() => {
-		const w = attendanceWindow;
-		const key = w ? `${w.opened_at}|${w.closes_at}|${w.closed_at}` : '';
-		if (connection && lastWindow && key !== lastWindow) connection.refresh();
-		lastWindow = connection ? key : '';
-	});
 </script>
 
 {#if visible}
