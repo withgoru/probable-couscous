@@ -4,6 +4,7 @@
 	import { ApiError, endSession, fetchDeckNotes, type DeckNotes } from '#lib/api.js';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot, type GotoFailure } from '#lib/classLive.js';
+	import AttendanceCodeBox from '#lib/components/AttendanceCodeBox.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -247,6 +248,16 @@
 			<h1 class="truncate text-xl font-bold">{liveState?.session.title ?? '수업 화면'}</h1>
 		</div>
 		<div class="flex flex-wrap items-center gap-3 text-sm">
+			{#if liveState?.session.status === 'live'}
+				<!-- 출석을 받는 동안만 있다(003 AC2). 마감 시각이 되면 수업 상태를 다시 받아 창을 확인한다 -->
+				<AttendanceCodeBox
+					classroomId={data.classroom.id}
+					sessionId={liveState.session.id}
+					attendanceWindow={liveState.attendance?.window ?? null}
+					{offline}
+					onClosed={() => classLive?.reload()}
+				/>
+			{/if}
 			{#if elapsed}<span>경과 {elapsed}</span>{/if}
 			{#if online !== null}<span class="flex items-center gap-1"><Icon name="group" />접속 {online}명{stale}</span>{/if}
 			<button type="button" class="btn btn-outline" onclick={openProjector}>

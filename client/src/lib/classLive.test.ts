@@ -503,3 +503,63 @@ describe('끊긴 동안 내보내진 학생 (AC44, T027 검증 뒤)', () => {
 		expect(fetchFn.mock.calls.length).toBe(calls);
 	});
 });
+
+describe('출석 창 알림 (003 T016)', () => {
+	const WINDOW = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:15:00+00:00', closed_at: null };
+
+	it('attendance.updated를 받으면 창 요약과 version을 바로 바꾼다(다시 받지 않는다)', async () => {
+		const { now, fetchFn } = setup({ role: 'professor' });
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'attendance.updated', session_id: 5, window: WINDOW, version: 4 });
+		expect(now().state?.attendance?.window).toEqual(WINDOW);
+		expect(now().state?.session.version).toBe(4);
+		// 그다음 넘기기(version 5)가 빠진 것으로 보이지 않는다
+		last().push({ type: 'position', session_id: 5, current: { slide: 3, click: 0 }, version: 5 });
+		expect(now().state?.current).toEqual({ slide: 3, click: 0 });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBe(calls);
+	});
+
+	it('다른 회차의 출석 알림이나 지난 version은 무시한다', async () => {
+		const { now } = setup({ role: 'professor' });
+		await ready();
+		const before = now().state;
+		last().push({ type: 'attendance.updated', session_id: 6, window: WINDOW, version: 4 });
+		last().push({ type: 'attendance.updated', session_id: 5, window: WINDOW, version: 3 });
+		expect(now().state).toBe(before);
+	});
+
+	it.each([
+		['문자열', 'x'],
+		['열림이 참거짓이 아님', { ...WINDOW, open: 'yes' }],
+		['연 시각이 없음', { ...WINDOW, opened_at: undefined }],
+		['마감 시각이 없음', { ...WINDOW, closes_at: 5 }],
+		['닫은 시각이 문자열도 null도 아님', { ...WINDOW, closed_at: 5 }],
+		['창이 빠짐', undefined]
+	])('형식이 맞지 않는 출석 알림(%s)이면 통째로 다시 받는다', async (_name, window) => {
+		const { fetchFn } = setup({ role: 'professor' });
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'attendance.updated', session_id: 5, window, version: 4 });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('학생 화면은 창만 바꾸고 자기 상태는 그대로 둔다', async () => {
+		const { now } = setup({
+			role: 'student',
+			server: { live: { ...structuredClone(LIVE), attendance: { window: null, status: 'present', request: 'none' } } }
+		});
+		await ready();
+		last().push({ type: 'attendance.updated', session_id: 5, window: WINDOW, version: 4 });
+		expect(now().state?.attendance).toMatchObject({ window: WINDOW, status: 'present', request: 'none' });
+	});
+
+	it('창이 없다는 알림(null)도 그대로 적용한다', async () => {
+		const { now } = setup({ role: 'professor' });
+		await ready();
+		last().push({ type: 'attendance.updated', session_id: 5, window: null, version: 4 });
+		expect(now().state?.attendance?.window).toBeNull();
+	});
+});
