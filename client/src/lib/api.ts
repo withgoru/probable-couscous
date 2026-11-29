@@ -528,6 +528,44 @@ export async function controlAttendance(
 	return (await res.json()) as AttendanceControlResult;
 }
 
+/** 003 수기 출석 요청(대기 중). 지금 명단 학생의 것만, 먼저 온 요청부터. */
+export type AttendanceRequest = {
+	id: number;
+	roster_entry_id: number;
+	student_no: string;
+	name: string;
+	reason: string;
+	created_at: string;
+};
+
+/** 회차의 대기 중인 수기 출석 요청(AC18). 출석 현황에서 가져온다. 한 번도 시작하지 않은 회차면 빈 목록이다. */
+export async function fetchAttendanceRequests(
+	classroomId: number,
+	sessionId: number,
+	fetchFn: FetchFn = fetch
+): Promise<AttendanceRequest[]> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance`, {
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	const body = (await res.json()) as { started: boolean; requests?: AttendanceRequest[] };
+	return body.started ? (body.requests ?? []) : [];
+}
+
+/** 수기 출석 요청 승인·거절(AC19). 한 번뿐이다. 이미 처리했으면 409, 찾을 수 없으면 404(서버 안내로 ApiError). */
+export async function decideAttendanceRequest(
+	classroomId: number,
+	requestId: number,
+	decision: 'approve' | 'reject',
+	fetchFn: FetchFn = fetch
+): Promise<{ id: number; decision: 'approved' | 'rejected'; status: string }> {
+	const url = `/api/classrooms/${classroomId}/attendance-requests/${requestId}/${decision}`;
+	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { id: number; decision: 'approved' | 'rejected'; status: string };
+}
+
 /** 수업 종료(AC37). 회차가 '종료'가 된다. 이미 끝났으면 그대로 돌려준다. */
 export function endSession(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<StartedSession> {
 	return postSession(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/end`);

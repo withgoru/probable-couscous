@@ -5,6 +5,7 @@
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot, type GotoFailure } from '#lib/classLive.js';
 	import AttendancePanel from '#lib/components/AttendancePanel.svelte';
+	import AttendanceRequests from '#lib/components/AttendanceRequests.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -302,6 +303,17 @@
 					</div>
 				{/if}
 			</div>
+			{#if liveState.attendance}
+				<!-- 수기 출석 요청 N과 승인·거절(003 AC18, AC19). 회차가 바뀌면 펼친 목록을 새로 시작한다 -->
+				{#key liveState.session.id}
+					<AttendanceRequests
+						classroomId={data.classroom.id}
+						sessionId={liveState.session.id}
+						pending={liveState.attendance.pending ?? null}
+						onStale={() => classLive?.reload()}
+					/>
+				{/key}
+			{/if}
 			<!-- 왼쪽은 슬라이드, 오른쪽은 메시지·자료 보내기(AC13, AC31, 목업 Main) -->
 			<div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
 			<section class="flex flex-col gap-4" aria-label="슬라이드">
