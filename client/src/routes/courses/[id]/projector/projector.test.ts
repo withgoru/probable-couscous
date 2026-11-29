@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ClassSnapshot, LiveState } from '#lib/classLive.js';
+import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
 // 수업 연결과 슬라이드 다리는 흉내 낸다(교수 수업 화면 테스트와 같은 방식)
-const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, goto: vi.fn(), stop: vi.fn(), options: null as unknown }));
+const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, goto: vi.fn(), stop: vi.fn(), reload: vi.fn(), options: null as unknown }));
 vi.mock('#lib/classLive.js', () => ({
 	connectClass: (_id: number, options: unknown) => {
 		live.options = options;
@@ -16,7 +16,7 @@ vi.mock('#lib/classLive.js', () => ({
 			},
 			goto: live.goto,
 			setMode: vi.fn(),
-			reload: vi.fn(),
+			reload: live.reload,
 			stop: live.stop
 		};
 	}
@@ -35,6 +35,31 @@ vi.mock('#lib/deckBridge.js', () => ({
 			goto: deck.goto,
 			setMode: deck.setMode,
 			stop: deck.stop
+		};
+	}
+}));
+
+// 출석코드 받아 오기(T015)도 흉내 낸다. 테스트가 코드를 넣는다
+const attendance = vi.hoisted(() => ({
+	listener: null as ((s: unknown) => void) | null,
+	ids: [] as [number, number][],
+	onClosed: null as (() => void) | null,
+	stop: vi.fn()
+}));
+vi.mock('#lib/attendanceCode.js', async (original) => ({
+	...(await original<object>()),
+	connectAttendanceCode: (classroomId: number, sessionId: number, options: { onClosed?: () => void }) => {
+		attendance.ids.push([classroomId, sessionId]);
+		attendance.onClosed = options.onClosed ?? null;
+		return {
+			subscribe: (fn: (s: unknown) => void) => {
+				attendance.listener = fn;
+				fn({ status: 'loading', code: null, slotEndsAt: null, closesAt: null, stale: false, message: null });
+				return () => {};
+			},
+			serverNow: () => Date.now(),
+			refresh: vi.fn(),
+			stop: attendance.stop
 		};
 	}
 }));
@@ -289,5 +314,136 @@ describe('슬라이드를 보일 수 없을 때', () => {
 		await open();
 		cleanup();
 		expect(live.stop).toHaveBeenCalled();
+	});
+});
+
+describe('출석코드 카드 (003 AC8, AC9, T019)', () => {
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const withWindow = (window: AttendanceWindow | null) => snapshot({ state: { ...STATE, attendance: { window } } });
+	async function code(over: Record<string, unknown> = {}) {
+		await act(() =>
+			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null, ...over })
+		);
+	}
+	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])');
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.listener = null;
+		attendance.stop.mockReset();
+	});
+
+	it('출석을 받는 동안 오른쪽 사이드바에 카드가 있고, 슬라이드는 남은 자리에 16:9로 맞는다', async () => {
+		await open(withWindow(WINDOW));
+		expect(attendance.ids).toEqual([[7, 5]]);
+		await code();
+		const aside = sidebar() as HTMLElement;
+		expect(aside).not.toBeNull();
+		expect(aside.className).toContain('w-[400px]');
+		expect(within(aside).getByRole('region', { name: '출석코드' })).toBeTruthy();
+		const box = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
+		expect(box.className).toContain('aspect-video');
+		// 슬라이드는 사이드바를 뺀 자리(stage)의 폭과 높이에 맞춘다
+		expect(box.closest('[data-stage]')).not.toBeNull();
+		expect(aside.contains(box)).toBe(false);
+	});
+
+	it('마감되면 카드와 사이드바가 사라지고 슬라이드가 화면 가득으로 돌아간다. 다시 열면 다시 나온다', async () => {
+		await open(withWindow(WINDOW));
+		await code();
+		expect(sidebar()).not.toBeNull();
+		await server(withWindow({ ...WINDOW, open: false, closed_at: '2026-03-04T05:10:00+00:00' }));
+		expect(sidebar()).toBeNull();
+		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
+		await server(withWindow({ ...WINDOW, opened_at: '2026-03-04T05:30:00+00:00', closes_at: '2026-03-04T05:40:00+00:00' }));
+		await code({ code: '551204' });
+		expect(sidebar()).not.toBeNull();
+		expect(screen.getByTestId('projector-code').textContent?.trim()).toBe('551204');
+	});
+
+	it('창이 없으면 사이드바가 없다', async () => {
+		await open(withWindow(null));
+		expect(sidebar()).toBeNull();
+		expect(attendance.ids).toEqual([]);
+	});
+
+	it('수업 연결이 끊기면 카드에 끊김 표시와 흐린 코드가 보인다', async () => {
+		await open(withWindow(WINDOW));
+		await code();
+		await server({ ...withWindow(WINDOW), status: 'reconnecting' });
+		const card = screen.getByRole('region', { name: '출석코드' });
+		expect(card.textContent).toContain('연결 끊김');
+		expect(screen.getByTestId('projector-code').getAttribute('data-stale')).toBe('true');
+	});
+
+	it('수업이 끝나면 카드가 없다', async () => {
+		await open(withWindow(WINDOW));
+		await code();
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, attendance: { window: WINDOW } } }));
+		expect(sidebar()).toBeNull();
+	});
+});
+
+describe('출석코드 카드: 검증에서 더한 경우', () => {
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const withWindow = (window: AttendanceWindow | null) => snapshot({ state: { ...STATE, attendance: { window } } });
+	async function code(over: Record<string, unknown> = {}) {
+		await act(() =>
+			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null, ...over })
+		);
+	}
+	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])');
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.listener = null;
+		attendance.onClosed = null;
+		attendance.stop.mockReset();
+		live.reload.mockReset();
+	});
+
+	it('창이 열렸어도 코드를 받기 전에는 사이드바를 만들지 않는다(빈 카드로 슬라이드를 줄이지 않는다)', async () => {
+		await open(withWindow(WINDOW));
+		expect(sidebar()).toBeNull();
+	});
+
+	it('수업 연결이 끊겨도 코드는 따로 계속 받는다(C12). 끊김 표시는 카드에만 한 번 보인다', async () => {
+		await open(withWindow(WINDOW));
+		await code();
+		await server({ ...withWindow(WINDOW), status: 'reconnecting' });
+		expect(attendance.stop).not.toHaveBeenCalled();
+		await code({ code: '551204' });
+		expect(screen.getByTestId('projector-code').textContent?.trim()).toBe('551204');
+		expect(screen.getAllByText('연결 끊김')).toHaveLength(1);
+	});
+
+	it('카드가 없으면 끊김은 구석에 보인다(002 AC21)', async () => {
+		await open({ ...withWindow(null), status: 'reconnecting' });
+		const corner = document.querySelector('[data-connection-notice]') as HTMLElement;
+		expect(corner.textContent).toContain('연결 끊김');
+	});
+
+	it('마감 시각이 되어 닫히면 수업 상태를 다시 받는다', async () => {
+		await open(withWindow(WINDOW));
+		attendance.onClosed?.();
+		expect(live.reload).toHaveBeenCalled();
+	});
+
+	it('마감되거나 수업이 끝나면 코드 받기를 멈춘다', async () => {
+		await open(withWindow(WINDOW));
+		await code();
+		await server(withWindow({ ...WINDOW, open: false, closed_at: '2026-03-04T05:10:00+00:00' }));
+		expect(attendance.stop).toHaveBeenCalledTimes(1);
+	});
+
+	it('슬라이드 상자는 사이드바를 뺀 자리(stage)의 폭과 높이로 16:9를 맞춘다', async () => {
+		await open(withWindow(WINDOW));
+		await code();
+		const box = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
+		expect(box.className).toContain('100cqw');
+		expect(box.className).toContain('100cqh');
+		const stage = box.closest('[data-stage]') as HTMLElement;
+		expect(stage.className).toContain('[container-type:size]');
+		expect(stage.className).toContain('flex-1');
 	});
 });

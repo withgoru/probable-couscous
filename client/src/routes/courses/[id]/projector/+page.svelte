@@ -1,15 +1,16 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { connectClass, type ClassSnapshot } from '#lib/classLive.js';
+	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import ProjectorCodeCard from '#lib/components/ProjectorCodeCard.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { connectDeck } from '#lib/deckBridge.js';
 	import type { PageProps } from './$types';
 
 	// 프로젝터 화면(002 AC19~AC22). 학생 모두가 보는 화면이라 슬라이드만 16:9로 화면 가득 보인다.
 	// 교수의 위치를 따라오기만 하고 직접 넘길 수 없다. 메뉴바는 레이아웃이 그리지 않는다.
-	// 슬라이드 왼쪽 위에는 아무것도 얹지 않는다(슬라이드의 중요한 정보가 있다, screens.md). 오른쪽 사이드바 자리는
-	// 003(출석코드)·004(채팅)가 채운다. 지금은 비워 둔다
+	// 슬라이드 왼쪽 위에는 아무것도 얹지 않는다(슬라이드의 중요한 정보가 있다, screens.md). 오른쪽 사이드바(400px)는
+	// 출석을 받는 동안만 있고 출석코드 카드가 있다(003 AC8, AC9). 그동안 슬라이드는 남은 자리에 16:9로 맞춘다(T014 결정)
 	let { data }: PageProps = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
@@ -22,6 +23,8 @@
 	let buttonFocused = $state(false);
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	let hadClass = $state(false); // 이 화면이 수업을 보이고 있었다(끝나면 "수업이 끝났습니다.")
+	let classLive: ClassLive | null = null;
+	let cardVisible = $state(false); // 출석코드 카드가 보인다(사이드바 자리를 만든다)
 	let goto: ((p: { slide: number; click: number }) => void) | null = null;
 	const IDLE_MS = 3_000;
 
@@ -83,8 +86,9 @@
 
 	onMount(() => {
 		if (!data.classroom) return;
-		const classLive = connectClass(data.classroom.id, { role: 'projector' });
-		const unsubscribe = classLive.subscribe((s) => (snapshot = s));
+		const live = connectClass(data.classroom.id, { role: 'projector' });
+		classLive = live;
+		const unsubscribe = live.subscribe((s) => (snapshot = s));
 		const onChange = () => (fullscreen = !!document.fullscreenElement);
 		document.addEventListener('fullscreenchange', onChange);
 		wake();
@@ -92,7 +96,8 @@
 			if (idleTimer) clearTimeout(idleTimer);
 			document.removeEventListener('fullscreenchange', onChange);
 			unsubscribe();
-			classLive.stop();
+			live.stop();
+			classLive = null;
 		};
 	});
 </script>
@@ -106,39 +111,60 @@
 		<a href="/courses" class="btn btn-outline self-start">내 강좌로 돌아가기</a>
 	</main>
 {:else}
-	<!-- 어두운 면 위에 16:9 상자를 화면에 맞춰 놓는다(남는 곳은 검은 띠) -->
-	<main class="relative flex h-dvh w-full items-center justify-center overflow-hidden bg-foreground text-background">
-		<!-- 화면 낭독기용 제목. 슬라이드 위에 아무것도 얹지 않도록 보이지 않게 둔다 -->
-		<h1 class="sr-only">{liveState?.session.title ?? '프로젝터'} · 프로젝터 화면</h1>
-		{#if snapshot?.loadError && !liveState}
-			<div class="text-foreground"><ErrorNotice title={snapshot.loadError} hint="잠시 뒤 자동으로 다시 불러옵니다." /></div>
-		{:else if !snapshot || (!liveState && !snapshot.loaded)}
-			<p role="status">수업을 불러오는 중…</p>
-		{:else if !liveState || ended}
-			<!-- 프로젝터는 진행 중인 회차를 따라가므로 수업이 끝나면 회차가 사라진다. 보던 수업이었으면 끝났다고 알린다 -->
-			<p>{ended ? '수업이 끝났습니다.' : '진행 중인 수업이 없습니다.'}</p>
-		{:else if !deck}
-			<p class="px-8 text-center text-5xl font-bold" aria-hidden="true">{liveState.session.title}</p>
-		{:else if !deck.available}
-			<p>슬라이드를 열 수 없습니다.</p>
-		{:else}
-			{#key deck.id}
-				<div class="aspect-video w-[min(100vw,calc(100dvh*16/9))]">
-					<iframe
-						bind:this={frame}
-						title="슬라이드"
-						src="/decks/{deck.id}/"
-						tabindex="-1"
-						class="pointer-events-none h-full w-full border-0"
-					></iframe>
-				</div>
-			{/key}
+	<!-- 어두운 면 위에 16:9 상자를 남은 자리에 맞춰 놓는다(남는 곳은 검은 띠). 출석을 받는 동안 오른쪽에 사이드바 -->
+	<main class="relative flex h-dvh w-full overflow-hidden bg-foreground text-background">
+		<div data-stage class="flex min-w-0 flex-1 items-center justify-center [container-type:size]">
+			<!-- 화면 낭독기용 제목. 슬라이드 위에 아무것도 얹지 않도록 보이지 않게 둔다 -->
+			<h1 class="sr-only">{liveState?.session.title ?? '프로젝터'} · 프로젝터 화면</h1>
+			{#if snapshot?.loadError && !liveState}
+				<div class="text-foreground"><ErrorNotice title={snapshot.loadError} hint="잠시 뒤 자동으로 다시 불러옵니다." /></div>
+			{:else if !snapshot || (!liveState && !snapshot.loaded)}
+				<p role="status">수업을 불러오는 중…</p>
+			{:else if !liveState || ended}
+				<!-- 프로젝터는 진행 중인 회차를 따라가므로 수업이 끝나면 회차가 사라진다. 보던 수업이었으면 끝났다고 알린다 -->
+				<p>{ended ? '수업이 끝났습니다.' : '진행 중인 수업이 없습니다.'}</p>
+			{:else if !deck}
+				<p class="px-8 text-center text-5xl font-bold" aria-hidden="true">{liveState.session.title}</p>
+			{:else if !deck.available}
+				<p>슬라이드를 열 수 없습니다.</p>
+			{:else}
+				{#key deck.id}
+					<div class="aspect-video w-[min(100cqw,calc(100cqh*16/9))]">
+						<iframe
+							bind:this={frame}
+							title="슬라이드"
+							src="/decks/{deck.id}/"
+							tabindex="-1"
+							class="pointer-events-none h-full w-full border-0"
+						></iframe>
+					</div>
+				{/key}
+			{/if}
+
+		</div>
+		{#if liveState && !ended && data.classroom}
+			<aside
+				data-attendance-sidebar
+				aria-label="출석"
+				class="flex w-[400px] flex-none flex-col gap-4 border-l border-white/10 p-6"
+				hidden={!cardVisible}
+			>
+				<ProjectorCodeCard
+					classroomId={data.classroom.id}
+					sessionId={liveState.session.id}
+					attendanceWindow={liveState.attendance?.window ?? null}
+					{offline}
+					onClosed={() => classLive?.reload()}
+					onVisibleChange={(v) => (cardVisible = v)}
+				/>
+			</aside>
 		{/if}
 
 		<!-- 오른쪽 아래 구석: 전체 화면 버튼(전체 화면이면 숨김)과, 끊겼을 때만 작은 표시(AC21) -->
 		<div data-corner="bottom-right" class="absolute right-3 bottom-3 flex items-center gap-2 text-sm">
 			<div role="status" data-connection-notice>
-				{#if offline}
+				<!-- 출석코드 카드가 있으면 카드가 끊김을 보인다(학생 모두가 보는 화면에 같은 표시를 두 번 두지 않는다) -->
+				{#if offline && !cardVisible}
 					<span class="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-foreground">
 						<Icon name="warning-circle" class="size-4" />연결 끊김
 					</span>
