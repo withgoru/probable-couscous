@@ -3,6 +3,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 /** 전환 효과를 끈다. 포커스 링(box-shadow)이 전환 중일 때 읽으면 아직 그려지지 않은 값이 나온다. */
 export async function noTransitions(page: Page) {
+	// 새로 연 창(프로젝터 팝업)은 아직 문서가 없을 수 있다. head가 생긴 뒤에 넣는다(CI에서 null.appendChild로 실패했다)
+	await page.waitForLoadState('domcontentloaded');
 	await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important}' });
 }
 
