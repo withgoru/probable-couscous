@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
+import { ApiError, archiveClassroom, checkInAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -560,5 +560,25 @@ describe('수기 출석 요청 API (003 AC18, AC19)', () => {
 	it('이미 처리했으면 서버의 안내로 ApiError를 낸다', async () => {
 		const fetch = vi.fn(() => json(409, { detail: '이미 처리한 요청입니다.' }));
 		await expect(decideAttendanceRequest(7, 3, 'approve', fetch)).rejects.toMatchObject({ status: 409, message: '이미 처리한 요청입니다.' });
+	});
+});
+
+describe('학생 출석코드 API (003 AC12, T020)', () => {
+	it('코드와 누름 열쇠를 JSON으로 POST한다', async () => {
+		const fetch = vi.fn(() => json(200, { status: 'present', already: false }));
+		expect(await checkInAttendance(7, 5, '482913', 'key-1', fetch)).toEqual({ status: 'present', already: false });
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/class/7/sessions/5/attendance');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(String(init.body))).toEqual({ code: '482913', client_key: 'key-1' });
+	});
+
+	it('틀리거나 잠기거나 마감이면 서버의 안내로 ApiError를 낸다(잠금은 남은 초를 함께)', async () => {
+		const fetch = vi.fn(() => json(429, { detail: '잠시 뒤에 다시 입력해 주세요. (42초)', retry_after: 42 }));
+		await expect(checkInAttendance(7, 5, '000000', 'k', fetch)).rejects.toMatchObject({
+			status: 429,
+			message: '잠시 뒤에 다시 입력해 주세요. (42초)',
+			data: { retry_after: 42 }
+		});
 	});
 });

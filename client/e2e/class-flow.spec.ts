@@ -7,6 +7,7 @@ import {
   classroomWith,
   lastCode,
   requestCode,
+  skipAttendance,
   student,
   typeCode,
   type Student,
@@ -109,6 +110,7 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
       teacher.getByRole("heading", { level: 1, name: "5주차 1회차" }),
     ).toBeVisible();
     expect((await serverState()).session.status).toBe("live"); // 회차가 '진행 중'이 됐다
+    await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 
     // 프로젝터 창을 연다(AC19)
     const popup = desk.waitForEvent("page");

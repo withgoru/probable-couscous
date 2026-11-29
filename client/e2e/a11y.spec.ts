@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique, type FocusIssue } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, student, typeCode } from './helpers';
+import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // T034(AC50, AC51, C14): 키보드만으로 끝까지 가는지, 지나가는 모든 요소의 포커스 링과 44px, 390px 가로 스크롤,
 // 그리고 axe로 화면마다 WCAG 2.2 AA 자동 점검.
@@ -356,6 +356,7 @@ test.describe('002 수업 화면 (AC45)', () => {
 		const issues: FocusIssue[] = [];
 		const room = await classroomWithDeck('6주차 2회차', true);
 		await room.api.post(`/api/classrooms/${room.id}/sessions/${room.sessionId}/start`);
+		await skipAttendance(room.api, room.id, room.sessionId); // 출석 단계를 건너뛴다(003)
 		await room.api.post(`/api/classrooms/${room.id}/sessions/${room.sessionId}/items`, {
 			data: { body: '키보드로 복사할 글', client_key: 'k1' }
 		});

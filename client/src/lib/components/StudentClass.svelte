@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { fetchClassSessions, type ClassSessionSummary } from '#lib/api.js';
+	import { ApiError, checkInAttendance, fetchClassSessions, type ClassSessionSummary } from '#lib/api.js';
+	import AttendanceCodeStep from '#lib/components/AttendanceCodeStep.svelte';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
@@ -23,6 +24,7 @@
 	// 수업이 끝나면 새로 고치지 않아도 같은 회차의 다시 보기로 바뀌고(AC38), 대기 화면의 지난 회차도 다시 볼 수 있다(AC39)
 	const EMPTY_DECK: DeckSnapshot = { ready: false, total: null, position: null, clicksTotal: null };
 	const UNPUBLISHED = '교수님이 슬라이드를 비공개로 바꿨습니다. 교수 화면을 따라갑니다.';
+	const CLOSE_GRACE_MS = 500; // 마감 시각이 지난 뒤 조금 기다려 다시 받는다(시계 차이)
 	let {
 		classroomId,
 		title,
@@ -174,6 +176,82 @@
 		const message = snapshot.goodbye?.message ?? null;
 		untrack(() => onGone(message));
 	});
+
+	// 003 출석코드 단계(AC10, AC11, AC15). 출석을 받는 동안 아직 결석이고, 수기 출석을 요청해 두지 않았으면 수업 화면 대신
+	// 출석코드 단계를 본다. 요청이 거절됐으면 코드를 다시 넣을 수 있다. 입장 흐름 끝(채팅 이용 안내 다음)이든 수업 화면에
+	// 있다가 창이 열렸든 같은 조건이다. 출석하거나 창이 닫히면 수업 화면으로 돌아간다(결과 안내는 T021)
+	const attendance = $derived(liveState?.attendance ?? null);
+	const showStep = $derived(
+		!!attendance?.window?.open &&
+			attendance.status === 'absent' &&
+			(attendance.request ?? 'none') !== 'pending' &&
+			attendance.request !== 'approved'
+	);
+	let stepHeading = $state<HTMLElement | null>(null);
+	// 단계가 보였는가. 수업 상태를 받기 전(null)에는 정하지 않는다
+	let wasStep: boolean | null = null;
+	$effect(() => {
+		const now = showStep;
+		const ready = !!liveState;
+		const before = wasStep;
+		if (!ready) return;
+		wasStep = now;
+		if (before === now) return;
+		untrack(() => {
+			if (now) {
+				// 단계로 왔다. 처음 열 때(입장 흐름 끝, 새로 고침)는 제목으로 초점만, 수업 화면에서 바뀌었으면 알리기도 한다
+				if (before === false) announce('출석을 받고 있습니다. 출석코드를 입력하세요.');
+				void tick().then(() => stepHeading?.focus());
+			} else if (before === true) {
+				// 단계를 떠났다(출석함, 창이 닫힘). 초점이 사라진 단계에 남지 않게 수업 제목으로 옮긴다
+				void tick().then(() => heading?.focus());
+			}
+		});
+	});
+
+	// 창이 시간이 지나 저절로 닫히면 서버는 알리지 않는다(마감 시각은 DB에 있다). 마감 시각(서버 시각)이 되면 수업 상태를
+	// 다시 받아 창이 닫혔는지 확인한다. 서버 시각과의 차이는 마지막으로 받은 수업 상태의 server_now로 맞춘다
+	let clockOffset = 0;
+	$effect(() => {
+		const sent = attendance?.server_now;
+		if (sent) clockOffset = Date.parse(sent) - Date.now();
+	});
+	$effect(() => {
+		const w = attendance?.window;
+		if (!w?.open) return;
+		const closesAt = Date.parse(w.closes_at);
+		if (Number.isNaN(closesAt)) return;
+		const delay = Math.max(0, closesAt - (Date.now() + untrack(() => clockOffset))) + CLOSE_GRACE_MS;
+		const timer = setTimeout(() => classLive?.reload(), delay);
+		return () => clearTimeout(timer);
+	});
+
+	// 같은 누름의 열쇠. 연결이 끊겨 답을 못 받았으면 같은 코드를 다시 보낼 때 같은 열쇠를 쓴다(서버가 처음 답을 준다,
+	// 이미 출석했다고 잘못 안내하지 않게). 서버가 답했거나 코드를 바꾸면 새 열쇠다
+	let pressKey: { code: string; key: string } | null = null;
+	function keyFor(code: string): string {
+		if (pressKey?.code === code) return pressKey.key;
+		const key = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : String(Math.random());
+		pressKey = { code, key };
+		return key;
+	}
+
+	async function checkIn(code: string): Promise<string | null> {
+		const sessionId = liveState?.session.id;
+		if (sessionId == null) return null;
+		const key = keyFor(code);
+		try {
+			await checkInAttendance(classroomId, sessionId, code, key);
+			pressKey = null;
+			classLive?.reload(); // 출석 상태를 확인한다(보통은 attendance.mine이 먼저 와서 수업 화면으로 바뀐다)
+			return null;
+		} catch (e) {
+			if (!(e instanceof ApiError)) return '출석하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.';
+			pressKey = null;
+			if (e.status === 409) classLive?.reload(); // 마감됐거나 수업이 끝났다. 화면을 지금 상태로 맞춘다
+			return e.message;
+		}
+	}
 
 	/** 늘 있는 알림 자리에 쓴다. 같은 글이 다시 와도 바뀐 것으로 읽히게 비웠다가 쓴다. */
 	function announce(text: string) {
@@ -371,7 +449,11 @@
 </div>
 <p role="status" data-class-status class="sr-only">{announcement}</p>
 
-{#if liveState}
+{#if liveState && showStep}
+	{#key liveState.session.id}
+		<AttendanceCodeStep classroom={title} session={liveState.session.title} onSubmit={checkIn} bind:heading={stepHeading} />
+	{/key}
+{:else if liveState}
 	<div class="flex flex-col gap-4" bind:this={liveBox} onfocusin={() => (focusInLive = true)} onfocusout={leftLive}>
 		<!-- 슬라이드(화면 폭, 16:9). 왼쪽 위에 아무것도 얹지 않는다 -->
 		{#if !deck}

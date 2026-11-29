@@ -1,4 +1,4 @@
-import { expect, request, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
 const BASE = 'http://127.0.0.1:8799';
 let seq = 0;
@@ -74,4 +74,13 @@ export async function requestCode(page: Page, token: string, email: string) {
 export async function typeCode(page: Page, code: string) {
 	await page.getByLabel('인증 코드 6자리').fill(code);
 	await page.getByRole('button', { name: '확인하고 계속' }).click();
+}
+
+/**
+ * 002 수업 화면 테스트용: 수업을 시작하면 출석이 저절로 열리고(003 AC2) 결석인 학생은 출석코드 단계를 본다(003 AC10).
+ * 출석과 상관없는 테스트는 시작 직후 출석을 마감해 학생이 바로 수업 화면을 보게 한다. 출석 단계는 003 E2E가 본다.
+ */
+export async function skipAttendance(api: APIRequestContext, classroomId: number, sessionId: number) {
+	const res = await api.post(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/close`);
+	expect(res.status(), await res.text()).toBe(200);
 }

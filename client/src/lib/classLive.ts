@@ -214,8 +214,22 @@ export function connectClass(classroomId: number, options: Options) {
 		setState({ ...state, attendance: { ...state.attendance, present, roster, pending } });
 	}
 
+	/**
+	 * 학생 자기 출석 상태(003 AC12, AC19, AC21). 그 학생에게만 온다. version과 상관없어 받은 대로 바꾼다(다시 받는 중이면
+	 * 다른 발행처럼 미뤘다가 적용한다). 화면은 이것으로 출석코드 단계를 닫고 결과를 보인다.
+	 */
+	function applyMine(event: Incoming) {
+		const state = snapshot.state;
+		if (!state || event.session_id !== state.session.id) return;
+		const { status, request } = event;
+		if (typeof status !== 'string' || typeof request !== 'string') return;
+		if (!state.attendance) return reload(); // 창을 모르는 채로 상태만 넣지 않는다
+		setState({ ...state, attendance: { ...state.attendance, status, request } });
+	}
+
 	function apply(event: Incoming) {
 		if (event.type === 'attendance.tally') return applyTally(event);
+		if (event.type === 'attendance.mine') return applyMine(event);
 		const state = snapshot.state;
 		const sessionEvent =
 			event.type === 'position' ||
