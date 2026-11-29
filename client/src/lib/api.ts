@@ -1,4 +1,4 @@
-import type { LiveState } from './classLive';
+import type { AttendanceWindow, LiveState } from './classLive';
 
 
 export type Me = { github_id: number; login: string };
@@ -507,6 +507,25 @@ export async function retractItem(
 	});
 	if (!res.ok) throw await failure(res);
 	return ((await res.json()) as { item: SentItem }).item;
+}
+
+export type AttendanceAction = 'extend' | 'close' | 'reopen';
+export type AttendanceControlResult = { window: AttendanceWindow | null; version: number; server_now: string };
+
+/**
+ * 003 출석 조작: 5분 연장·출석 마감(AC4), 출석 다시 받기(AC5, AC7). 진행 중인 회차에서만 된다.
+ * 거절(409: 이미 끝남, 이미 받는 중, 진행 중이 아님)은 서버의 안내로 ApiError가 된다.
+ */
+export async function controlAttendance(
+	classroomId: number,
+	sessionId: number,
+	action: AttendanceAction,
+	fetchFn: FetchFn = fetch
+): Promise<AttendanceControlResult> {
+	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/${action}`;
+	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as AttendanceControlResult;
 }
 
 /** 수업 종료(AC37). 회차가 '종료'가 된다. 이미 끝났으면 그대로 돌려준다. */

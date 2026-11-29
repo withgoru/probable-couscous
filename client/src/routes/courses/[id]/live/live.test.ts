@@ -65,12 +65,13 @@ vi.mock('#lib/attendanceCode.js', async (original) => ({
 }));
 const nav = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/navigation', () => nav);
-const api = vi.hoisted(() => ({ fetchDeckNotes: vi.fn(), sendItem: vi.fn(), endSession: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchDeckNotes: vi.fn(), sendItem: vi.fn(), endSession: vi.fn(), controlAttendance: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	fetchDeckNotes: api.fetchDeckNotes,
 	sendItem: api.sendItem,
-	endSession: api.endSession
+	endSession: api.endSession,
+	controlAttendance: api.controlAttendance
 }));
 
 import LivePage from './+page.svelte';
@@ -849,5 +850,40 @@ describe('출석코드 상자 (003 AC2, T016)', () => {
 		await open({ ...withWindow(WINDOW), state: { ...withWindow(WINDOW).state!, session: { ...STATE.session, status: 'ended' } } });
 		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
 		expect(attendance.ids).toEqual([]);
+	});
+});
+
+describe('출석 자리 (003 AC4~AC6, T017)', () => {
+	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const withAttendance = (window: AttendanceWindow | null, present = 36) =>
+		snapshot({ state: { ...STATE, attendance: { window, present, roster: 42, pending: 0 } } });
+
+	beforeEach(() => {
+		attendance.ids = [];
+		api.controlAttendance.mockReset();
+		api.controlAttendance.mockResolvedValue({ window: OPEN, version: 4, server_now: 'x' });
+	});
+
+	it('위쪽 줄에 출석 N / M이 늘 보이고, 마감한 뒤에는 출석 다시 받기가 있다', async () => {
+		await open(withAttendance(OPEN));
+		const top = screen.getByRole('banner');
+		expect(within(top).getByText('출석 36 / 42')).toBeTruthy();
+		expect(within(top).getByRole('button', { name: '5분 연장' })).toBeTruthy();
+		await server(withAttendance({ ...OPEN, open: false, closed_at: '2026-03-04T05:10:00+00:00' }, 37));
+		expect(within(top).getByText('출석 마감 · 출석 37 / 42')).toBeTruthy();
+		await fireEvent.click(within(top).getByRole('button', { name: '출석 다시 받기' }));
+		expect(api.controlAttendance).toHaveBeenCalledWith(7, 5, 'reopen');
+	});
+
+	it('출석 마감 확인 창이 열린 동안에는 화살표 키로 넘기지 않는다', async () => {
+		await open(withAttendance(OPEN));
+		await fireEvent.click(screen.getByRole('button', { name: '출석 마감' }));
+		await screen.findByRole('alertdialog');
+		await fireEvent.keyDown(window, { key: 'ArrowRight' });
+		expect(live.goto).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await fireEvent.keyDown(window, { key: 'ArrowRight' });
+		expect(live.goto).toHaveBeenCalled();
 	});
 });

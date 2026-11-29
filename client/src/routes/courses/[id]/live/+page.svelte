@@ -4,7 +4,7 @@
 	import { ApiError, endSession, fetchDeckNotes, type DeckNotes } from '#lib/api.js';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot, type GotoFailure } from '#lib/classLive.js';
-	import AttendanceCodeBox from '#lib/components/AttendanceCodeBox.svelte';
+	import AttendancePanel from '#lib/components/AttendancePanel.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -26,6 +26,7 @@
 	let moving = $state(false); // ack를 받기 전에는 다시 보내지 않는다
 	let moveError = $state<string | null>(null);
 	let now = $state(Date.now());
+	let attendanceDialog = $state(false); // 출석 마감 확인 창이 열려 있다
 	// 지나온 슬라이드의 단계 수. 이전 슬라이드로 돌아갈 때 그 슬라이드의 마지막 단계로 간다
 	const seenClicks = new Map<number, number>();
 
@@ -102,7 +103,7 @@
 
 	function onKey(event: KeyboardEvent) {
 		// 확인 창이 열린 동안에는 넘기지 않는다(발표용 리모컨은 화살표 키를 보낸다)
-		if (endingSessionId !== null) return;
+		if (endingSessionId !== null || attendanceDialog) return;
 		if (!showSlides || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
 		if (event.key === ' ' && (event.shiftKey || pressable(event.target))) return;
 		if (event.key === 'ArrowRight' || event.key === ' ') {
@@ -249,13 +250,14 @@
 		</div>
 		<div class="flex flex-wrap items-center gap-3 text-sm">
 			{#if liveState?.session.status === 'live'}
-				<!-- 출석을 받는 동안만 있다(003 AC2). 마감 시각이 되면 수업 상태를 다시 받아 창을 확인한다 -->
-				<AttendanceCodeBox
+				<!-- 출석코드 상자, 출석 N / M, 연장·마감·다시 받기(003 AC2, AC4~AC7). 마감 시각이 되면 수업 상태를 다시 받는다 -->
+				<AttendancePanel
 					classroomId={data.classroom.id}
 					sessionId={liveState.session.id}
-					attendanceWindow={liveState.attendance?.window ?? null}
+					attendance={liveState.attendance}
 					{offline}
-					onClosed={() => classLive?.reload()}
+					onStale={() => classLive?.reload()}
+					onDialogChange={(open) => (attendanceDialog = open)}
 				/>
 			{/if}
 			{#if elapsed}<span>경과 {elapsed}</span>{/if}

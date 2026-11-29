@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
+import { ApiError, archiveClassroom, controlAttendance, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -513,5 +513,24 @@ describe('묶음 공개·비공개 API (002 AC47)', () => {
 	it('거절하면 서버 안내로 실패한다', async () => {
 		const fetch = vi.fn(() => json(404, { detail: '이 회차에 올린 슬라이드가 없습니다.' }));
 		await expect(setDeckVisibility(7, 3, true, fetch)).rejects.toThrow('이 회차에 올린 슬라이드가 없습니다.');
+	});
+});
+
+describe('출석 조작 API (003 AC4, AC5)', () => {
+	it.each(['extend', 'close', 'reopen'] as const)('%s 주소로 POST하고 창 요약을 돌려준다', async (what) => {
+		const window = { open: true, opened_at: 'a', closes_at: 'b', closed_at: null };
+		const fetch = vi.fn(() => json(200, { window, version: 8, server_now: 'c' }));
+		expect((await controlAttendance(7, 3, what, fetch)).window).toEqual(window);
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe(`/api/classrooms/7/sessions/3/attendance/${what}`);
+		expect(init.method).toBe('POST');
+	});
+
+	it('거절하면 서버의 안내로 ApiError를 낸다', async () => {
+		const fetch = vi.fn(() => json(409, { detail: '이미 출석을 받고 있습니다. 마감한 뒤 다시 받아 주세요.' }));
+		await expect(controlAttendance(7, 3, 'reopen', fetch)).rejects.toMatchObject({
+			status: 409,
+			message: '이미 출석을 받고 있습니다. 마감한 뒤 다시 받아 주세요.'
+		});
 	});
 });
