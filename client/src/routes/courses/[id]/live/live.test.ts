@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ClassSnapshot, LiveState } from '#lib/classLive.js';
+import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot, Position } from '#lib/deckBridge.js';
 
 // 수업 연결은 흉내 낸다: 테스트가 서버 상태(스냅샷)를 넣고, 화면이 보낸 넘기기를 본다
@@ -42,6 +42,24 @@ vi.mock('#lib/deckBridge.js', () => ({
 			goto: deck.goto,
 			setMode: deck.setMode,
 			stop: deck.stop
+		};
+	}
+}));
+// 출석코드 받아 오기(T015)도 흉내 낸다. 상자가 어느 회차로 받는지와 닫힘 알림만 본다
+const attendance = vi.hoisted(() => ({ ids: [] as [number, number][], onClosed: null as (() => void) | null, stop: vi.fn() }));
+vi.mock('#lib/attendanceCode.js', async (original) => ({
+	...(await original<object>()),
+	connectAttendanceCode: (classroomId: number, sessionId: number, options: { onClosed?: () => void }) => {
+		attendance.ids.push([classroomId, sessionId]);
+		attendance.onClosed = options.onClosed ?? null;
+		return {
+			subscribe: (fn: (s: unknown) => void) => {
+				fn({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null });
+				return () => {};
+			},
+			serverNow: () => Date.now(),
+			refresh: vi.fn(),
+			stop: attendance.stop
 		};
 	}
 }));
@@ -784,5 +802,52 @@ describe('교수 수업 화면 load', () => {
 	it('서버 오류는 오류로 올린다', async () => {
 		const { load } = await import('./+page');
 		await expect(load({ fetch: reply(500, {}), params: { id: '7' } } as never)).rejects.toThrow();
+	});
+});
+
+describe('출석코드 상자 (003 AC2, T016)', () => {
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const withWindow = (window: AttendanceWindow | null) =>
+		snapshot({ state: { ...STATE, attendance: { window, present: 0, roster: 40, pending: 0 } } });
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.onClosed = null;
+		attendance.stop.mockReset();
+	});
+
+	it('출석을 받는 동안 화면 위쪽 줄에 이 회차의 출석코드 상자가 있다', async () => {
+		await open(withWindow(WINDOW));
+		const box = within(screen.getByRole('banner')).getByRole('region', { name: '출석코드' });
+		expect(box.textContent?.replace(/\s/g, '')).toContain('482913');
+		expect(attendance.ids).toEqual([[7, 5]]);
+	});
+
+	it('창이 없거나 닫혀 있으면 상자가 없다', async () => {
+		await open(withWindow(null));
+		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
+		await server(withWindow({ ...WINDOW, open: false, closed_at: WINDOW.closes_at }));
+		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
+		expect(attendance.ids).toEqual([]);
+	});
+
+	it('마감 시각이 되어 닫히면 수업 상태를 다시 받는다', async () => {
+		await open(withWindow(WINDOW));
+		attendance.onClosed?.();
+		expect(live.reload).toHaveBeenCalled();
+	});
+
+	it('수업 연결이 끊기면 상자에도 끊김 안내가 보인다', async () => {
+		await open(withWindow(WINDOW));
+		await server({ ...withWindow(WINDOW), status: 'reconnecting' });
+		const box = screen.getByRole('region', { name: '출석코드' });
+		expect(box.textContent).toContain('연결이 끊겼습니다. 다시 연결하는 중…');
+		expect(within(box).getByTestId('attendance-code').getAttribute('data-stale')).toBe('true');
+	});
+
+	it('끝난 회차에는 창이 열려 있어도 상자가 없다', async () => {
+		await open({ ...withWindow(WINDOW), state: { ...withWindow(WINDOW).state!, session: { ...STATE.session, status: 'ended' } } });
+		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
+		expect(attendance.ids).toEqual([]);
 	});
 });

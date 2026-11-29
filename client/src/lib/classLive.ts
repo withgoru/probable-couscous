@@ -34,6 +34,21 @@ export type LiveState = {
 	deck: LiveDeck | null;
 	current: Position;
 	items: LiveItem[];
+	/** 003 출석. 교수는 창과 수까지, 학생은 창과 자기 상태만 온다. */
+	attendance?: LiveAttendance;
+};
+/** 화면에 보이는 마지막 출석 창(003). 한 번도 열지 않았으면 null. */
+export type AttendanceWindow = { open: boolean; opened_at: string; closes_at: string; closed_at: string | null };
+export type LiveAttendance = {
+	window: AttendanceWindow | null;
+	/** 교수: 출석 N / M과 처리할 요청 수(AC6, AC18). */
+	present?: number;
+	roster?: number;
+	pending?: number;
+	/** 학생: 자기 상태(AC15). */
+	status?: string;
+	request?: string;
+	server_now?: string;
 };
 export type LiveDeck = { id: number; slide_count: number; available: boolean; public: boolean };
 export type ClassStatus = 'connecting' | 'live' | 'reconnecting' | 'gone';
@@ -73,6 +88,16 @@ export function classSocketUrl(classroomId: number, role: Role, where: Where): s
 	return `${scheme}://${where.host}/ws/class/${classroomId}${role === 'projector' ? '?role=projector' : ''}`;
 }
 
+const isWindow = (value: unknown): value is AttendanceWindow => {
+	const w = value as AttendanceWindow | undefined;
+	return (
+		!!w &&
+		typeof w.open === 'boolean' &&
+		typeof w.opened_at === 'string' &&
+		typeof w.closes_at === 'string' &&
+		(w.closed_at === null || typeof w.closed_at === 'string')
+	);
+};
 const isPosition = (value: unknown): value is Position =>
 	!!value &&
 	typeof value === 'object' &&
@@ -182,7 +207,8 @@ export function connectClass(classroomId: number, options: Options) {
 			event.type === 'position' ||
 			event.type === 'deck.updated' ||
 			event.type === 'item.created' ||
-			event.type === 'item.retracted';
+			event.type === 'item.retracted' ||
+			event.type === 'attendance.updated';
 		if (!sessionEvent || !state || event.session_id !== state.session.id) return;
 		const version = event.version;
 		if (typeof version !== 'number' || version <= state.session.version) return;
@@ -196,6 +222,11 @@ export function connectClass(classroomId: number, options: Options) {
 			const deck = event.deck as LiveDeck | undefined;
 			if (!deck || typeof deck.id !== 'number' || typeof deck.public !== 'boolean') return reload();
 			setState({ ...state, session, deck: { ...deck } });
+		} else if (event.type === 'attendance.updated') {
+			// 연장·마감·다시 받기(003). 창 요약을 바로 바꾼다. 화면은 이것으로 출석코드 상자를 띄우고 내린다
+			const window = event.window as AttendanceWindow | null | undefined;
+			if (window !== null && !isWindow(window)) return reload();
+			setState({ ...state, session, attendance: { ...state.attendance, window: window ? { ...window } : null } });
 		} else if (role === 'professor') {
 			reload(); // 교수 목록은 거둔 시각까지 보여 주므로 다시 받는다
 		} else if (event.type === 'item.created') {
