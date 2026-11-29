@@ -1,11 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import {
-		connectAttendanceCode,
-		SLOT_MS,
-		type AttendanceCode,
-		type AttendanceCodeSnapshot
-	} from '#lib/attendanceCode.js';
+	import { SLOT_MS } from '#lib/attendanceCode.js';
+	import { trackAttendanceCode } from '#lib/attendanceCodeState.svelte.js';
 	import type { AttendanceWindow } from '#lib/classLive.js';
 	import Icon from './Icon.svelte';
 
@@ -28,20 +24,20 @@
 	};
 	let { classroomId, sessionId, attendanceWindow, offline, onClosed, onVisibleChange }: Props = $props();
 
-	const TICK_MS = 250;
 	const RING = 2 * Math.PI * 15; // 원 둘레(r=15)
 	// 숫자 6자리 한 줄의 폭은 글자 크기의 약 3.3배다(T014, 굵은 고정폭 숫자). 카드 폭 ÷ 3.4로 시작하고,
 	// 글꼴이 더 넓어 넘치면(기기마다 글꼴이 다르다) 실제 폭을 재서 그만큼 줄인다
 	const DIGITS_RATIO = 3.4;
 
-	let snap = $state<AttendanceCodeSnapshot | null>(null);
-	let serverNow = $state(0);
-	let connection: AttendanceCode | null = null;
+	// 창이 열려 있는 동안 이 회차의 코드를 받고, 연장·다시 받기에 다시 받는다(공통, attendanceCodeState)
+	const code = trackAttendanceCode(() => ({ classroomId, sessionId, attendanceWindow, onClosed }));
+	const snap = $derived(code.snap);
+	const serverNow = $derived(code.serverNow);
+	const active = $derived(code.active);
 	let digitsBox = $state<HTMLElement | null>(null);
 	let digitsText = $state<HTMLElement | null>(null);
 	let fit = $state(1); // 넘칠 때 줄이는 비율(1이면 그대로)
 
-	const active = $derived(attendanceWindow?.open === true);
 	const denied = $derived(snap?.status === 'denied');
 	const blurred = $derived(!denied && (offline || !!snap?.stale));
 	// 받기 전의 빈 카드로 슬라이드를 줄이지 않는다. 코드가 있거나 알릴 것(끊김, 볼 수 없음)이 있을 때만 보인다
@@ -68,39 +64,6 @@
 		const used = text.scrollWidth / untrack(() => fit); // 줄이기 전의 폭(지금 비율로 되돌려 잰다)
 		if (!available || !used) return; // 그려지기 전(또는 jsdom)
 		fit = Math.min(1, available / used);
-	});
-
-	// 연결은 (강좌, 회차, 열림)이 바뀔 때만 다시 만든다. 연장·다시 받기로 창 요약만 바뀌면 아래에서 다시 받기만 한다
-	const target = $derived(active ? `${classroomId}:${sessionId}` : null);
-	$effect(() => {
-		if (target === null) return;
-		return untrack(() => start(classroomId, sessionId));
-	});
-
-	function start(classroomId: number, sessionId: number) {
-		const live = connectAttendanceCode(classroomId, sessionId, { onClosed: () => onClosed() });
-		connection = live;
-		const unsubscribe = live.subscribe((s) => {
-			snap = s;
-			serverNow = live.serverNow();
-		});
-		const timer = setInterval(() => (serverNow = live.serverNow()), TICK_MS);
-		return () => {
-			clearInterval(timer);
-			unsubscribe();
-			live.stop();
-			connection = null;
-			snap = null;
-		};
-	}
-
-	// 받는 중인 동안 창 요약이 바뀌면(연장, 다시 받기) 다시 받는다. 처음 연 때와 닫혔다 열린 때는 새로 연결하며 받는다
-	let lastWindow = '';
-	$effect(() => {
-		const w = attendanceWindow;
-		const key = w ? `${w.opened_at}|${w.closes_at}|${w.closed_at}` : '';
-		if (connection && lastWindow && key !== lastWindow) connection.refresh();
-		lastWindow = connection ? key : '';
 	});
 </script>
 
