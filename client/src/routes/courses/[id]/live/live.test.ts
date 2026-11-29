@@ -65,13 +65,22 @@ vi.mock('#lib/attendanceCode.js', async (original) => ({
 }));
 const nav = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/navigation', () => nav);
-const api = vi.hoisted(() => ({ fetchDeckNotes: vi.fn(), sendItem: vi.fn(), endSession: vi.fn(), controlAttendance: vi.fn() }));
+const api = vi.hoisted(() => ({
+	fetchDeckNotes: vi.fn(),
+	sendItem: vi.fn(),
+	endSession: vi.fn(),
+	controlAttendance: vi.fn(),
+	fetchAttendanceRequests: vi.fn(),
+	decideAttendanceRequest: vi.fn()
+}));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	fetchDeckNotes: api.fetchDeckNotes,
 	sendItem: api.sendItem,
 	endSession: api.endSession,
-	controlAttendance: api.controlAttendance
+	controlAttendance: api.controlAttendance,
+	fetchAttendanceRequests: api.fetchAttendanceRequests,
+	decideAttendanceRequest: api.decideAttendanceRequest
 }));
 
 import LivePage from './+page.svelte';
@@ -885,5 +894,59 @@ describe('출석 자리 (003 AC4~AC6, T017)', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 		await fireEvent.keyDown(window, { key: 'ArrowRight' });
 		expect(live.goto).toHaveBeenCalled();
+	});
+});
+
+describe('수기 출석 요청 (003 AC18, AC19, T018)', () => {
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const withPending = (pending: number) =>
+		snapshot({ state: { ...STATE, attendance: { window: WINDOW, present: 3, roster: 42, pending } } });
+	const REQ = { id: 11, roster_entry_id: 8, student_no: '20240001', name: '김철수', reason: '배터리', created_at: '2026-03-04T05:03:00+00:00' };
+
+	beforeEach(() => {
+		api.fetchAttendanceRequests.mockReset();
+		api.decideAttendanceRequest.mockReset();
+		api.fetchAttendanceRequests.mockResolvedValue([REQ]);
+		api.decideAttendanceRequest.mockResolvedValue({ id: 11, decision: 'approved', status: 'manual' });
+	});
+
+	it('수업 화면에 수기 출석 요청 N이 보이고 수 알림으로 바뀐다', async () => {
+		await open(withPending(1));
+		expect(screen.getByRole('button', { name: /수기 출석 요청 1/ })).toBeTruthy();
+		await server(withPending(2));
+		expect(screen.getByRole('button', { name: /수기 출석 요청 2/ })).toBeTruthy();
+	});
+
+	it('펼쳐서 이 회차의 요청을 승인한다', async () => {
+		await open(withPending(1));
+		await fireEvent.click(screen.getByRole('button', { name: /수기 출석 요청/ }));
+		expect(api.fetchAttendanceRequests).toHaveBeenCalledWith(7, 5);
+		await fireEvent.click(await screen.findByRole('button', { name: '승인: 김철수' }));
+		expect(api.decideAttendanceRequest).toHaveBeenCalledWith(7, 11, 'approve');
+	});
+
+	it('이미 처리된 요청을 만나면 수업 상태를 다시 받는다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		api.decideAttendanceRequest.mockRejectedValue(new ApiError(409, '이미 처리한 요청입니다.'));
+		await open(withPending(1));
+		await fireEvent.click(screen.getByRole('button', { name: /수기 출석 요청/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: '승인: 김철수' }));
+		await screen.findByText('이미 처리한 요청입니다.');
+		expect(live.reload).toHaveBeenCalled();
+	});
+
+	it('회차가 바뀌면 펼친 목록을 접고 새로 시작한다', async () => {
+		await open(withPending(1));
+		await fireEvent.click(screen.getByRole('button', { name: /수기 출석 요청/ }));
+		await screen.findByRole('button', { name: '승인: 김철수' });
+		const next = withPending(0);
+		await server({ ...next, liveSessionId: 6, state: { ...next.state!, session: { ...STATE.session, id: 6, version: 1 } } });
+		expect(screen.getByRole('button', { name: /수기 출석 요청/ }).getAttribute('aria-expanded')).toBe('false');
+		expect(screen.queryByRole('button', { name: '승인: 김철수' })).toBeNull();
+	});
+
+	it('출석 정보가 없으면 요청 자리가 없다', async () => {
+		await open();
+		expect(screen.queryByRole('button', { name: /수기 출석 요청/ })).toBeNull();
 	});
 });
