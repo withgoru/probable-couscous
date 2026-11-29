@@ -201,7 +201,21 @@ export function connectClass(classroomId: number, options: Options) {
 	}
 
 	/** 발행 하나를 적용한다. 바로 다음 version이면 적용, 건너뛰었으면 다시 받기, 지난 것이면 무시. */
+	/**
+	 * 출석 N / M과 처리할 요청 수(003 AC6, AC18). 교수에게만 온다. version과 상관없는 수라 받은 대로 바꾼다.
+	 * 다시 받는 중에 온 것은 다른 발행처럼 미뤘다가 받은 상태 위에 적용한다(받은 상태가 더 오래된 수일 수 있다).
+	 */
+	function applyTally(event: Incoming) {
+		const state = snapshot.state;
+		if (!state || event.session_id !== state.session.id) return;
+		const { present, roster, pending } = event;
+		if (typeof present !== 'number' || typeof roster !== 'number' || typeof pending !== 'number') return;
+		if (!state.attendance) return reload(); // 창을 모르는 채로 수만 넣지 않는다
+		setState({ ...state, attendance: { ...state.attendance, present, roster, pending } });
+	}
+
 	function apply(event: Incoming) {
+		if (event.type === 'attendance.tally') return applyTally(event);
 		const state = snapshot.state;
 		const sessionEvent =
 			event.type === 'position' ||

@@ -563,3 +563,59 @@ describe('출석 창 알림 (003 T016)', () => {
 		expect(now().state?.attendance?.window).toBeNull();
 	});
 });
+
+describe('출석 수 알림 (003 AC6, T017)', () => {
+	it('attendance.tally를 받으면 출석 N / M과 요청 수를 바로 바꾸고 창은 그대로 둔다', async () => {
+		const WINDOW = { open: true, opened_at: 'a', closes_at: 'b', closed_at: null };
+		const { now, fetchFn } = setup({
+			role: 'professor',
+			server: { live: { ...structuredClone(LIVE), attendance: { window: WINDOW, present: 1, roster: 40, pending: 0 } } }
+		});
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: 3 });
+		expect(now().state?.attendance).toEqual({ window: WINDOW, present: 2, roster: 40, pending: 3 });
+		expect(now().state?.session.version).toBe(3); // version과 상관없다
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBe(calls);
+	});
+
+	it('다른 회차의 수나 형식이 맞지 않는 수는 무시한다', async () => {
+		const window = { open: true, opened_at: 'a', closes_at: 'b', closed_at: null };
+		const { now } = setup({
+			role: 'professor',
+			server: { live: { ...structuredClone(LIVE), attendance: { window, present: 1, roster: 40, pending: 0 } } }
+		});
+		await ready();
+		const before = now().state;
+		last().push({ type: 'attendance.tally', session_id: 6, present: 2, roster: 40, pending: 0 });
+		last().push({ type: 'attendance.tally', session_id: 5, present: '2', roster: 40, pending: 0 });
+		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: '40', pending: 0 });
+		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: null });
+		expect(now().state).toBe(before);
+	});
+
+	it('출석 정보가 없는 상태에 수가 오면 창을 지어내지 않고 통째로 다시 받는다', async () => {
+		const { now, fetchFn } = setup({ role: 'professor' }); // LIVE에는 attendance가 없다
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: 0 });
+		expect(now().state?.attendance).toBeUndefined();
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('다시 받는 중에 온 수는 받은 상태 위에 적용한다(더 오래된 수로 덮이지 않는다)', async () => {
+		const WINDOW = { open: true, opened_at: 'a', closes_at: 'b', closed_at: null };
+		const { now, server } = setup({
+			role: 'professor',
+			server: { live: { ...structuredClone(LIVE), attendance: { window: WINDOW, present: 1, roster: 40, pending: 0 } } }
+		});
+		await ready();
+		last().push({ type: 'session.updated', session_id: 5 }); // 다시 받기 시작(받는 상태는 아직 1명)
+		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: 0 });
+		await vi.runAllTimersAsync();
+		expect(server.live.attendance?.present).toBe(1);
+		expect(now().state?.attendance?.present).toBe(2);
+	});
+});

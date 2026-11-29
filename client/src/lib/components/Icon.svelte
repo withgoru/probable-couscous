@@ -1,6 +1,7 @@
 <script lang="ts" module>
 	// Iconoir regular(선 두께 1.5). 쓰는 아이콘만 가져와서 번들에 넣는다. 색은 currentColor
 	import check from 'iconoir/icons/regular/check.svg?raw';
+	import clock from 'iconoir/icons/regular/clock.svg?raw';
 	import copy from 'iconoir/icons/regular/copy.svg?raw';
 	import eyeClosed from 'iconoir/icons/regular/eye-closed.svg?raw';
 	import github from 'iconoir/icons/regular/github.svg?raw';
@@ -13,6 +14,7 @@
 	import navArrowDown from 'iconoir/icons/regular/nav-arrow-down.svg?raw';
 	import plus from 'iconoir/icons/regular/plus.svg?raw';
 	import presentation from 'iconoir/icons/regular/presentation.svg?raw';
+	import refresh from 'iconoir/icons/regular/refresh.svg?raw';
 	import send from 'iconoir/icons/regular/send.svg?raw';
 	import shieldCheck from 'iconoir/icons/regular/shield-check.svg?raw';
 	import user from 'iconoir/icons/regular/user.svg?raw';
@@ -20,6 +22,7 @@
 
 	const ICONS = {
 		check,
+		clock,
 		copy,
 		'eye-closed': eyeClosed,
 		github,
@@ -32,6 +35,7 @@
 		'nav-arrow-down': navArrowDown,
 		plus,
 		presentation,
+		refresh,
 		send,
 		'shield-check': shieldCheck,
 		user,
