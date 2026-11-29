@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ClassSnapshot, LiveState } from '#lib/classLive.js';
+import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
-const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), options: null as unknown, id: 0 }));
+const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), options: null as unknown, id: 0 }));
 vi.mock('#lib/classLive.js', () => ({
 	connectClass: (id: number, options: unknown) => {
 		live.id = id;
@@ -16,7 +16,7 @@ vi.mock('#lib/classLive.js', () => ({
 			},
 			goto: vi.fn(),
 			setMode: live.setMode,
-			reload: vi.fn(),
+			reload: live.reload,
 			stop: live.stop
 		};
 	}
@@ -38,12 +38,18 @@ vi.mock('#lib/deckBridge.js', () => ({
 		};
 	}
 }));
-const api = vi.hoisted(() => ({ fetchClassSessions: vi.fn(), fetchDeckNotes: vi.fn(), fetchClassLive: vi.fn() }));
+const api = vi.hoisted(() => ({
+	fetchClassSessions: vi.fn(),
+	fetchDeckNotes: vi.fn(),
+	fetchClassLive: vi.fn(),
+	checkInAttendance: vi.fn()
+}));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	fetchClassSessions: api.fetchClassSessions,
 	fetchDeckNotes: api.fetchDeckNotes,
-	fetchClassLive: api.fetchClassLive
+	fetchClassLive: api.fetchClassLive,
+	checkInAttendance: api.checkInAttendance
 }));
 
 const prefetch = vi.hoisted(() => ({ prefetchDeck: vi.fn() }));
@@ -100,7 +106,10 @@ beforeEach(() => {
 		session: { ...STATE.session, id: sid, title: sid === 5 ? '3주차 1회차' : '2주차 2회차', status: 'ended' }
 	}));
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers(); // 가짜 시계를 쓴 테스트가 다음 테스트로 새지 않게
+});
 
 describe('수업이 없을 때 (AC23)', () => {
 	it('입장했다는 것과 대기 문구, 지난 회차 목록이 보인다', async () => {
@@ -1276,5 +1285,213 @@ describe('공개 묶음 미리 받기: 검증 뒤 추가', () => {
 		await act(() => Promise.resolve());
 		await event({ type: 'resync' });
 		await waitFor(() => expect(prefetch.prefetchDeck).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe('출석코드 단계로 바뀌기 (003 AC10, AC11, AC15, T020)', () => {
+	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:10:00+00:00', closed_at: null };
+	const CLOSED: AttendanceWindow = { ...OPEN, open: false, closed_at: '2026-03-04T05:08:00+00:00' };
+	type Mine = { window: AttendanceWindow | null; status?: string; request?: string };
+	const withAttendance = (attendance: Mine) => snapshot({ state: { ...STATE, attendance } });
+	const step = () => screen.queryByRole('heading', { level: 1, name: '출석코드' });
+	const classView = () => screen.queryByTitle('수업 슬라이드');
+
+	beforeEach(() => {
+		api.checkInAttendance.mockReset();
+		live.reload.mockReset();
+	});
+
+	it('창이 열려 있고 아직 결석이면 수업 화면 대신 출석코드 단계를 본다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		expect(step()).toBeTruthy();
+		expect(classView()).toBeNull();
+	});
+
+	it('창이 닫혀 있거나 없으면 단계 없이 수업 화면으로 간다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));
+		expect(step()).toBeNull();
+		expect(classView()).toBeTruthy();
+		await server(withAttendance({ window: null, status: 'absent', request: 'none' }));
+		expect(step()).toBeNull();
+	});
+
+	it('이미 출석했으면(코드·수기) 단계 없이 수업 화면으로 간다', async () => {
+		mount();
+		for (const status of ['present', 'manual']) {
+			await server(withAttendance({ window: OPEN, status, request: 'none' }));
+			expect(step()).toBeNull();
+			expect(classView()).toBeTruthy();
+		}
+	});
+
+	it('수기 출석을 이미 요청했으면 단계 없이 수업 화면으로 간다(요청이 거절됐으면 코드를 다시 넣을 수 있다)', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'pending' }));
+		expect(step()).toBeNull();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'rejected' }));
+		expect(step()).toBeTruthy();
+	});
+
+	it('진행 중인 수업이 없으면 대기 화면이다', async () => {
+		mount();
+		await server(snapshot({ liveSessionId: null, state: null }));
+		expect(step()).toBeNull();
+		expect(await screen.findByText(WAITING)).toBeTruthy();
+	});
+
+	it('수업 화면에 있던 학생은 창이 열리면 새로 고치지 않아도 출석코드 단계로 바뀌고 알림을 듣는다', async () => {
+		mount();
+		await server(withAttendance({ window: null, status: 'absent', request: 'none' }));
+		expect(classView()).toBeTruthy();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		expect(step()).toBeTruthy();
+		await waitFor(() => expect(document.activeElement).toBe(step()));
+		expect(document.querySelector('[data-class-status]')?.textContent).toContain('출석을 받고 있습니다');
+	});
+
+	it('이미 출석한 학생은 창이 다시 열려도 바뀌지 않는다', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'present', request: 'none' }));
+		await server(withAttendance({ window: { ...OPEN, opened_at: '2026-03-04T05:20:00+00:00' }, status: 'present', request: 'none' }));
+		expect(step()).toBeNull();
+		expect(classView()).toBeTruthy();
+	});
+
+	it('출석하기를 누르면 이 회차로 코드를 보내고, 성공하면 수업 상태를 다시 받는다', async () => {
+		api.checkInAttendance.mockResolvedValue({ status: 'present', already: false });
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await fireEvent.input(screen.getByLabelText('출석코드 6자리'), { target: { value: '482913' } });
+		await fireEvent.click(screen.getByRole('button', { name: '출석하기' }));
+		expect(api.checkInAttendance).toHaveBeenCalledWith(7, 5, '482913', expect.any(String));
+		await waitFor(() => expect(live.reload).toHaveBeenCalled());
+	});
+
+	it('서버가 거절하면 그 안내를 보인다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		api.checkInAttendance.mockRejectedValue(new ApiError(422, '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.'));
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await fireEvent.input(screen.getByLabelText('출석코드 6자리'), { target: { value: '000000' } });
+		await fireEvent.click(screen.getByRole('button', { name: '출석하기' }));
+		expect(await screen.findByText('코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.')).toBeTruthy();
+	});
+
+	it('연결이 끊겨 실패하면 무엇을 하면 되는지 보인다', async () => {
+		api.checkInAttendance.mockRejectedValue(new TypeError('Failed to fetch'));
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await fireEvent.input(screen.getByLabelText('출석코드 6자리'), { target: { value: '482913' } });
+		await fireEvent.click(screen.getByRole('button', { name: '출석하기' }));
+		expect(await screen.findByText('출석하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.')).toBeTruthy();
+	});
+});
+
+describe('출석코드 단계: 검증에서 더한 경우', () => {
+	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:10:00+00:00', closed_at: null };
+	type Mine = { window: AttendanceWindow | null; status?: string; request?: string; server_now?: string };
+	const withAttendance = (attendance: Mine, session = STATE.session) =>
+		snapshot({ state: { ...STATE, session, attendance } });
+	const step = () => screen.queryByRole('heading', { level: 1, name: '출석코드' });
+	const code = () => screen.getByLabelText('출석코드 6자리') as HTMLInputElement;
+	async function press(value: string) {
+		await fireEvent.input(code(), { target: { value } });
+		await fireEvent.click(screen.getByRole('button', { name: /출석하기|확인하는 중/ }));
+	}
+
+	beforeEach(() => {
+		api.checkInAttendance.mockReset();
+		live.reload.mockReset();
+	});
+
+	it('수기 요청이 승인된 학생은 단계를 보지 않는다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'approved' }));
+		expect(step()).toBeNull();
+	});
+
+	it('틀린 코드(422)나 연결 실패면 수업 상태를 다시 받지 않는다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		live.reload.mockReset(); // 마감 시각 확인용 다시 받기는 빼고 센다
+		api.checkInAttendance.mockRejectedValueOnce(new ApiError(422, '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.'));
+		await press('000000');
+		await screen.findByText(/코드가 맞지 않습니다/);
+		api.checkInAttendance.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		await press('111111');
+		await screen.findByText(/출석하지 못했습니다/);
+		expect(live.reload).not.toHaveBeenCalled();
+	});
+
+	it('마감돼 거절되면(409) 안내를 보이고 수업 상태를 다시 받는다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		live.reload.mockReset();
+		api.checkInAttendance.mockRejectedValueOnce(new ApiError(409, '출석 시간이 끝났습니다. 교수님께 수기 출석을 요청하세요.'));
+		await press('482913');
+		expect(await screen.findByText('출석 시간이 끝났습니다. 교수님께 수기 출석을 요청하세요.')).toBeTruthy();
+		expect(live.reload).toHaveBeenCalled();
+	});
+
+	it('연결이 끊겨 다시 누르면 같은 열쇠로 보내고, 서버가 답했거나 코드를 바꾸면 새 열쇠다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		api.checkInAttendance.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		await press('482913');
+		await screen.findByText(/출석하지 못했습니다/);
+		api.checkInAttendance.mockRejectedValueOnce(new ApiError(422, '코드가 맞지 않습니다.'));
+		await press('482913'); // 같은 누름을 다시 보낸다
+		await screen.findByText('코드가 맞지 않습니다.');
+		api.checkInAttendance.mockRejectedValueOnce(new ApiError(422, '코드가 맞지 않습니다.'));
+		await press('482913'); // 서버가 답한 뒤에는 새 누름
+		const keys = api.checkInAttendance.mock.calls.map((c) => c[3]);
+		expect(keys[0]).toBe(keys[1]);
+		expect(keys[2]).not.toBe(keys[1]);
+	});
+
+	it('마감 시각(서버 시각)이 지나면 수업 상태를 다시 받아 창이 닫혔는지 확인한다', async () => {
+		vi.useFakeTimers({ now: Date.UTC(2026, 2, 4, 5, 9, 0), toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		mount();
+		// 서버 시각은 이 기기보다 30초 앞서 있다: 서버로는 마감까지 30초 남았다
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none', server_now: '2026-03-04T05:09:30+00:00' }));
+		live.reload.mockReset();
+		await act(() => vi.advanceTimersByTimeAsync(29_000));
+		expect(live.reload).not.toHaveBeenCalled();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(live.reload).toHaveBeenCalled();
+	});
+
+	it('입장해서 바로 단계를 보면 제목으로 초점만 옮기고(알림은 하지 않는다)', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await waitFor(() => expect(document.activeElement).toBe(step()));
+		expect(document.querySelector('[data-class-status]')?.textContent).not.toContain('출석을 받고 있습니다');
+	});
+
+	it('출석해서 단계를 떠나면 초점이 수업 제목으로 간다', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await server(withAttendance({ window: OPEN, status: 'present', request: 'none' }));
+		expect(step()).toBeNull();
+		await waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: '웹 프로그래밍 · 월수반' }))
+		);
+	});
+
+	it('회차가 바뀌면 단계를 새로 시작한다(입력과 안내를 비운다)', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		api.checkInAttendance.mockRejectedValueOnce(new ApiError(422, '코드가 맞지 않습니다.'));
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await press('000000');
+		await screen.findByText('코드가 맞지 않습니다.');
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }, { ...STATE.session, id: 6, title: '3주차 2회차' }));
+		expect(code().value).toBe('');
+		expect(screen.queryByText('코드가 맞지 않습니다.')).toBeNull();
 	});
 });

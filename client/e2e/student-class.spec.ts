@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions } from './a11y-helpers';
 import { controlSockets } from './class-helpers';
-import { classroomWith, lastCode, requestCode, student, typeCode } from './helpers';
+import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 002 T023: 입장한 학생의 수업 화면. 수업이 없으면 대기, 교수가 시작하면 새로 고치지 않고 수업 화면이 되고
 // 교수가 넘기면 따라간다(AC23~AC25, AC29, AC30). 학생 화면은 390px(AC24).
@@ -43,6 +43,7 @@ test('대기하다가 수업이 시작되면 수업 화면이 되고, 교수가 
 
 	// 교수가 수업을 시작하고 자료를 하나 보낸다: 학생 화면은 새로 고치지 않고 바뀐다(AC23)
 	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/items`, { data: { body: '오늘 실습 안내', client_key: 'e2e1' } });
 	await expect(page.getByTitle('수업 슬라이드')).toBeVisible();
 	await expect(page.getByText('교수 화면 따라가는 중')).toBeVisible();
@@ -82,6 +83,7 @@ test('수업 중에 들어온 학생은 교수의 현재 위치에서 시작한�
 		data: readFileSync(DECK_ZIP)
 	});
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	// 교수 화면으로 3번 슬라이드까지 넘겨 둔다
 	const professor = await page.context().browser()!.newContext();
 	const teacher = await professor.newPage();
@@ -114,6 +116,7 @@ test('넘기면 따라가기가 풀리고, 교수보다 앞으로도 넘겨 보�
 	// 공개 묶음이라 교수보다 앞으로도 넘겨 본다(AC26, AC47). 비공개 묶음의 따라가기만은 T035
 	await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/deck/visibility`, { data: { public: true } });
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	const professor = await page.context().browser()!.newContext();
 	const teacher = await professor.newPage();
 	await teacher.goto('/api/auth/github/login');
@@ -182,6 +185,7 @@ test('교수가 보낸 자료가 바로 나타나고 알림이 뜨며, 복사할
 	const room = await classroomWith([choi], `자료 받기 ${Date.now()}`);
 	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '6주차' } })).json();
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await enterLive(page, room.token, choi.email);
 
 	const professor = await page.context().browser()!.newContext();
@@ -228,6 +232,7 @@ test('수업이 끝나면 다시 보기로 바뀌고, 지난 회차를 처음부
 	});
 	await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/deck/visibility`, { data: { public: true } }); // 다시 보기에서 끝까지(AC39)
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/items`, { data: { body: '과제 안내', client_key: 'r1' } });
 	// 교수가 2번 슬라이드의 단계 1까지 넘긴다
 	const professor = await page.context().browser()!.newContext();
@@ -292,6 +297,7 @@ test('비공개 묶음은 따라가기만 하고, 수업 중 공개 여부가 �
 		data: readFileSync(DECK_ZIP)
 	});
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	const visibility = (isPublic: boolean) =>
 		room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/deck/visibility`, { data: { public: isPublic } });
 
@@ -335,6 +341,7 @@ test('비공개 회차는 자료만 다시 보고, 공개하면 바로 슬라이
 		data: readFileSync(DECK_ZIP)
 	});
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/items`, { data: { body: '복습 자료', client_key: 'p1' } });
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/end`);
 
@@ -400,6 +407,7 @@ test('공개한 예정 회차를 대기 화면에서 미리 보고, 그 수업�
 
 	// 미리 보는 중에 그 회차의 수업이 시작되면 수업 화면으로 바뀐다(AC23)
 	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await expect(page.getByTitle('수업 슬라이드')).toBeVisible();
 	await expect(page.getByText('교수 화면 따라가는 중')).toBeVisible();
 	await expect.poll(() => slideOf(page)).toMatch(/^#\/1/);
@@ -417,6 +425,7 @@ test('끊기면 안내하고, 다시 붙으면 교수 위치와 놓친 자료로
 		data: readFileSync(DECK_ZIP)
 	});
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await enterLive(page, room.token, oh.email);
 	await noTransitions(page);
 	await expect.poll(() => slideOf(page)).toMatch(/^#\/1/);
@@ -452,6 +461,7 @@ test('수업 중에 명단에서 빠지면 입장 화면으로 가고 이유를 
 	const room = await classroomWith([ra], `명단에서 빠짐 ${Date.now()}`);
 	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '11주차' } })).json();
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await enterLive(page, room.token, ra.email);
 	const roster = await (await room.api.get(`/api/classrooms/${room.id}/roster`)).json();
 	const entry = roster.entries.find((e: { email: string }) => e.email === ra.email);
@@ -469,6 +479,7 @@ test('끊긴 동안 명단에서 빠져도 입장 화면으로 간다 (AC44)', a
 	const room = await classroomWith([kwon], `끊긴 동안 빠짐 ${Date.now()}`);
 	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '12주차' } })).json();
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await enterLive(page, room.token, kwon.email);
 	await sockets.drop(); // 휴대폰 화면이 꺼지는 등
 	await expect(page.getByText('연결이 끊겼습니다. 다시 연결하는 중…')).toBeVisible();
@@ -516,6 +527,7 @@ test('공개 묶음은 대기 화면에서 미리 받아 두고, 수업이 시�
 
 	// 수업이 시작되면 슬라이드가 열리고, 미리 받은 해시 파일은 다시 받지 않는다
 	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await expect(page.getByTitle('수업 슬라이드')).toBeVisible();
 	await expect.poll(() => slideOf(page)).toMatch(/^#\/1/);
 	const again = fromNetwork.slice(before).filter((u) => u.startsWith(`/decks/${deckId}/`));

@@ -619,3 +619,50 @@ describe('출석 수 알림 (003 AC6, T017)', () => {
 		expect(now().state?.attendance?.present).toBe(2);
 	});
 });
+
+describe('학생 자기 출석 알림 (003 T020)', () => {
+	const WINDOW = { open: true, opened_at: 'a', closes_at: 'b', closed_at: null };
+	const withMine = () =>
+		setup({
+			role: 'student',
+			server: { live: { ...structuredClone(LIVE), attendance: { window: WINDOW, status: 'absent', request: 'none' } } }
+		});
+
+	it('attendance.mine을 받으면 내 상태와 요청 상태를 바로 바꾼다(창은 그대로, 다시 받지 않는다)', async () => {
+		const { now, fetchFn } = withMine();
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'attendance.mine', session_id: 5, status: 'manual', request: 'approved' });
+		expect(now().state?.attendance).toEqual({ window: WINDOW, status: 'manual', request: 'approved' });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBe(calls);
+	});
+
+	it('다른 회차나 형식이 맞지 않는 알림은 무시한다', async () => {
+		const { now } = withMine();
+		await ready();
+		const before = now().state;
+		last().push({ type: 'attendance.mine', session_id: 6, status: 'present', request: 'none' });
+		last().push({ type: 'attendance.mine', session_id: 5, status: 1, request: 'none' });
+		last().push({ type: 'attendance.mine', session_id: 5, status: 'present', request: null });
+		expect(now().state).toBe(before);
+	});
+
+	it('출석 정보가 없는 상태에 오면 통째로 다시 받는다', async () => {
+		const { fetchFn } = setup({ role: 'student' });
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'attendance.mine', session_id: 5, status: 'present', request: 'none' });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('다시 받는 중에 온 알림은 받은 상태 위에 적용한다', async () => {
+		const { now } = withMine();
+		await ready();
+		last().push({ type: 'session.updated', session_id: 5 });
+		last().push({ type: 'attendance.mine', session_id: 5, status: 'present', request: 'none' });
+		await vi.runAllTimersAsync();
+		expect(now().state?.attendance?.status).toBe('present');
+	});
+});

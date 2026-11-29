@@ -566,6 +566,27 @@ export async function decideAttendanceRequest(
 	return (await res.json()) as { id: number; decision: 'approved' | 'rejected'; status: string };
 }
 
+/**
+ * 학생 코드 출석(003 AC12~AC16). `clientKey`는 이 누름의 난수다. 같은 누름을 다시 보내면 서버가 처음과 같은 답을 준다.
+ * 틀림(422), 잠김(429, data.retry_after), 마감(409), 명단에 없음(403)은 서버의 안내로 ApiError가 된다.
+ */
+export async function checkInAttendance(
+	classroomId: number,
+	sessionId: number,
+	code: string,
+	clientKey: string,
+	fetchFn: FetchFn = fetch
+): Promise<{ status: string; already: boolean }> {
+	const res = await fetchFn(`/api/class/${classroomId}/sessions/${sessionId}/attendance`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify({ code, client_key: clientKey })
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { status: string; already: boolean };
+}
+
 /** 수업 종료(AC37). 회차가 '종료'가 된다. 이미 끝났으면 그대로 돌려준다. */
 export function endSession(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<StartedSession> {
 	return postSession(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/end`);
