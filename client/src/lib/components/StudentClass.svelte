@@ -3,6 +3,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { ApiError, checkInAttendance, fetchClassSessions, type ClassSessionSummary } from '#lib/api.js';
 	import AttendanceCodeStep, { type StepOutcome } from '#lib/components/AttendanceCodeStep.svelte';
+	import AttendanceRequestDialog from '#lib/components/AttendanceRequestDialog.svelte';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
@@ -32,6 +33,9 @@
 	// 코드로 출석했는데 교수님이 결석으로 바꾼 뒤 다시 넣었다(서버는 already, absent). 스펙에 없는 문구(T008 노트, T021에서 정함)
 	const MARKED_ABSENT = '교수님이 이 회차를 결석으로 처리했습니다. 교수님께 수기 출석을 요청하세요.';
 	const NETWORK = '출석하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.';
+	// 수기 출석 요청(003 AC17, AC19)
+	const SENT = '요청을 보냈습니다. 교수님이 확인하면 출석 처리됩니다.';
+	const REJECTED = '수기 출석 요청이 받아들여지지 않았습니다. 교수님께 직접 말씀해 주세요.';
 	let {
 		classroomId,
 		title,
@@ -190,12 +194,18 @@
 	const attendance = $derived(liveState?.attendance ?? null);
 	// 방금 코드로 출석했다. 서버의 다음 상태(attendance.mine, 다시 받기)가 올 때까지 단계를 닫아 두어 다시 누르지 않게 한다
 	let justCheckedIn = $state(false);
+	// 방금 수기 출석을 요청했다. 같은 까닭으로 서버의 다음 상태가 올 때까지 단계를 닫고 보냈다는 안내를 보인다
+	let justRequested = $state(false);
 	$effect(() => {
 		void attendance; // 새 출석 상태가 오면 서버를 따른다
-		untrack(() => (justCheckedIn = false));
+		untrack(() => {
+			justCheckedIn = false;
+			justRequested = false;
+		});
 	});
 	const showStep = $derived(
 		!justCheckedIn &&
+			!justRequested &&
 			!!attendance?.window?.open &&
 			attendance.status === 'absent' &&
 			(attendance.request ?? 'none') !== 'pending' &&
@@ -216,13 +226,14 @@
 				// 단계로 왔다. 처음 열 때(입장 흐름 끝, 새로 고침)는 제목으로 초점만, 수업 화면에서 바뀌었으면 알리기도 한다
 				if (before === false) announce('출석을 받고 있습니다. 출석코드를 입력하세요.');
 				attendanceNotice = null; // 새 창: 지난 결과 안내는 지운다
-				void tick().then(() => stepHeading?.focus());
+				// 수기 출석 요청 창이 열려 있으면 초점을 빼앗지 않는다(창을 닫을 때 정한다)
+				if (!requestOpen) void tick().then(() => stepHeading?.focus());
 			} else if (before === true) {
 				// 단계를 떠났다(출석함, 창이 닫힘). 결석인 채 창이 닫혔으면 AC14 안내를 남긴다(이미 다른 안내가 있으면 그대로)
 				if (attendance?.status === 'absent' && !attendance.window?.open && !attendanceNotice)
 					attendanceNotice = { tone: 'warning', text: CLOSED_NOTICE };
-				// 초점이 사라진 단계에 남지 않게 수업 제목으로 옮긴다
-				void tick().then(() => heading?.focus());
+				// 초점이 사라진 단계에 남지 않게 수업 제목으로 옮긴다(요청 창이 열려 있으면 창을 닫을 때)
+				if (!requestOpen) void tick().then(() => heading?.focus());
 			}
 		});
 	});
@@ -277,6 +288,56 @@
 	});
 	// 출석 완료 배지(AC12, AC19): 코드 출석이나 수기 출석. 요청이 남아 있어도 출석이 먼저다(T010 노트)
 	const attended = $derived(attendance?.status === 'present' || attendance?.status === 'manual');
+	// 요청 상태 안내(AC17, AC19). 지금 상태에서 정한다. 출석했으면 보이지 않는다(배지가 먼저)
+	const requestNotice = $derived.by(() => {
+		if (attended || !attendance) return null;
+		if (attendance.request === 'rejected') return { tone: 'warning' as const, text: REJECTED };
+		if (attendance.request === 'pending' || justRequested) return { tone: 'info' as const, text: SENT };
+		return null;
+	});
+	// 화면의 안내 자리 하나에 보일 것: 요청 상태가 먼저, 없으면 결과 안내
+	const shownNotice = $derived(requestNotice ?? attendanceNotice);
+	// 수업 화면의 수기 출석 요청 버튼(AC14, AC17): 결석이고 아직 요청하지 않았으며 단계에 있지 않을 때
+	const canRequest = $derived(
+		!!attendance && attendance.status === 'absent' && (attendance.request ?? 'none') === 'none' && !justRequested
+	);
+	let requestOpen = $state(false);
+	let requestSession: number | null = null; // 요청 창을 연 회차
+	let requestOpener: HTMLElement | null = null;
+	// 요청할 수 없게 되면(출석함, 다른 곳에서 보냄, 수업이 끝남, 다른 회차) 열린 요청 창을 닫는다(리뷰).
+	// 창을 연 버튼이 사라졌을 수 있으므로 초점은 지금 화면의 제목으로 간다
+	$effect(() => {
+		if (!requestOpen) return;
+		const stillOk = canRequest && liveState?.session.id === requestSession;
+		if (stillOk) return;
+		untrack(() => {
+			requestOpen = false;
+			void tick().then(() => (showStep ? stepHeading : heading)?.focus());
+		});
+	});
+	let requestButton = $state<HTMLButtonElement | null>(null);
+
+	function openRequest(opener: HTMLElement) {
+		requestOpener = opener;
+		requestSession = liveState?.session.id ?? null;
+		requestOpen = true;
+	}
+
+	async function requestSent() {
+		requestOpen = false;
+		justRequested = true;
+		attendanceNotice = null;
+		classLive?.reload(); // 요청 상태를 확인한다(보통은 attendance.mine이 먼저 온다)
+		await tick();
+		heading?.focus(); // 연 버튼이 사라진다(단계가 닫히거나 버튼이 없어짐). 수업 제목으로
+	}
+
+	async function requestClosed() {
+		requestOpen = false;
+		await tick();
+		// 연 버튼으로 돌려준다. 그사이 화면이 바뀌어 없으면 지금 화면의 요청 버튼이나 제목으로
+		(requestOpener?.isConnected ? requestOpener : (requestButton ?? (showStep ? stepHeading : heading)))?.focus();
+	}
 
 	async function checkIn(code: string): Promise<StepOutcome | null> {
 		const sessionId = liveState?.session.id;
@@ -504,24 +565,30 @@
 <p role="status" data-class-status class="sr-only">{announcement}</p>
 
 <!-- 출석 결과 안내: 늘 있는 알림 자리. 출석코드 단계가 사라진 뒤 수업 화면 위에 남는다(AC12, AC14, AC16) -->
-<div role="status" data-attendance-notice class={attendanceNotice ? '' : 'sr-only'}>
-	{#if attendanceNotice}
+<div role="status" data-attendance-notice data-request-status class={shownNotice ? '' : 'sr-only'}>
+	{#if shownNotice}
 		<p
-			class="alert {attendanceNotice.tone === 'warning'
+			class="alert {shownNotice.tone === 'warning'
 				? 'alert-warning'
-				: attendanceNotice.tone === 'success'
+				: shownNotice.tone === 'success'
 					? 'alert-success'
 					: 'alert-info'}"
 		>
-			<Icon name={attendanceNotice.tone === 'warning' ? 'warning-circle' : attendanceNotice.tone === 'success' ? 'check' : 'info-circle'} />
-			{attendanceNotice.text}
+			<Icon name={shownNotice.tone === 'warning' ? 'warning-circle' : shownNotice.tone === 'success' ? 'check' : 'info-circle'} />
+			{shownNotice.text}
 		</p>
 	{/if}
 </div>
 
 {#if liveState && showStep}
 	{#key liveState.session.id}
-		<AttendanceCodeStep classroom={title} session={liveState.session.title} onSubmit={checkIn} bind:heading={stepHeading} />
+		<AttendanceCodeStep
+			classroom={title}
+			session={liveState.session.title}
+			onSubmit={checkIn}
+			onRequest={canRequest ? openRequest : undefined}
+			bind:heading={stepHeading}
+		/>
 	{/key}
 {:else if liveState}
 	<div class="flex flex-col gap-4" bind:this={liveBox} onfocusin={() => (focusInLive = true)} onfocusout={leftLive}>
@@ -562,6 +629,17 @@
 				<span class="font-medium">{nickname}</span>
 			</p>
 		</div>
+		{#if canRequest}
+			<!-- 코드를 넣지 못했을 때(마감 뒤 포함, AC14) 수기 출석을 요청한다(AC17) -->
+			<button
+				type="button"
+				class="btn btn-outline self-start"
+				bind:this={requestButton}
+				onclick={(e) => openRequest(e.currentTarget)}
+			>
+				수기 출석 요청
+			</button>
+		{/if}
 
 		<!-- 따라가기 줄(AC24, AC26~AC28). 상태 글은 바뀔 때 화면 낭독기에도 읽힌다 -->
 		<div class="flex flex-col gap-2">
@@ -687,4 +765,14 @@
 			{/if}
 		</section>
 	{/if}
+{/if}
+
+{#if requestOpen && liveState}
+	<AttendanceRequestDialog
+		{classroomId}
+		sessionId={liveState.session.id}
+		onSent={requestSent}
+		onClose={requestClosed}
+		onStale={() => classLive?.reload()}
+	/>
 {/if}

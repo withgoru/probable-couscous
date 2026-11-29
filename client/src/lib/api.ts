@@ -587,6 +587,26 @@ export async function checkInAttendance(
 	return (await res.json()) as { status: string; already: boolean };
 }
 
+/**
+ * 학생 수기 출석 요청(003 AC17). 진행 중인 회차에서 회차마다 한 번. 사유는 1~200자(서버가 앞뒤 공백을 지운다).
+ * 이미 보냄·이미 출석·진행 중이 아님(409), 사유 형식(422), 명단에 없음(403)은 서버의 안내로 ApiError가 된다.
+ */
+export async function requestAttendance(
+	classroomId: number,
+	sessionId: number,
+	reason: string,
+	fetchFn: FetchFn = fetch
+): Promise<{ id: number; request: 'pending' }> {
+	const res = await fetchFn(`/api/class/${classroomId}/sessions/${sessionId}/attendance-requests`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify({ reason })
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { id: number; request: 'pending' };
+}
+
 /** 수업 종료(AC37). 회차가 '종료'가 된다. 이미 끝났으면 그대로 돌려준다. */
 export function endSession(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<StartedSession> {
 	return postSession(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/end`);

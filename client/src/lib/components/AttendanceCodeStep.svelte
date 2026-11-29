@@ -23,9 +23,11 @@
 		session: string;
 		/** 6자리를 보낸다. 단계에 남아 보일 결과를, 수업 화면으로 가면 null을 돌려준다. */
 		onSubmit: (code: string) => Promise<StepOutcome | null>;
+		/** 수기 출석 요청을 연다(T022). 이미 보냈거나 거절됐으면 넘기지 않는다(다시 보낼 수 없다, AC17). */
+		onRequest?: (opener: HTMLElement) => void;
 		heading?: HTMLElement | null;
 	};
-	let { classroom, session, onSubmit, heading = $bindable(null) }: Props = $props();
+	let { classroom, session, onSubmit, onRequest, heading = $bindable(null) }: Props = $props();
 
 	const GUIDE = '교실 화면의 숫자 6자리를 입력하세요. 15초마다 바뀌니 보이는 숫자를 바로 입력하세요.';
 	const INCOMPLETE = '숫자 6자리를 모두 입력해 주세요.';
@@ -153,11 +155,21 @@
 	</button>
 </form>
 
-<section class="card gap-3 py-4" aria-labelledby="attendance-help-title">
-	<div class="card-content flex flex-col gap-1">
-		<h2 id="attendance-help-title" class="font-semibold">코드를 넣을 수 없나요?</h2>
-		<p class="text-sm text-muted-foreground">
-			교실 화면이 보이지 않거나 시간 안에 넣지 못했다면 교수님께 수기 출석을 요청할 수 있습니다.
-		</p>
-	</div>
-</section>
+<!-- 수기 출석 요청 안내(AC10, AC17): 아직 요청하지 않았을 때만. 보냈거나 거절됐으면 다시 보낼 수 없다 -->
+{#if onRequest}
+	<section class="card gap-3 py-4" aria-labelledby="attendance-help-title">
+		<div class="card-content flex flex-col gap-1">
+			<h2 id="attendance-help-title" class="font-semibold">코드를 넣을 수 없나요?</h2>
+			<p class="text-sm text-muted-foreground">
+				교실 화면이 보이지 않거나 시간 안에 넣지 못했다면 교수님께 수기 출석을 요청할 수 있습니다.
+			</p>
+			<button
+				type="button"
+				class="btn btn-outline mt-2 self-start"
+				onclick={(e) => onRequest?.(e.currentTarget as HTMLElement)}
+			>
+				수기 출석 요청 보내기
+			</button>
+		</div>
+	</section>
+{/if}
