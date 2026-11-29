@@ -81,8 +81,12 @@ def test_only_that_students_connection_is_closed(world, how):
         assert until_seen(teacher, "ack", seen)["req"] == "after"
         assert until(lee_ws, "position")["current"] == {"slide": 2, "click": 0}
         seen += drain(world, teacher, cid)
-        # 교수 화면에는 누가 빠졌는지 오지 않는다(현황 숫자만 바뀐다)
-        assert [m["type"] for m in seen if m["type"] not in ("presence", "ack", "position")] == []
+        # 교수 화면에는 누가 빠졌는지 오지 않는다(현황 숫자만 바뀐다). 명단에서 빼면 출석 수(003 AC6)도 숫자로만 온다
+        others = [m for m in seen if m["type"] not in ("presence", "ack", "position")]
+        if how == "remove":
+            assert others == [{"type": "attendance.tally", "session_id": sid, "present": 0, "roster": 1, "pending": 0}]
+        else:
+            assert others == []
 
 
 def test_every_screen_of_that_student_is_closed(world):

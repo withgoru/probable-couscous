@@ -29,9 +29,8 @@ from app.authz import Action, Granted
 from app.class_access import NOT_FOUND, guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
-from app.realtime import publish_class
+from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, publish_class
 from app.sessions import load_session
-from app.ws_class import MEMBER_ONLY, PROFESSOR_ONLY
 
 router = APIRouter()
 

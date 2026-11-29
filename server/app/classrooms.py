@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import events
+from app.attendance_notify import publish_live_tally
 from app.authz import Action, ClassroomRef, Granted, guard, guard_account
 from app.challenges import supersede_classroom
 from app.clock import Clock
@@ -277,6 +278,7 @@ def add_student(body: NewStudent, granted: RosterGuard, db: Db, clock: ClockDep,
     except RosterError as err:
         raise _roster_problem(err) from err
     publish_admin(request, granted.resource.id, "roster.updated")  # 저장이 끝난 뒤에 알린다
+    publish_live_tally(request, db, granted.resource.id)  # 수업 중이면 교수 화면의 출석 N / M(003 AC6)
     return {"id": entry_id, "student_no": entry.student_no, "name": entry.name, "email": entry.email_norm}
 
 
@@ -294,6 +296,7 @@ def remove_student(entry_id: int, granted: RosterGuard, db: Db, clock: ClockDep,
     for challenge_id in gone:  # 저장이 끝난 뒤에 알린다
         publish_admin(request, classroom_id, "pending_auth.updated", id=challenge_id)
     publish_admin(request, classroom_id, "roster.updated")
+    publish_live_tally(request, db, classroom_id)
     if membership_id is not None:  # 수업 중이면 그 학생의 연결을 닫는다(002 AC44)
         publish_class(request, classroom_id, "member_revoked", membership_id=membership_id, reason="removed")
     return {"id": entry_id, "removed": True}
@@ -361,6 +364,7 @@ def import_roster(
         raise _roster_problem(err) from err
     if result["added"]:
         publish_admin(request, granted.resource.id, "roster.updated")
+        publish_live_tally(request, db, granted.resource.id)
     return result
 
 

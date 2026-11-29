@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_QUEUE = 100
 RESYNC = {"type": "resync"}
+# 수업 방 발행의 받는 쪽(`to`). ws_class가 걸러 보낸다. 다른 모듈이 ws_class를 가져오지 않고도 쓰게 여기 둔다
+PROFESSOR_ONLY = "professor"  # 교수 화면(프로젝터 제외)만 받는다
+MEMBER_ONLY = "member"  # `membership_id`의 학생 화면만 받는다. 번호는 떼고 보낸다(003 attendance.mine)
 
 
 def admin_room(classroom_id: int) -> str:

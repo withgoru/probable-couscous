@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app import events
+from app.attendance_notify import publish_live_tally
 from app.authz import Action, Granted, guard
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
@@ -114,6 +115,7 @@ def approve(request_id: int, granted: DecideGuard, db: Db, request: Request):
         )
     publish_admin(request, classroom_id, "join_request.updated", id=request_id, status="approved")
     publish_admin(request, classroom_id, "roster.updated")
+    publish_live_tally(request, db, classroom_id)  # 수업 중이면 교수 화면의 출석 N / M(003 AC6)
     return {"id": request_id, "status": "approved"}
 
 
