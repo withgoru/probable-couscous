@@ -16,6 +16,7 @@
 	import PendingAuthSection from '#lib/components/PendingAuthSection.svelte';
 	import RosterSection from '#lib/components/RosterSection.svelte';
 	import ClassStart from '#lib/components/ClassStart.svelte';
+	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
 	import DeckSection from '#lib/components/DeckSection.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import type { PageProps } from './$types';
@@ -159,6 +160,10 @@
 			<JoinRequestsSection classroomId={data.classroom.id} {requests} loadError={requestsError} {onDecided} />
 			<PendingAuthSection items={pending} {now} loadError={pendingError} />
 		</div>
+		<!-- 강좌 설정: 출석 받는 시간(003 AC1). 강좌가 바뀌면 새로 시작한다 -->
+		{#key data.classroom.id}
+			<AttendanceSettings classroomId={data.classroom.id} minutes={data.classroom.attendance_minutes} archived={data.classroom.status === 'archived'} />
+		{/key}
 		{#if data.invite}
 			<InviteCard
 				classroomId={data.classroom.id}

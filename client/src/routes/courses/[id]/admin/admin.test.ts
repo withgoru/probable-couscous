@@ -373,3 +373,29 @@ describe('관리 페이지의 입장 요청과 대기 중인 인증', () => {
 		expect(live.connectAdmin).not.toHaveBeenCalled();
 	});
 });
+
+describe('출석 받는 시간 (003 AC1, T023)', () => {
+	const page = (classroom: typeof MINE & { attendance_minutes?: number }) => ({
+		params: { id: '7' },
+		data: { me: null, classroom, roster: ROSTER, invite: INVITE, sessions: SESSIONS, notice: null }
+	});
+
+	it('값이 없으면 10분이고, 고르면 이 강좌로 저장한다', async () => {
+		const fetch = vi.fn(async () => new Response(JSON.stringify({ attendance_minutes: 5 }), { status: 200 }));
+		vi.stubGlobal('fetch', fetch);
+		render(AdminPage, page(MINE));
+		expect((screen.getByRole('radio', { name: '10분' }) as HTMLInputElement).checked).toBe(true);
+		await fireEvent.click(screen.getByRole('radio', { name: '5분' }));
+		await waitFor(() =>
+			expect(fetch).toHaveBeenCalledWith('/api/classrooms/7/attendance-settings', expect.objectContaining({ method: 'PUT' }))
+		);
+		vi.unstubAllGlobals();
+	});
+
+	it('관리 페이지에 강좌의 출석 받는 시간 선택이 있다', () => {
+		render(AdminPage, page({ ...MINE, attendance_minutes: 15 }));
+		const group = screen.getByRole('radiogroup', { name: '출석 받는 시간' });
+		expect((screen.getByRole('radio', { name: '15분' }) as HTMLInputElement).checked).toBe(true);
+		expect(group.closest('section')).not.toBeNull();
+	});
+});
