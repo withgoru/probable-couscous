@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique, type FocusIssue } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
+import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode, type Student } from './helpers';
 
 // T034(AC50, AC51, C14): 키보드만으로 끝까지 가는지, 지나가는 모든 요소의 포커스 링과 44px, 390px 가로 스크롤,
 // 그리고 axe로 화면마다 WCAG 2.2 AA 자동 점검.
@@ -442,5 +442,251 @@ test.describe('002 수업 화면 (AC45)', () => {
 
 		expect(unique(issues), '대기·미리 보기·다시 보기의 포커스 링·크기 문제').toEqual([]);
 		await context.close();
+	});
+});
+
+test.describe('003 출석 (AC28)', () => {
+
+	/** 명단 학생 둘, 묶음이 있는 회차 하나. 학생 화면은 각자의 컨텍스트로 들어와 둔다. */
+	async function attendanceClass(browser: Browser, title: string) {
+		const one = student('a11y-att', '김철수', '20240001');
+		const two = student('a11y-att', '이영희', '20240002');
+		const room = await classroomWith([one, two], `접근성 출석 ${Date.now()}`);
+		const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title } })).json();
+		const upload = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/deck?filename=deck.zip`, {
+			headers: { 'Content-Type': 'application/zip' },
+			data: readFileSync(DECK_ZIP)
+		});
+		expect(upload.status(), await upload.text()).toBe(200);
+		const enter = async (s: Student) => {
+			const context = await browser.newContext({ viewport: PHONE });
+			const page = await context.newPage();
+			await requestCode(page, room.token, s.email);
+			await typeCode(page, await lastCode(s.email));
+			await page.getByRole('button', { name: '확인하고 입장' }).click();
+			await expect(page.getByText('입장했습니다')).toBeVisible();
+			await noTransitions(page);
+			return { context, page };
+		};
+		const code = async () =>
+			(await (await room.api.get(`/api/classrooms/${room.id}/sessions/${session.id}/attendance/code`)).json()).current
+				.code as string;
+		return { ...room, sessionId: session.id as number, one, two, enter, code };
+	}
+
+	const LIVE = '[role="status"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]';
+
+	/**
+	 * 결과 글이 화면 낭독기가 읽는 자리(role=status·alert, aria-live=polite·assertive) 안에 있다.
+	 * 자리는 글과 함께 새로 생기면 읽히지 않으므로 늘 두어야 한다(각 컴포넌트 단위 테스트가 본다).
+	 */
+	async function expectAnnounced(page: Page, text: string) {
+		const node = page.getByText(text, { exact: true });
+		await expect(node).toBeVisible();
+		const live = await node.evaluate((el, selector) => !!el.closest(selector), LIVE);
+		expect(live, `"${text}"가 aria-live 자리에 있다`).toBe(true);
+	}
+
+	/** 15초마다 바뀌는 코드는 낭독하지 않는다(plan C14). */
+	async function expectNotAnnounced(code: Locator) {
+		expect(await code.evaluate((el, selector) => !!el.closest(selector), LIVE)).toBe(false);
+	}
+
+	test('교수: 키보드만으로 출석 시간 고르기 → 마감·다시 받기 → 요청 승인 → 프로젝터 → 직접 바꾸기 → CSV', async ({
+		browser
+	}) => {
+		test.setTimeout(120_000);
+		const issues: FocusIssue[] = [];
+		const room = await attendanceClass(browser, '8주차 1회차');
+		const [one, two] = [await room.enter(room.one), await room.enter(room.two)];
+		const context = await browser.newContext({ viewport: DESKTOP, acceptDownloads: true });
+		const prof = await context.newPage();
+		await prof.goto('/api/auth/github/login');
+		await prof.waitForURL('**/courses');
+		await prof.goto(`/courses/${room.id}/admin`);
+		await noTransitions(prof);
+
+		// 관리 페이지: 출석 받는 시간(라디오, 화살표로 고른다)과 출석부 카드(AC1, AC24)
+		await expectNoAxeViolations(prof, '출석 받는 시간과 출석부가 있는 관리 페이지');
+		await tabTo(prof, prof.getByRole('radio', { name: '10분', exact: true }), issues);
+		await prof.keyboard.press('ArrowLeft');
+		await expect(prof.getByRole('radio', { name: '5분', exact: true })).toBeChecked();
+		await expectAnnounced(prof, '저장했습니다.');
+		await tabAround(prof, issues, 80);
+
+		// 수업 시작 → 교수 수업 화면의 출석코드 상자(AC2~AC5)
+		await tabTo(prof, prof.getByRole('button', { name: '수업 시작' }), issues);
+		await prof.keyboard.press('Enter');
+		await expect(prof).toHaveURL(new RegExp(`/courses/${room.id}/live$`));
+		await noTransitions(prof);
+		await expect(prof.getByTestId('attendance-code')).toHaveText(/^\d{6}$/);
+		await expectNoAxeViolations(prof, '출석코드 상자가 있는 교수 수업 화면');
+		await expectNotAnnounced(prof.getByTestId('attendance-code'));
+		await tabTo(prof, prof.getByRole('button', { name: '5분 연장' }), issues);
+		const extended = prof.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/attendance/extend'));
+		await prof.keyboard.press('Enter');
+		expect((await extended).status()).toBe(200); // 연장이 끝난 뒤에 마감한다(받는 동안은 마감 창이 열리지 않는다)
+		await expect(prof.getByRole('button', { name: '5분 연장' })).toHaveAttribute('aria-disabled', 'false');
+		await tabTo(prof, prof.getByRole('button', { name: '출석 마감' }), issues);
+		await prof.keyboard.press('Enter');
+		const closeDialog = prof.getByRole('alertdialog');
+		await expect(closeDialog).toContainText('출석을 마감할까요?');
+		await expectNoAxeViolations(prof, '출석 마감 확인 창');
+		await tabTo(prof, closeDialog.getByRole('button', { name: '출석 마감' }), issues, 5);
+		await prof.keyboard.press('Enter');
+		await expect(prof.getByText('출석 마감 · 출석 0 / 2')).toBeVisible();
+		await expect(prof.getByRole('button', { name: '출석 다시 받기' })).toBeFocused(); // 초점을 잃지 않는다
+		issues.push(...(await checkFocused(prof))); // 화면이 옮긴 초점도 링과 44px를 본다
+		await prof.keyboard.press('Enter');
+		await expect(prof.getByTestId('attendance-code')).toHaveText(/^\d{6}$/);
+
+		// 학생 하나는 코드로, 하나는 수기 요청(교수 화면 쪽 확인이라 학생 조작은 API로 한다)
+		const origin = { Origin: new URL(one.page.url()).origin };
+		const checkIn = await one.page.request.post(`/api/class/${room.id}/sessions/${room.sessionId}/attendance`, {
+			data: { code: await room.code(), client_key: 'a11y-1' },
+			headers: origin
+		});
+		expect(checkIn.status(), await checkIn.text()).toBe(200);
+		const asked = await two.page.request.post(`/api/class/${room.id}/sessions/${room.sessionId}/attendance-requests`, {
+			data: { reason: '배터리가 없었습니다' },
+			headers: origin
+		});
+		expect(asked.status(), await asked.text()).toBe(201);
+
+		// 수기 출석 요청 펼침과 승인(AC18, AC19)
+		await tabTo(prof, prof.getByRole('button', { name: '수기 출석 요청 1' }), issues);
+		await prof.keyboard.press('Enter');
+		await expect(prof.getByRole('list', { name: '수기 출석 요청 목록' })).toContainText('배터리가 없었습니다');
+		await expectNoAxeViolations(prof, '수기 출석 요청을 펼친 교수 수업 화면');
+		await tabTo(prof, prof.getByRole('button', { name: '승인: 이영희' }), issues);
+		await prof.keyboard.press('Enter');
+		await expect(prof.getByText('출석 2 / 2', { exact: true })).toBeVisible();
+		await expect(prof.getByRole('button', { name: /^수기 출석 요청/ })).toBeFocused(); // 마지막 요청이면 펼침 버튼으로
+		issues.push(...(await checkFocused(prof)));
+		await tabAround(prof, issues, 80);
+
+		// 프로젝터 출석코드 카드(AC8)
+		await tabTo(prof, prof.getByRole('button', { name: '프로젝터 화면 열기' }), issues);
+		const popup = context.waitForEvent('page');
+		await prof.keyboard.press('Enter');
+		const projector = await popup;
+		await projector.setViewportSize({ width: 1920, height: 1080 });
+		await noTransitions(projector);
+		await expect(projector.getByRole('region', { name: '출석코드' })).toBeVisible();
+		await expect(projector.getByText('15초마다 바뀝니다')).toBeVisible();
+		await expectNotAnnounced(projector.getByTestId('projector-code'));
+		await expectNoAxeViolations(projector, '출석코드 카드가 있는 프로젝터 화면');
+		await projector.close();
+
+		// 관리 페이지의 출석 현황 표(AC21, AC22): 상태는 아이콘과 글, 키보드로 거르고 바꾼다
+		await prof.goto(`/courses/${room.id}/admin`);
+		await noTransitions(prof);
+		const card = prof.getByRole('region', { name: '출석 현황' });
+		await expect(card.getByText('출석 2 / 2')).toBeVisible();
+		await expectNoAxeViolations(prof, '출석 현황 표가 있는 관리 페이지');
+		// 상태는 색만이 아니라 아이콘과 글(AC28)
+		const statusOf = (name: string) => card.getByRole('row', { name: new RegExp(name) }).getByRole('cell').nth(2);
+		await expect(statusOf('김철수')).toHaveText('출석');
+		await expect(statusOf('이영희')).toHaveText('출석 (수기)');
+		for (const name of ['김철수', '이영희']) await expect(statusOf(name).locator('svg')).toHaveCount(1);
+		await tabTo(prof, card.getByRole('button', { name: '결석으로 바꾸기: 김철수' }), issues);
+		await prof.keyboard.press('Enter');
+		const confirm = prof.getByRole('alertdialog');
+		await expect(confirm).toContainText('코드로 출석한 학생입니다. 결석으로 바꿀까요?');
+		await expectNoAxeViolations(prof, '코드 출석을 결석으로 바꾸는 확인 창');
+		await tabTo(prof, confirm.getByRole('button', { name: '결석으로 바꾸기' }), issues, 5);
+		await prof.keyboard.press('Enter');
+		await expect(card.getByText('출석 1 / 2')).toBeVisible();
+		await expect(card.getByRole('button', { name: '출석으로 바꾸기: 김철수' })).toBeFocused();
+		issues.push(...(await checkFocused(prof)));
+		await expect(statusOf('김철수')).toHaveText('결석');
+		await expect(statusOf('김철수').locator('svg')).toHaveCount(1);
+		await tabTo(prof, card.getByRole('button', { name: /^결석 1/ }), issues);
+		await prof.keyboard.press('Enter');
+		await expect(card.getByRole('button', { name: /^결석 1/ })).toHaveAttribute('aria-pressed', 'true');
+		await expect(card.getByRole('table', { name: '출석 현황' }).getByRole('row')).toHaveCount(2); // 머리 줄 + 김철수
+
+		// 출석부 내려받기(AC24)
+		const downloading = prof.waitForEvent('download');
+		await tabTo(prof, prof.getByRole('button', { name: '출석부 내려받기(CSV)' }), issues);
+		await prof.keyboard.press('Enter');
+		await downloading;
+		await expectAnnounced(prof, '출석부 파일을 받았습니다.');
+		await tabAround(prof, issues, 100);
+		await prof.setViewportSize(PHONE);
+		await expectNoHorizontalScroll(prof, '관리 페이지 390px');
+
+		expect(unique(issues), '003 교수 화면의 포커스 링·크기 문제').toEqual([]);
+		await Promise.all([context.close(), one.context.close(), two.context.close()]);
+	});
+
+	test('학생(390px): 키보드만으로 출석코드 넣기(틀림·맞음)와 수기 출석 요청, 결과는 낭독된다', async ({ browser }) => {
+		test.setTimeout(90_000);
+		const issues: FocusIssue[] = [];
+		const room = await attendanceClass(browser, '8주차 2회차');
+		const [one, two] = [await room.enter(room.one), await room.enter(room.two)];
+		expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${room.sessionId}/start`)).status()).toBe(200);
+
+		// 출석코드 단계: 휴대폰 숫자 자판(inputmode, AC28)과 자동 완성 끄기(plan C14)
+		const phone = one.page;
+		await expect(phone.getByRole('heading', { level: 1, name: '출석코드' })).toBeVisible();
+		const field = phone.getByLabel('출석코드 6자리');
+		await expect(field).toHaveAttribute('inputmode', 'numeric');
+		await expect(field).toHaveAttribute('autocomplete', 'off'); // 메일로 받은 입장 인증 코드를 제안하지 않는다(plan C14, T027 결정)
+		await expectNoAxeViolations(phone, '학생 출석코드 단계');
+		await expectNoHorizontalScroll(phone, '학생 출석코드 단계');
+		await tabAround(phone, issues, 30);
+
+		// 틀린 코드: 무엇이 틀렸는지 알림으로 읽힌다(AC13)
+		const right = await room.code();
+		const wrong = right === '000000' ? '111111' : '000000';
+		await tabTo(phone, field, issues);
+		await phone.keyboard.type(wrong);
+		await phone.keyboard.press('Enter');
+		await expectAnnounced(phone, '코드가 맞지 않습니다. 교실 화면의 숫자를 다시 확인해 주세요.');
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+		await expectNoAxeViolations(phone, '틀린 코드 안내가 있는 출석코드 단계');
+
+		// 맞는 코드: "출석했습니다."가 낭독되고 배지는 아이콘과 글(AC12, AC28).
+		// 틀리면 칸이 비고 초점이 칸에 남는다(키보드로 바로 다시 넣는다)
+		await expect(field).toBeFocused();
+		await expect(field).toHaveValue('');
+		await phone.keyboard.type(await room.code());
+		await phone.keyboard.press('Enter');
+		await expectAnnounced(phone, '출석했습니다.');
+		const badge = phone.locator('[data-attendance-badge]');
+		await expect(badge).toHaveText('출석 완료');
+		await expect(badge.locator('svg')).toHaveCount(1);
+		await expectNoAxeViolations(phone, '출석 완료 배지가 있는 학생 수업 화면');
+		await expectNoHorizontalScroll(phone, '출석 완료 배지가 있는 학생 수업 화면');
+
+		// 다른 학생: 단계의 도움 카드에서 키보드로 수기 출석 요청(AC17)
+		const other = two.page;
+		await tabTo(other, other.getByRole('button', { name: '수기 출석 요청 보내기' }), issues);
+		await other.keyboard.press('Enter');
+		const dialog = other.getByRole('dialog', { name: '수기 출석 요청' });
+		await expect(dialog.getByLabel('사유')).toBeFocused();
+		await expectNoAxeViolations(other, '수기 출석 요청 창');
+		await expectNoHorizontalScroll(other, '수기 출석 요청 창');
+		// 창은 위에 떠 있어 문서 너비에 잡히지 않는다. 창 자체가 화면 안에 있고 안에서도 넘치지 않는지 본다
+		const box = (await dialog.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
+		expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth), '수기 출석 요청 창 안의 가로 넘침').toBeLessThanOrEqual(0);
+		// 비운 채 보내면 무엇을 고칠지 읽히고 사유 칸으로 돌아온다
+		await tabTo(other, dialog.getByRole('button', { name: '요청 보내기' }), issues, 5);
+		await other.keyboard.press('Enter');
+		await expectAnnounced(other, '사유를 1~200자로 적어 주세요.');
+		await expect(dialog.getByLabel('사유')).toBeFocused();
+		await other.keyboard.type('휴대폰 배터리가 없었습니다');
+		await tabTo(other, dialog.getByRole('button', { name: '요청 보내기' }), issues, 5);
+		await other.keyboard.press('Enter');
+		await expectAnnounced(other, '요청을 보냈습니다. 교수님이 확인하면 출석 처리됩니다.');
+		await expect(other.getByRole('heading', { level: 1, name: room.name })).toBeFocused(); // 연 버튼이 사라진다
+		await expectNoAxeViolations(other, '요청을 보낸 학생 수업 화면');
+		await tabAround(other, issues, 30);
+
+		expect(unique(issues), '003 학생 화면의 포커스 링·크기 문제').toEqual([]);
+		await Promise.all([one.context.close(), two.context.close()]);
 	});
 });
