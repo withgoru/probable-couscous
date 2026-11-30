@@ -25,7 +25,7 @@ describe('출석코드 단계 (AC10)', () => {
 		expect(screen.getByRole('heading', { level: 1, name: '출석코드' })).toBeTruthy();
 		expect(screen.getByText(GUIDE)).toBeTruthy();
 		expect(input().getAttribute('inputmode')).toBe('numeric');
-		expect(input().getAttribute('autocomplete')).toBe('off');
+		expect(input().getAttribute('autocomplete')).toBe('off'); // 일회용 코드 제안(입장 인증 코드)을 끈다(plan C14, T027 결정)
 		expect(submit()).toBeTruthy();
 		const help = screen.getByRole('region', { name: '코드를 넣을 수 없나요?' });
 		expect(help.textContent).toContain('수기 출석');
