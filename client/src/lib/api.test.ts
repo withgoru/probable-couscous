@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, changeAttendance, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
+import { ApiError, archiveClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -655,5 +655,36 @@ describe('출석 현황 API (003 AC21, AC22, T024)', () => {
 	it('거절하면 서버의 안내로 ApiError를 낸다', async () => {
 		const fetch = vi.fn(() => json(404, { detail: '명단에 없는 학생입니다. 명단을 새로 고친 뒤 다시 시도해 주세요.' }));
 		await expect(changeAttendance(7, 5, 8, 'present', fetch)).rejects.toMatchObject({ status: 404 });
+	});
+});
+
+describe('출석부 내려받기 API (003 AC24, T025)', () => {
+	const csv = (headers: Record<string, string>) =>
+		vi.fn(() => Promise.resolve(new Response('\ufeff학번,이름,출석 횟수\r\n', { status: 200, headers })));
+
+	it('강좌의 출석부 CSV를 받고 서버가 준 파일 이름(한글)을 쓴다', async () => {
+		const fetch = csv({
+			'Content-Type': 'text/csv; charset=utf-8',
+			'Content-Disposition': `attachment; filename="attendance.csv"; filename*=UTF-8''${encodeURIComponent('알고리즘 A반 출석부.csv')}`
+		});
+		const file = await downloadAttendanceCsv(7, fetch);
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/classrooms/7/attendance.csv');
+		expect(init).toMatchObject({ credentials: 'same-origin', headers: { Accept: 'text/csv' } });
+		expect(file.fileName).toBe('알고리즘 A반 출석부.csv');
+		expect(file.blob.size).toBeGreaterThan(0);
+	});
+
+	it('파일 이름이 없거나 읽을 수 없으면 attendance.csv다', async () => {
+		expect((await downloadAttendanceCsv(7, csv({}))).fileName).toBe('attendance.csv');
+		expect((await downloadAttendanceCsv(7, csv({ 'Content-Disposition': "attachment; filename*=UTF-8''%E0%A4%A" }))).fileName).toBe('attendance.csv');
+		const both = 'attachment; filename="book.csv"; filename*=UTF-8\'\'%E0%A4%A'; // 한글 이름을 읽을 수 없으면 기본 이름 칸
+		expect((await downloadAttendanceCsv(7, csv({ 'Content-Disposition': both }))).fileName).toBe('book.csv');
+		expect((await downloadAttendanceCsv(7, csv({ 'Content-Disposition': 'attachment; filename="book.csv"' }))).fileName).toBe('book.csv');
+	});
+
+	it('거절하면 서버의 안내로 ApiError를 낸다', async () => {
+		const fetch = vi.fn(() => json(403, { detail: '이 강좌에 대한 권한이 없습니다.' }));
+		await expect(downloadAttendanceCsv(7, fetch)).rejects.toMatchObject({ status: 403, message: '이 강좌에 대한 권한이 없습니다.' });
 	});
 });
