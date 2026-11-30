@@ -31,6 +31,8 @@ export type Classroom = {
 	/** 한 번이라도 시작한 회차 수(002 AC8). */
 	session_count: number;
 	created_at: string;
+	/** 003 출석 받는 시간(분, 5·10·15). 다음에 시작하는 수업부터 쓰인다(AC1). */
+	attendance_minutes?: number;
 };
 export type ClassroomList = {
 	classrooms: Classroom[];
@@ -605,6 +607,18 @@ export async function requestAttendance(
 	});
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as { id: number; request: 'pending' };
+}
+
+/** 강좌의 출석 받는 시간(003 AC1). 5·10·15분만 된다(아니면 422). 저장된 분을 돌려준다. */
+export async function saveAttendanceMinutes(classroomId: number, minutes: number, fetchFn: FetchFn = fetch): Promise<number> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/attendance-settings`, {
+		method: 'PUT',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify({ minutes })
+	});
+	if (!res.ok) throw await failure(res);
+	return ((await res.json()) as { attendance_minutes: number }).attendance_minutes;
 }
 
 /** 수업 종료(AC37). 회차가 '종료'가 된다. 이미 끝났으면 그대로 돌려준다. */
