@@ -540,19 +540,73 @@ export type AttendanceRequest = {
 	created_at: string;
 };
 
+export type AttendanceStatus = 'present' | 'manual' | 'absent';
+
+/** 출석 현황의 한 학생(지금 명단 순서). `at`은 출석을 만든 기록의 시각이고 결석이면 없다. */
+export type AttendanceRow = {
+	roster_entry_id: number;
+	student_no: string;
+	name: string;
+	status: AttendanceStatus;
+	at: string | null;
+	/** 마지막 기록의 출처. 코드 출석을 결석으로 바꿀 때 확인하는 데 쓴다(AC21). 기록이 없으면 null. */
+	source: 'code' | 'request' | 'manual' | null;
+};
+
+/** 회차의 출석 현황(AC20, AC22, AC25). 한 번도 시작하지 않은 회차면 `started: false`뿐이다(AC23). */
+export type AttendanceTable =
+	| { started: false }
+	| {
+			started: true;
+			present: number;
+			roster: number;
+			pending: number;
+			students: AttendanceRow[];
+			requests: AttendanceRequest[];
+	  };
+
+export async function fetchAttendanceTable(
+	classroomId: number,
+	sessionId: number,
+	fetchFn: FetchFn = fetch
+): Promise<AttendanceTable> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance`, {
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as AttendanceTable;
+}
+
 /** 회차의 대기 중인 수기 출석 요청(AC18). 출석 현황에서 가져온다. 한 번도 시작하지 않은 회차면 빈 목록이다. */
 export async function fetchAttendanceRequests(
 	classroomId: number,
 	sessionId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<AttendanceRequest[]> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance`, {
+	const table = await fetchAttendanceTable(classroomId, sessionId, fetchFn);
+	return table.started ? (table.requests ?? []) : [];
+}
+
+/**
+ * 교수가 상태를 직접 바꾼다(AC21). 결석 → 출석은 "출석 (수기)"가 된다. 끝난 회차도 된다.
+ * 시작하지 않은 회차(409), 명단에 없음(404)은 서버의 안내로 ApiError가 된다.
+ */
+export async function changeAttendance(
+	classroomId: number,
+	sessionId: number,
+	rosterEntryId: number,
+	status: 'present' | 'absent',
+	fetchFn: FetchFn = fetch
+): Promise<Pick<AttendanceRow, 'roster_entry_id' | 'status' | 'at' | 'source'>> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/${rosterEntryId}`, {
+		method: 'PUT',
 		credentials: 'same-origin',
-		headers: { Accept: 'application/json' }
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify({ status })
 	});
 	if (!res.ok) throw await failure(res);
-	const body = (await res.json()) as { started: boolean; requests?: AttendanceRequest[] };
-	return body.started ? (body.requests ?? []) : [];
+	return (await res.json()) as Pick<AttendanceRow, 'roster_entry_id' | 'status' | 'at' | 'source'>;
 }
 
 /** 수기 출석 요청 승인·거절(AC19). 한 번뿐이다. 이미 처리했으면 409, 찾을 수 없으면 404(서버 안내로 ApiError). */

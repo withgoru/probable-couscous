@@ -19,6 +19,7 @@
 	import shieldCheck from 'iconoir/icons/regular/shield-check.svg?raw';
 	import user from 'iconoir/icons/regular/user.svg?raw';
 	import warningCircle from 'iconoir/icons/regular/warning-circle.svg?raw';
+	import xmark from 'iconoir/icons/regular/xmark.svg?raw';
 
 	const ICONS = {
 		check,
@@ -39,7 +40,8 @@
 		send,
 		'shield-check': shieldCheck,
 		user,
-		'warning-circle': warningCircle
+		'warning-circle': warningCircle,
+		xmark
 	} as const;
 
 	export type IconName = keyof typeof ICONS;

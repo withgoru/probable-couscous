@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
+import { ApiError, archiveClassroom, changeAttendance, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -612,5 +612,48 @@ describe('출석 받는 시간 API (003 AC1, T023)', () => {
 	it('거절하면 서버의 안내로 ApiError를 낸다', async () => {
 		const fetch = vi.fn(() => json(422, { detail: '출석 받는 시간은 5분, 10분, 15분 중에서 골라 주세요.' }));
 		await expect(saveAttendanceMinutes(7, 7, fetch)).rejects.toMatchObject({ status: 422 });
+	});
+});
+
+describe('출석 현황 API (003 AC21, AC22, T024)', () => {
+	const TABLE = {
+		started: true,
+		present: 1,
+		roster: 2,
+		pending: 0,
+		students: [{ roster_entry_id: 8, student_no: '1', name: '김철수', status: 'present', at: 'x', source: 'code' }],
+		requests: []
+	};
+
+	it('회차의 출석 현황을 받는다', async () => {
+		const fetch = vi.fn(() => json(200, TABLE));
+		expect(await fetchAttendanceTable(7, 5, fetch)).toEqual(TABLE);
+		expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe('/api/classrooms/7/sessions/5/attendance');
+	});
+
+	it('시작하지 않은 회차면 started: false다', async () => {
+		const fetch = vi.fn(() => json(200, { started: false }));
+		expect(await fetchAttendanceTable(7, 5, fetch)).toEqual({ started: false });
+	});
+
+	it('상태를 직접 바꾼다(PUT)', async () => {
+		const fetch = vi.fn(() => json(200, { roster_entry_id: 8, status: 'absent', at: null, source: 'manual' }));
+		expect((await changeAttendance(7, 5, 8, 'absent', fetch)).status).toBe('absent');
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/classrooms/7/sessions/5/attendance/8');
+		expect(init.method).toBe('PUT');
+		expect(JSON.parse(String(init.body))).toEqual({ status: 'absent' });
+		expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json'); // 서버가 JSON으로 읽는다
+	});
+
+	it('출석 현황을 받지 못하면 서버의 안내로 ApiError를 낸다(수기 요청 목록도 같다)', async () => {
+		const fetch = vi.fn(() => json(404, { detail: '찾을 수 없는 회차입니다.' }));
+		await expect(fetchAttendanceTable(7, 5, fetch)).rejects.toMatchObject({ status: 404 });
+		await expect(fetchAttendanceRequests(7, 5, fetch)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('거절하면 서버의 안내로 ApiError를 낸다', async () => {
+		const fetch = vi.fn(() => json(404, { detail: '명단에 없는 학생입니다. 명단을 새로 고친 뒤 다시 시도해 주세요.' }));
+		await expect(changeAttendance(7, 5, 8, 'present', fetch)).rejects.toMatchObject({ status: 404 });
 	});
 });
