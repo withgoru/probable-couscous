@@ -13,7 +13,7 @@ disable-model-invocation: true
 
 - 문서 맨 위 frontmatter의 `status`는 `draft`, `approved`, `stale` 중 하나다.
 - **`approved`로 바꾸는 사람은 사용자뿐이다.** 절대 스스로 바꾸지 않는다.
-- 앞 단계 문서가 바뀌면 그 아래 단계는 `stale`로 바꾼다. 예: spec을 고치면 plan.md와 tasks.md를 `stale`로 바꾼다.
+- 의미 있는 요구사항 변경은 spec을 `draft`로, plan.md와 tasks.md를 `stale`로 바꾼다. 오탈자·표현 정리·근거 추가처럼 관찰 가능한 동작과 약속을 바꾸지 않는 편집은 승인 상태를 유지한다. 구분이 애매하면 더 높은 변경 수준으로 판단하고 `docs/workflow.md`를 따른다.
 - `docs/specs/INDEX.md`의 해당 행도 함께 갱신한다.
 
 ## 순서
@@ -32,7 +32,7 @@ disable-model-invocation: true
 
 ## 이미 spec.md가 있는 경우
 
-제자리에서 고친다. 이전 status가 `approved`였다면 `draft`로 내리고 plan.md, tasks.md를 `stale`로 바꾼다. 무엇을 바꿨는지 보고한다.
+제자리에서 고친다. 사용자 동작, AC, 범위 또는 개인정보·권한 약속을 바꾸는 경우 이전 status가 `approved`였더라도 `draft`로 내리고 plan.md, tasks.md를 `stale`로 바꾼다. 의미를 바꾸지 않는 편집은 status를 유지한다. 무엇을 바꿨는지와 변경 수준을 보고한다.
 
 ## Git 규칙 (GitHub Flow)
 

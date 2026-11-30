@@ -11,7 +11,7 @@ disable-model-invocation: true
 
 ## 상태 규칙
 
-`approved`는 사용자만 설정한다. 앞 단계가 바뀌면 아래 단계는 `stale`로 바꾼다. INDEX.md도 갱신한다. (자세한 규칙은 /sdd-spec 참조)
+`approved`는 사용자만 설정한다. 의미 있는 spec 변경은 이 plan과 tasks를 `stale`로 한다. 승인된 설계의 의미 있는 변경은 plan을 `draft`, tasks를 `stale`로 한다. 의미를 바꾸지 않는 편집은 status를 유지한다. INDEX.md도 실제 상태에 맞게 갱신한다. 자세한 규칙은 `docs/workflow.md`를 따른다.
 
 ## 순서
 

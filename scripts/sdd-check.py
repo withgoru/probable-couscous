@@ -10,8 +10,8 @@
   R1 spec.md, plan.md, tasks.md에 status(draft|approved|stale)가 있다
   R2 draft는 Draft PR 안에서만 허용한다 (main에는 draft가 들어갈 수 없다)
   R3 앞 단계가 approved가 아니면 뒤 단계는 approved일 수 없다 (spec -> plan -> tasks)
-  R4 feat/<번호>-T<nnn>-* 브랜치는 spec, plan, tasks가 모두 approved여야 하고,
-     (Draft PR이 아니면) tasks.md에서 해당 작업이 체크되어 있어야 한다
+  R4 feat/<번호>-T<nnn>[-T<mmm>...]-* 브랜치는 spec, plan, tasks가 모두 approved여야 하고,
+     (Draft PR이 아니면) tasks.md에서 브랜치에 적힌 모든 작업이 체크되어 있어야 한다
   R5 status: approved로 바꾸는 커밋에 Claude 공동 작성자 표시가 있으면 실패한다
      (approved는 사용자만 바꾼다)
 """
@@ -86,10 +86,11 @@ def check_docs(info, allow_draft):
 
 
 def check_branch(info, head_ref, allow_draft):
-    m = re.match(r"^feat/(\d{3})-T(\d{3})-", head_ref or "")
+    m = re.match(r"^feat/(\d{3})-((?:T\d{3}-)+)", head_ref or "")
     if not m:
         return
-    number, task = m.group(1), "T" + m.group(2)
+    number = m.group(1)
+    tasks = re.findall(r"T\d{3}", m.group(2))
     sid = next((s for s in info if s.startswith(number + "-")), None)
     if not sid:
         errors.append(f"R4 브랜치 {head_ref}: 스펙 {number}-* 폴더가 docs/specs/에 없습니다.")
@@ -102,9 +103,10 @@ def check_branch(info, head_ref, allow_draft):
     if allow_draft or "tasks" not in docs:
         return
     text = docs["tasks"]["text"]
-    checked = re.search(r"^\s*-\s*\[[xX]\]\s*\*\*" + task + r"\b", text, re.M)
-    if not checked:
-        errors.append(f"R4 브랜치 {head_ref}: tasks.md에서 {task}가 체크되어 있지 않습니다. 완료한 작업은 체크한 뒤 PR을 Ready로 바꾸세요.")
+    for task in tasks:
+        checked = re.search(r"^\s*-\s*\[[xX]\]\s*\*\*" + task + r"\b", text, re.M)
+        if not checked:
+            errors.append(f"R4 브랜치 {head_ref}: tasks.md에서 {task}가 체크되어 있지 않습니다. 완료한 모든 작업을 체크한 뒤 PR을 Ready로 바꾸세요.")
 
 
 def git(*args):

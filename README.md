@@ -39,7 +39,10 @@ GitHub Flow를 씁니다. 스펙·계획·작업 문서와 구현 작업마다 �
 | 2 | `/sdd-plan 001-classroom-entry` | plan.md | 읽고 `status: approved` |
 | 3 | `/sdd-tasks 001-classroom-entry` | tasks.md | 읽고 `status: approved` |
 | 4 | `/sdd-analyze 001-classroom-entry` | 점검 보고 (파일 수정 없음) | 문제 있으면 고치게 함 |
-| 5 | `/sdd-implement 001-classroom-entry` | 작업 하나 구현 | 결과 확인 후 "계속" |
+| 5 | `/sdd-implement 001-classroom-entry T003 [T004]` | 작업 하나 또는 연결된 작업 묶음 구현 | 결과 확인 후 "계속" |
+
+- 새 기능과 요구사항·설계 변경은 전체 SDD 승인을 거칩니다. 승인 범위 안의 버그 수정, 테스트 보강, 내부 구현 변경은 새 스펙 문서를 만들지 않습니다. 변경 분류는 `docs/workflow.md`를 따릅니다.
+- 작업 목록은 작고 검토하기 쉬운 단위로 유지합니다. 하나의 기능 흐름을 이루는 작업은 각 작업의 테스트·AC를 확인할 수 있을 때 구현 PR에서 묶을 수 있습니다.
 
 - 모든 스킬은 `disable-model-invocation: true`라서 사용자가 직접 입력할 때만 실행됩니다.
 - **`approved`로 바꾸는 것은 사용자의 유일한 관문입니다.** 스킬은 스스로 바꾸지 않습니다.
