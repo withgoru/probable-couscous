@@ -3,6 +3,7 @@
 	import check from 'iconoir/icons/regular/check.svg?raw';
 	import clock from 'iconoir/icons/regular/clock.svg?raw';
 	import copy from 'iconoir/icons/regular/copy.svg?raw';
+	import download from 'iconoir/icons/regular/download.svg?raw';
 	import eyeClosed from 'iconoir/icons/regular/eye-closed.svg?raw';
 	import github from 'iconoir/icons/regular/github.svg?raw';
 	import group from 'iconoir/icons/regular/group.svg?raw';
@@ -25,6 +26,7 @@
 		check,
 		clock,
 		copy,
+		download,
 		'eye-closed': eyeClosed,
 		github,
 		group,

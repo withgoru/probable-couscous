@@ -18,6 +18,7 @@
 	import ClassStart from '#lib/components/ClassStart.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
 	import AttendanceTable from '#lib/components/AttendanceTable.svelte';
+	import AttendanceDownload from '#lib/components/AttendanceDownload.svelte';
 	import DeckSection from '#lib/components/DeckSection.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import type { PageProps } from './$types';
@@ -167,6 +168,8 @@
 		{#key data.classroom.id}
 			<AttendanceSettings classroomId={data.classroom.id} minutes={data.classroom.attendance_minutes} archived={data.classroom.status === 'archived'} />
 		{/key}
+		<!-- 강좌 전체 출석부 CSV(003 AC24). 회차와 상관없이 강좌 설정 옆에 둔다 -->
+		<AttendanceDownload classroomId={data.classroom.id} />
 		{#if data.invite}
 			<InviteCard
 				classroomId={data.classroom.id}

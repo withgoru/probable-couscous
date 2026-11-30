@@ -9,7 +9,8 @@ const api = vi.hoisted(() => ({
 	fetchJoinRequests: vi.fn(),
 	fetchPendingAuth: vi.fn(),
 	approveJoinRequest: vi.fn(),
-	fetchAttendanceTable: vi.fn(async () => ({ started: false }))
+	fetchAttendanceTable: vi.fn(async () => ({ started: false })),
+	downloadAttendanceCsv: vi.fn(() => new Promise(() => {}))
 }));
 // 실시간 연결은 흉내 낸다: 화면이 넘긴 처리기를 잡아 두고 테스트가 서버 이벤트를 일으킨다
 type Handlers = { onReady: () => void; onEvent: (e: { type: string; id?: number }) => void; onStatus: (s: string) => void };
@@ -22,7 +23,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchJoinRequests: api.fetchJoinRequests,
 	fetchPendingAuth: api.fetchPendingAuth,
 	approveJoinRequest: api.approveJoinRequest,
-	fetchAttendanceTable: api.fetchAttendanceTable
+	fetchAttendanceTable: api.fetchAttendanceTable,
+	downloadAttendanceCsv: api.downloadAttendanceCsv
 }));
 vi.mock('#lib/adminLive.js', () => ({
 	connectAdmin: (id: number, handlers: unknown) => {
@@ -436,5 +438,26 @@ describe('회차별 출석 현황 (003 AC22, AC23, T024)', () => {
 		render(AdminPage, page([]));
 		expect(screen.queryByRole('heading', { name: '출석 현황' })).toBeNull();
 		expect(api.fetchAttendanceTable).not.toHaveBeenCalled();
+	});
+});
+
+describe('출석부 내려받기 (003 AC24, T025)', () => {
+	const page = (classroom: typeof MINE | (Omit<typeof MINE, 'status'> & { status: 'archived' })) => ({
+		params: { id: '7' },
+		data: { me: null, classroom, roster: ROSTER, invite: INVITE, sessions: [], notice: null }
+	});
+
+	it('관리 페이지에 출석부 내려받기가 있다(회차가 없어도, 보관된 강좌도)', () => {
+		render(AdminPage, page(MINE));
+		expect(screen.getByRole('button', { name: '출석부 내려받기(CSV)' })).toBeTruthy();
+		cleanup();
+		render(AdminPage, page({ ...MINE, status: 'archived' }));
+		expect(screen.getByRole('button', { name: '출석부 내려받기(CSV)' })).toBeTruthy();
+	});
+
+	it('누르면 이 강좌의 출석부를 받는다', async () => {
+		render(AdminPage, page(MINE));
+		await fireEvent.click(screen.getByRole('button', { name: '출석부 내려받기(CSV)' }));
+		expect(api.downloadAttendanceCsv).toHaveBeenCalledWith(7);
 	});
 });

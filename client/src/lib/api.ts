@@ -675,6 +675,36 @@ export async function saveAttendanceMinutes(classroomId: number, minutes: number
 	return ((await res.json()) as { attendance_minutes: number }).attendance_minutes;
 }
 
+/** 응답의 파일 이름. `filename*=UTF-8''…`(한글)을 먼저, 없거나 읽을 수 없으면 `filename="…"`, 그것도 없으면 기본 이름. */
+function fileNameOf(res: Response, fallback: string): string {
+	const header = res.headers.get('Content-Disposition') ?? '';
+	const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+	if (encoded) {
+		try {
+			return decodeURIComponent(encoded.trim());
+		} catch {
+			// 읽을 수 없으면 아래의 filename="…"으로 간다
+		}
+	}
+	return /filename="([^"]+)"/i.exec(header)?.[1] ?? fallback;
+}
+
+/**
+ * 강좌 전체 출석부 CSV(003 AC24). 한 번이라도 시작한 회차마다 한 칸, 마지막 칸은 출석 횟수. 이메일은 없다(서버).
+ * 파일 이름은 서버가 강좌 이름으로 정한다. 거절(403 등)은 서버의 안내로 ApiError가 된다.
+ */
+export async function downloadAttendanceCsv(
+	classroomId: number,
+	fetchFn: FetchFn = fetch
+): Promise<{ blob: Blob; fileName: string }> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/attendance.csv`, {
+		credentials: 'same-origin',
+		headers: { Accept: 'text/csv' }
+	});
+	if (!res.ok) throw await failure(res);
+	return { blob: await res.blob(), fileName: fileNameOf(res, 'attendance.csv') };
+}
+
 /** 수업 종료(AC37). 회차가 '종료'가 된다. 이미 끝났으면 그대로 돌려준다. */
 export function endSession(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<StartedSession> {
 	return postSession(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/end`);
