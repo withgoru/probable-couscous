@@ -5,14 +5,14 @@
 ## 항상 지킬 것
 
 1. `docs/constitution.md`의 원칙(C1~C18)을 지킨다. 어겨야 하면 구현을 멈추고 사용자에게 보고한다.
-2. **스펙 없이 기능을 구현하지 않는다.** 작업은 `/sdd-spec` → `/sdd-plan` → `/sdd-tasks` → `/sdd-implement` 순서로 진행한다. 각 문서는 사용자가 `status: approved`로 바꾼 뒤에만 다음 단계로 간다.
-3. 구현은 한 번에 작업 하나, 테스트를 먼저 쓴다.
+2. **새 기능과 요구사항 변경은 SDD를 따른다.** `/sdd-spec` → `/sdd-plan` → `/sdd-tasks`로 정하고, 사용자가 승인한 뒤 구현한다. 이미 승인된 범위 안의 구현 세부, 버그 수정, 테스트 보강, 내부 리팩터링은 새 SDD 문서를 만들지 않는다. 변경 수준과 승인 상태 규칙은 `docs/workflow.md`를 따른다.
+3. 구현은 테스트를 먼저 쓴다. 서로 의존하고 하나의 동작 흐름을 이루는 작업은 한 PR로 묶을 수 있으며, 각 작업의 완료 기준과 AC를 따로 확인한다.
 4. 화면 문구는 한국어, 짧고 정확하게. 오류는 무엇이 잘못됐고 어떻게 고치는지 말한다.
 5. 접근성은 WCAG 2.2 AA(C14). 색 토큰은 아래 디자인 시스템을 따른다.
 
 ## Git 규칙 (GitHub Flow, 자세한 내용은 `docs/workflow.md`)
 
-- **main에 직접 작업하지 않는다.** 작업을 시작할 때 현재 브랜치가 main이면 새 브랜치를 만든다. 이름: `spec/<번호>-<이름>`, `plan/…`, `tasks/…`, `feat/<번호>-T<nnn>-<요약>`, `fix/<요약>`, `chore/<요약>`.
+- **main에 직접 작업하지 않는다.** 작업을 시작할 때 현재 브랜치가 main이면 새 브랜치를 만든다. 이름: `spec/<번호>-<이름>`, `plan/…`, `tasks/…`, `feat/<번호>-T<nnn>-<요약>` 또는 관련 작업 묶음의 `feat/<번호>-T<nnn>-T<mmm>-<요약>`, `fix/<요약>`, `chore/<요약>`.
 - 커밋과 PR 제목은 `feat(001): T003 설명`, `docs(001): spec 작성` 형식(Conventional Commits, 범위=스펙 번호).
 - 작업이 끝나면 커밋하고 push한 뒤 **Draft PR**을 연다(`gh`가 있으면 `gh pr create --draft`, 없으면 제목과 본문을 출력). 본문은 `.github/PULL_REQUEST_TEMPLATE.md`를 따른다.
 - **하지 않는 것**: PR 머지, `status: approved`로 변경, main에 push, force push, 브랜치 보호 규칙 변경, 시크릿 커밋. 이 일은 사용자가 한다.
