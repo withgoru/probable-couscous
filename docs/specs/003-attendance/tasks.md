@@ -1,6 +1,6 @@
 ---
 spec: 003-attendance
-status: approved        # draft | approved | stale
+status: stale        # draft | approved | stale
 updated: 2026-11-28
 ---
 
@@ -352,7 +352,7 @@ updated: 2026-11-28
   - 의존: T026
   - 먼저 쓸 테스트: Playwright와 axe로 이 스펙의 화면을 검사한다(교수 상자와 요청 펼침, 프로젝터 카드, 학생 단계와 대화상자, 관리 페이지 표).
     - 버튼과 입력은 44px 이상이고, 키보드만으로 출석·요청·승인·직접 바꾸기를 할 수 있으며, 초점 링이 보인다.
-    - 입력 칸에 `inputmode="numeric"`과 `autocomplete="one-time-code"`가 있다.
+    - 입력 칸에 `inputmode="numeric"`과 `autocomplete="off"`가 있다(plan C14).
     - 결과 문구가 `aria-live`에 들어간다.
     - 390px에서 가로로 넘치지 않는다.
   - 완료 기준: 테스트가 통과한다. 실기기의 숫자 자판은 배포 뒤 확인 목록(001 notes)에 더한다.
