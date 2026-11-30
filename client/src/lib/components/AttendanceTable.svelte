@@ -18,7 +18,8 @@
 	// 표: 학번, 이름, 상태(아이콘과 글), 출석 시각. 위에 "출석 N / M"과 전체·출석·결석 거르기가 있다.
 	// 상태는 학생마다 직접 바꾼다(AC21). 코드로 출석한 학생을 결석으로 바꿀 때만 확인한다.
 	// 대기 중인 수기 출석 요청도 여기서 승인·거절한다(끝난 회차도, AC20).
-	// 관리 페이지에는 출석 실시간 알림이 오지 않는다. 바꾼 뒤, 회차 상태가 바뀔 때, **다시 불러오기**를 누를 때 새로 받는다.
+	// 관리 페이지에는 출석 실시간 알림이 오지 않는다. 바꾼 뒤, 회차 상태가 바뀔 때, **다시 불러오기**를 누를 때 새로 받고,
+	// 수업이 진행 중인 동안은 10초마다 저절로 받는다(사용자 결정 2026-11-30). 저절로 받을 때는 초점과 안내를 건드리지 않는다.
 	type Props = {
 		classroomId: number;
 		sessionId: number;
@@ -104,6 +105,16 @@
 			lastStatus = now;
 			void load();
 		});
+	});
+
+	// 진행 중인 회차는 10초마다 다시 받는다. 탭이 가려져 있으면 건너뛴다
+	const POLL_MS = 10_000;
+	$effect(() => {
+		if (status !== 'live') return;
+		const timer = setInterval(() => {
+			if (!document.hidden) void load();
+		}, POLL_MS);
+		return () => clearInterval(timer);
 	});
 
 	function setBusy(key: string, on: boolean) {

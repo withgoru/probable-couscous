@@ -602,3 +602,72 @@ describe('검증에서 더한 경우', () => {
 		expect(document.activeElement).toBe(reload);
 	});
 });
+
+describe('수업 중 자동 갱신 (사용자 결정 2026-11-30)', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+	});
+	const fake = () => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+
+	it('진행 중인 회차는 10초마다 현황을 다시 받는다', async () => {
+		fake();
+		render(AttendanceTable, { classroomId: 7, sessionId: 5, status: 'live' });
+		await waitFor(() => expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(1));
+		vi.advanceTimersByTime(9_999);
+		expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(1);
+		expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(2);
+		vi.advanceTimersByTime(10_000);
+		expect(api.fetchAttendanceTable).toHaveBeenLastCalledWith(7, 5);
+		expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(3);
+	});
+
+	it('예정이거나 끝난 회차는 저절로 다시 받지 않는다', async () => {
+		fake();
+		for (const status of ['scheduled', 'ended', undefined]) {
+			api.fetchAttendanceTable.mockClear();
+			render(AttendanceTable, { classroomId: 7, sessionId: 5, status });
+			vi.advanceTimersByTime(30_000);
+			expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(1);
+			cleanup();
+		}
+	});
+
+	it('수업이 끝나면 멈추고, 화면을 닫으면 멈춘다', async () => {
+		fake();
+		const { rerender, unmount } = render(AttendanceTable, { classroomId: 7, sessionId: 5, status: 'live' });
+		await rerender({ classroomId: 7, sessionId: 5, status: 'ended' }); // 상태가 바뀌어 한 번 다시 받는다
+		const after = api.fetchAttendanceTable.mock.calls.length;
+		vi.advanceTimersByTime(30_000);
+		expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(after);
+		await rerender({ classroomId: 7, sessionId: 5, status: 'live' });
+		const live = api.fetchAttendanceTable.mock.calls.length;
+		unmount();
+		vi.advanceTimersByTime(30_000);
+		expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(live);
+	});
+
+	it('탭이 가려져 있으면 건너뛴다', async () => {
+		fake();
+		render(AttendanceTable, { classroomId: 7, sessionId: 5, status: 'live' });
+		Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+		vi.advanceTimersByTime(30_000);
+		expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(1);
+	});
+
+	it('저절로 다시 받을 때는 초점과 안내를 건드리지 않는다', async () => {
+		fake();
+		api.changeAttendance.mockRejectedValueOnce(new ApiError(422, '상태는 출석 또는 결석으로 골라 주세요.'));
+		render(AttendanceTable, { classroomId: 7, sessionId: 5, status: 'live' });
+		await screen.findByRole('table', { name: '출석 현황' });
+		const button = screen.getByRole('button', { name: '출석으로 바꾸기: 박민수' });
+		button.focus();
+		await fireEvent.click(button);
+		await screen.findByText('상태는 출석 또는 결석으로 골라 주세요.');
+		vi.advanceTimersByTime(10_000);
+		await waitFor(() => expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(2));
+		expect(screen.getByText('상태는 출석 또는 결석으로 골라 주세요.')).toBeTruthy();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: '출석으로 바꾸기: 박민수' }));
+	});
+});
