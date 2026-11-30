@@ -2,7 +2,7 @@
 id: 004-chat-identity
 title: 채팅 최소형 + 작성자 확인 최소형
 milestone: M1
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 depends_on: [001-classroom-entry, 002-slide-sync, 003-attendance]
 screens: [교수 수업 화면(Main), 프로젝터 화면(Projector), 학생 모바일 화면(Student), 교수 관리 페이지(Admin)]
 updated: 2026-11-30
