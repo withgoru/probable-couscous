@@ -8,7 +8,8 @@ const api = vi.hoisted(() => ({
 	regenerateInvite: vi.fn(),
 	fetchJoinRequests: vi.fn(),
 	fetchPendingAuth: vi.fn(),
-	approveJoinRequest: vi.fn()
+	approveJoinRequest: vi.fn(),
+	fetchAttendanceTable: vi.fn(async () => ({ started: false }))
 }));
 // 실시간 연결은 흉내 낸다: 화면이 넘긴 처리기를 잡아 두고 테스트가 서버 이벤트를 일으킨다
 type Handlers = { onReady: () => void; onEvent: (e: { type: string; id?: number }) => void; onStatus: (s: string) => void };
@@ -20,7 +21,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	regenerateInvite: api.regenerateInvite,
 	fetchJoinRequests: api.fetchJoinRequests,
 	fetchPendingAuth: api.fetchPendingAuth,
-	approveJoinRequest: api.approveJoinRequest
+	approveJoinRequest: api.approveJoinRequest,
+	fetchAttendanceTable: api.fetchAttendanceTable
 }));
 vi.mock('#lib/adminLive.js', () => ({
 	connectAdmin: (id: number, handlers: unknown) => {
@@ -397,5 +399,42 @@ describe('출석 받는 시간 (003 AC1, T023)', () => {
 		const group = screen.getByRole('radiogroup', { name: '출석 받는 시간' });
 		expect((screen.getByRole('radio', { name: '15분' }) as HTMLInputElement).checked).toBe(true);
 		expect(group.closest('section')).not.toBeNull();
+	});
+});
+
+describe('회차별 출석 현황 (003 AC22, AC23, T024)', () => {
+	const page = (sessions: typeof SESSIONS) => ({
+		params: { id: '7' },
+		data: { me: null, classroom: MINE, roster: ROSTER, invite: INVITE, sessions, notice: null }
+	});
+	const trigger = () => screen.getByRole('button', { name: /회차 선택/ });
+	beforeEach(() => api.fetchAttendanceTable.mockClear());
+
+	it('고른 회차의 출석 현황을 이 강좌에서 받아 보인다', async () => {
+		render(AdminPage, page(SESSIONS));
+		expect(screen.getByRole('heading', { name: '출석 현황' })).toBeTruthy();
+		expect(api.fetchAttendanceTable).toHaveBeenCalledWith(7, 2); // 진행 중인 회차가 처음 선택된다
+		expect(await screen.findByText('아직 수업하지 않은 회차입니다.')).toBeTruthy();
+	});
+
+	it('다른 회차를 고르면 그 회차의 현황을 받는다', async () => {
+		render(AdminPage, page(SESSIONS));
+		await fireEvent.keyDown(trigger(), { key: 'Enter' });
+		await fireEvent.click(await screen.findByRole('menuitemradio', { name: /3회차/ }));
+		await waitFor(() => expect(api.fetchAttendanceTable).toHaveBeenLastCalledWith(7, 3));
+	});
+
+	it('고른 회차의 상태가 바뀌면(다른 기기에서 시작) 현황을 다시 받는다', async () => {
+		const { rerender } = render(AdminPage, page([session(2, '2회차', 'live')]));
+		await waitFor(() => expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(1));
+		await rerender(page([session(2, '2회차', 'ended')])); // 같은 회차가 그대로 선택돼 있다
+		await waitFor(() => expect(api.fetchAttendanceTable).toHaveBeenCalledTimes(2));
+		expect(api.fetchAttendanceTable).toHaveBeenLastCalledWith(7, 2);
+	});
+
+	it('회차가 없으면 출석 현황이 없다', () => {
+		render(AdminPage, page([]));
+		expect(screen.queryByRole('heading', { name: '출석 현황' })).toBeNull();
+		expect(api.fetchAttendanceTable).not.toHaveBeenCalled();
 	});
 });

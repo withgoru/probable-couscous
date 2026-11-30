@@ -17,6 +17,7 @@
 	import RosterSection from '#lib/components/RosterSection.svelte';
 	import ClassStart from '#lib/components/ClassStart.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
+	import AttendanceTable from '#lib/components/AttendanceTable.svelte';
 	import DeckSection from '#lib/components/DeckSection.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import type { PageProps } from './$types';
@@ -145,6 +146,8 @@
 					onSelect={(id) => (chosenId = id)}
 				/>
 				<DeckSection classroomId={data.classroom.id} session={selected} onChanged={reloadSessions} />
+				<!-- 이 회차의 출석 현황(003 AC20~AC23). 회차를 바꾸면 그 회차의 현황을 새로 받는다 -->
+				<AttendanceTable classroomId={data.classroom.id} sessionId={selected.id} status={selected.status} />
 			{/key}
 		{/if}
 		{#if live === 'reconnecting' || live === 'never-connected'}
