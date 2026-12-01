@@ -18,9 +18,10 @@ from fastapi.responses import JSONResponse
 
 from app import attendance_state
 from app.authz import Action, Granted
+from app.chat_messages import session_messages
 from app.class_access import guard_class
 from app.classrooms import load_classroom
-from app.db import get_db
+from app.db import get_db, read_snapshot
 from app.deck_store import DeckStore
 
 router = APIRouter()
@@ -33,7 +34,7 @@ ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_class
 
 _SESSION_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.current_click,
-       s.started_at, s.ended_at,
+       s.started_at, s.ended_at, s.chat_read_only, s.chat_on_projector,
        d.id AS deck_id, d.slide_count, d.uploaded_at, d.public
   FROM class_sessions s
   LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL
@@ -102,14 +103,31 @@ def _items(db: sqlite3.Connection, classroom_id: int, session_id: int, student: 
     return [dict(r) for r in rows]
 
 
+def viewable_session(db: sqlite3.Connection, classroom_id: int, session_id: int, student: bool) -> sqlite3.Row:
+    """이 사람이 볼 수 있는 회차. 다른 강좌의 회차나 학생에게 보이지 않는 예정 회차는 404(C5)."""
+    row = db.execute(_SESSION_SQL + " AND s.id = ?", (classroom_id, session_id)).fetchone()
+    if row is None or (student and not _student_sees(row)):
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return row
+
+
 @router.get("/api/class/{classroom_id}/sessions/{session_id}/live")
 def session_live_state(session_id: int, granted: ViewGuard, db: Db, request: Request):
     classroom_id = granted.resource.id
     student = _is_student(granted)
-    row = db.execute(_SESSION_SQL + " AND s.id = ?", (classroom_id, session_id)).fetchone()
-    if row is None or (student and not _student_sees(row)):
-        raise HTTPException(status_code=404, detail=NOT_FOUND)
-    body = {
+    now = request.app.state.clock.now()
+    if student:
+        chat_viewer = "student"
+    else:  # 프로젝터 화면은 교수 로그인으로 열리므로 WebSocket처럼 `?role=projector`로 공개 보기를 고른다(T007)
+        chat_viewer = "projector" if request.query_params.get("role") == "projector" else "professor"
+    with read_snapshot(db):  # 회차·출석·채팅을 한 시점에서 읽는다
+        body = _live_body(db, request, granted, classroom_id, session_id, student, chat_viewer, now)
+    return JSONResponse(body, headers=NO_STORE)
+
+
+def _live_body(db, request, granted, classroom_id, session_id, student, chat_viewer, now) -> dict:
+    row = viewable_session(db, classroom_id, session_id, student)
+    return {
         "session": {
             "id": row["id"],
             "title": row["title"],
@@ -122,8 +140,16 @@ def session_live_state(session_id: int, granted: ViewGuard, db: Db, request: Req
         "items": _items(db, classroom_id, session_id, student),
         # 003: 출석 창과, 교수에게는 출석·요청 수, 학생에게는 자기 상태만
         "attendance": attendance_state.live_attendance(
-            db, classroom_id, session_id, request.app.state.clock.now(),
+            db, classroom_id, session_id, now,
             granted.actor.membership_id if student else None,
         ),
+        # 004: 채팅 모드와 글 목록. 보는 사람마다 다르다(학생 본인 글, 프로젝터의 공개 보기, 교수의 대기·숨김)
+        "chat": {
+            "read_only": bool(row["chat_read_only"]),
+            "on_projector": bool(row["chat_on_projector"]),
+            "messages": session_messages(
+                db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None
+            ),
+            "server_now": now.isoformat(),
+        },
     }
-    return JSONResponse(body, headers=NO_STORE)

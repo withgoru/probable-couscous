@@ -14,6 +14,8 @@ from typing import Literal
 from app.chat_core import is_hidden
 
 Viewer = Literal["professor", "author", "public"]
+# 회차 글 목록을 받는 사람(T007). replay = 끝난 회차 다시 보기(공개되고 숨기지 않은 글만, AC8)
+ListViewer = Literal["professor", "student", "projector", "replay"]
 
 _SELECT = (
     "SELECT m.id, m.classroom_id, m.session_id, m.author_kind, m.membership_id, m.github_id, m.body, m.client_key, "
@@ -88,4 +90,55 @@ def view(row: sqlite3.Row, viewer: Viewer) -> dict:
         shaped["mine"] = True
     if viewer in ("author", "professor"):
         shaped["pending_until"] = row["visible_at"]
+    return shaped
+
+
+def session_messages(
+    db: sqlite3.Connection,
+    classroom_id: int,
+    session_id: int,
+    viewer: ListViewer,
+    now: datetime,
+    membership_id: int | None = None,
+) -> list[dict]:
+    """회차의 글 목록(쓴 순서). 숨김 상태는 한 번에 읽는다(글마다 읽지 않는다, plan 위험 2).
+
+    - professor: 모든 글. 학생 글에 공개 시각과 숨김 여부(숨긴 글도 원문까지, AC15).
+    - student: 공개되고 숨기지 않은 글(내 글은 `mine`), 아직 공개 전인 내 글(공개 시각, AC2),
+      숨겨진 내 글은 내용 없는 항목(AC17). 남의 대기 글·숨긴 글은 없다.
+    - projector: 공개되고 숨기지 않은 글만(AC21).
+    - replay: 끝난 회차 다시 보기. 공개되고 숨기지 않은 글만, 내 글은 `mine`(AC8).
+    """
+    rows = db.execute(
+        _SELECT + " WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY m.id", (classroom_id, session_id)
+    ).fetchall()
+    # 회차의 글을 거쳐 읽는다(회차 색인 → 글 번호 색인). 관리 기록 표만 거르면 모든 강좌의 기록을 훑는다(리뷰)
+    actions: dict[int, list[str]] = {}
+    for r in db.execute(
+        "SELECT cm.message_id, cm.action FROM chat_messages m "
+        "JOIN chat_moderation cm ON cm.message_id = m.id AND cm.classroom_id = m.classroom_id "
+        "WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY cm.id",
+        (classroom_id, session_id),
+    ):
+        actions.setdefault(r["message_id"], []).append(r["action"])
+    shaped: list[dict] = []
+    for row in rows:
+        is_hidden_now = is_hidden(actions.get(row["id"], ()))  # 마지막 기록이 상태다(C6). 모르는 기록은 오류
+        is_public = datetime.fromisoformat(row["visible_at"]) <= now
+        own = membership_id is not None and row["membership_id"] == membership_id
+        if viewer == "professor":
+            item = view(row, "professor")
+            if row["author_kind"] == "student":
+                item["hidden"] = is_hidden_now
+            shaped.append(item)
+        elif own and viewer in ("student", "replay"):
+            if is_hidden_now:
+                if viewer == "student":
+                    shaped.append({"id": row["id"], "hidden": True, "mine": True})
+            elif is_public:
+                shaped.append({**view(row, "public"), "mine": True})
+            elif viewer == "student":
+                shaped.append(view(row, "author"))
+        elif is_public and not is_hidden_now:
+            shaped.append(view(row, "public"))
     return shaped
