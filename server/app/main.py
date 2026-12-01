@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from app.attendance import router as attendance_router
 from app.attendance_core import WrongCodeLimiter
 from app.auth import AuthProvider, GitHubProvider
+from app.chat import router as chat_router
 from app.class_state import router as class_state_router
 from app.classrooms import router as classrooms_router
 from app.clock import Clock, SystemClock
@@ -130,6 +131,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(classrooms_router)
     app.include_router(attendance_router)
+    app.include_router(chat_router)
     app.include_router(invites_router)
     app.include_router(join_router)
     app.include_router(join_requests_router)

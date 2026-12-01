@@ -114,6 +114,12 @@ def start_session(session_id: int, granted: PresentGuard, db: Db, request: Reque
             (now.isoformat(), now.isoformat(), session_id, granted.resource.id, granted.resource.id),
         )
         _went_live(db)
+        # 채팅은 강좌의 시작 모드로 시작한다(004 AC11). 이어서 하기는 그 회차의 모드를 그대로 둔다
+        db.execute(
+            "UPDATE class_sessions SET chat_read_only = "
+            "(SELECT chat_start_read_only FROM classrooms WHERE id = ?) WHERE id = ? AND classroom_id = ?",
+            (granted.resource.id, session_id, granted.resource.id),
+        )
         # 출석은 수업 시작과 함께 열린다(003 AC2). 같은 트랜잭션이라 기록이 실패하면 수업도 시작하지 않는다
         attendance_state.open_window(db, granted.resource.id, session_id, "start", granted.actor.github_id, now)
         return True
