@@ -15,6 +15,8 @@ from app.attendance import router as attendance_router
 from app.attendance_core import WrongCodeLimiter
 from app.auth import AuthProvider, GitHubProvider
 from app.chat import router as chat_router
+from app.chat_core import SendLimiter
+from app.chat_release import ChatReleaser
 from app.class_state import router as class_state_router
 from app.classrooms import router as classrooms_router
 from app.clock import Clock, SystemClock
@@ -68,6 +70,7 @@ def create_app(
     start_mail_worker: bool = True,
     bus: RoomBus | None = None,
     start_purge_job: bool | None = None,
+    start_chat_releaser: bool | None = None,
 ) -> FastAPI:
     settings = settings or load_settings()
     clock = clock or SystemClock()
@@ -81,6 +84,10 @@ def create_app(
     # 보관 6개월 뒤 개인정보 정리(C11). 따로 정하지 않으면 메일 작업과 같이 켜고 끈다(테스트는 둘 다 끈다)
     purge_job = PurgeJob(lambda: connect(settings.database_path), clock)
     run_purge = start_mail_worker if start_purge_job is None else start_purge_job
+    # 004 학생 글을 공개 시각에 보내는 작업. 따로 정하지 않으면 메일 작업과 같이 켜고 끈다(테스트는 끄고 직접 부른다).
+    # 버스는 그때그때 앱에서 읽는다(테스트가 바꿔 끼운다. app은 아래에서 만들어진다)
+    chat_releaser = ChatReleaser(lambda: connect(settings.database_path), lambda: app.state.bus, clock)
+    run_chat_releaser = start_mail_worker if start_chat_releaser is None else start_chat_releaser
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -92,13 +99,18 @@ def create_app(
             conn.close()
         if isinstance(mailer, OutboxMailer):
             log.warning("메일 발송이 설정되지 않아 메일을 실제로 보내지 않고 메모리에만 모읍니다. 학생은 교수 대체 경로로 입장합니다.")
+        # 아직 공개 시각이 오지 않은 학생 글을 다시 맡는다(C13). 테스트는 작업을 끄고 release_due()를 직접 부른다
+        chat_releaser.load_pending()
         if start_mail_worker:
             mail_worker.start()
+        if run_chat_releaser:
+            chat_releaser.start()
         if run_purge:
             purge_job.start()
         try:
             yield
         finally:
+            chat_releaser.stop()  # 먼저 멈춘다(다른 작업이 멈추다 오류를 내도 남지 않게)
             mail_worker.stop()
             purge_job.stop()
 
@@ -110,6 +122,8 @@ def create_app(
     app.state.mailer = mailer
     app.state.bus = bus or InMemoryRoomBus()
     app.state.attendance_limiter = WrongCodeLimiter()  # 003 틀린 코드 제한(메모리, plan 위험 5)
+    app.state.chat_limiter = SendLimiter()  # 004 학생 보내기 3초 제한(메모리)
+    app.state.chat_releaser = chat_releaser
     app.state.presence = Presence()  # 수업 화면의 따라가기 현황(메모리, DB에 쓰지 않는다)
     app.state.mail_worker = mail_worker
     app.state.purge_job = purge_job
