@@ -35,7 +35,7 @@ iniconfig==2.3.1
     # via pytest
 opentelemetry-api==1.45.2
     # via fastapi
-packaging==26.3
+packaging==26.4
     # via pytest
 pluggy==1.7.0
     # via pytest
