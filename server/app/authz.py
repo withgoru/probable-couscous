@@ -35,6 +35,11 @@ class Action(StrEnum):
     # 003 출석. 열기·연장·마감·다시 받기는 session.present를 쓴다
     ATTENDANCE_MANAGE = "attendance.manage"  # 설정, 현황, CSV, 요청 처리, 직접 바꾸기, 코드 받기. 보관된 강좌도 된다
     ATTENDANCE_SELF = "attendance.self"  # 학생 본인의 코드 출석과 수기 요청. 입장한 학생만(AC27)
+    # 004 채팅과 작성자 확인
+    CHAT_POST = "chat.post"  # 글쓰기. 입장한 학생 또는 소유 교수, 진행 중인 강좌만(AC14, AC31)
+    CHAT_MODERATE = "chat.moderate"  # 숨김·복원, 읽기 전용, 프로젝터 표시. 소유 교수, 진행 중인 강좌만(AC30)
+    CHAT_MANAGE = "chat.manage"  # 채팅 시작 모드, 관리 페이지 글 목록. 소유 교수, 보관된 강좌도 된다(AC11, AC24)
+    IDENTITY_LOOKUP = "identity.lookup"  # 작성자 확인과 조회 기록. 소유 교수만, 따로 판단한다(C9)
     # 강좌와 무관한 계정 단계 행동. 로그인한 교수만 할 수 있다
     ME_READ = "me.read"
     CLASSROOM_CREATE = "classroom.create"
@@ -87,7 +92,16 @@ _OWNER_ONLY = {
 
 
 # 002·003 교수 전용 행동. 권한이 없으면 002 AC43·003 AC26 문구("이 강좌에 대한 권한이 없습니다.")를 쓴다
-_SESSION_OWNER_ONLY = {Action.SESSION_MANAGE, Action.SESSION_PRESENT, Action.DECK_NOTES, Action.ATTENDANCE_MANAGE}
+_SESSION_OWNER_ONLY = {
+    Action.SESSION_MANAGE,
+    Action.SESSION_PRESENT,
+    Action.DECK_NOTES,
+    Action.ATTENDANCE_MANAGE,
+    Action.CHAT_MODERATE,
+    Action.CHAT_MANAGE,
+}
+# 진행 중인 강좌에서만 되는 교수 전용 행동(보관된 강좌는 수업이 없다, 002 AC11)
+_ACTIVE_ONLY = {Action.SESSION_PRESENT, Action.CHAT_MODERATE}
 
 
 _ACCOUNT_LEVEL = {Action.ME_READ, Action.CLASSROOM_CREATE, Action.CLASSROOM_LIST}
@@ -99,6 +113,17 @@ def decide(actor: Actor, action: Action | str, classroom: ClassroomRef | None = 
         action = Action(action)
     except ValueError:
         return Decision(False, "unknown_action")
+
+    if action is Action.IDENTITY_LOOKUP:
+        # C9: 작성자 확인은 소유 교수만. 맨 앞에서 따로 판단해, 아래 어느 묶음의 조건이 넓어지거나(005 조교 등)
+        # 실수로 이 행동이 묶음에 들어가도 넓어지지 않는다. 보관된 강좌도 된다(끝난 뒤 사안 확인)
+        if classroom is None:
+            return Decision(False, "unknown_action")
+        if actor.kind == "anonymous":
+            return Decision(False, "not_logged_in")
+        if actor.kind == "professor" and actor.github_id == classroom.owner_github_id:
+            return Decision(True)
+        return Decision(False, "no_class_permission")
 
     if action in _ACCOUNT_LEVEL:  # 강좌와 무관하다
         if actor.kind == "anonymous":
@@ -123,9 +148,19 @@ def decide(actor: Actor, action: Action | str, classroom: ClassroomRef | None = 
     if action in _SESSION_OWNER_ONLY:
         if actor.kind != "professor" or actor.github_id != classroom.owner_github_id:
             return Decision(False, "no_class_permission")
-        if action is Action.SESSION_PRESENT and classroom.status != "active":
+        if action in _ACTIVE_ONLY and classroom.status != "active":
             return Decision(False, "archived_no_class")
         return Decision(True)
+
+    if action is Action.CHAT_POST:
+        # 교수는 소유한 진행 중인 강좌에서 쓴다(AC14). 학생은 입장한 강좌에서(AC31). 회차 상태·읽기 전용은 처리기가 본다
+        if actor.kind == "professor":
+            if actor.github_id != classroom.owner_github_id:
+                return Decision(False, "no_class_permission")
+            return Decision(True) if classroom.status == "active" else Decision(False, "archived_no_class")
+        if actor.classroom_id != classroom.id:
+            return Decision(False, "not_member_chat")
+        return Decision(True) if classroom.status == "active" else Decision(False, "archived")
 
     if action is Action.CLASS_VIEW:
         if actor.kind == "professor":
@@ -164,6 +199,7 @@ _DENIAL: dict[str, tuple[int, str]] = {
     "unknown_action": (403, "허용되지 않은 요청입니다."),
     "no_class_permission": (403, "이 강좌에 대한 권한이 없습니다."),  # 002 AC43
     "not_member_attend": (403, "이 강좌에 입장한 학생만 출석할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
+    "not_member_chat": (403, "이 강좌에 입장한 학생만 글을 쓸 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "archived_no_class": (409, "보관된 강좌는 수업을 시작할 수 없습니다."),  # 002 AC11
 }
 _NOT_FOUND = "찾을 수 없는 강좌입니다."
@@ -179,7 +215,8 @@ def get_actor(request: HTTPConnection, db: Annotated[sqlite3.Connection, Depends
     """요청한 사람이 누구인가. 유효한 교수 로그인 상태가 있으면 교수, 아니면 익명이다.
 
     학생의 기기 로그인은 강좌를 가리키는 초대 링크 경로(`join.py`)가 `student_login.current_login`으로 직접 확인한다.
-    채팅처럼 입장한 학생만 쓰는 경로가 생기면(후속 스펙) 여기에 학생 행위자를 더한다.
+    수업·출석·채팅처럼 입장한 학생도 쓰는 경로는 이 함수 대신 `class_access.guard_class`(학생 행위자를 만든다)를 쓴다.
+    `guard`를 쓰면 학생은 모두 익명이 되어 401을 받는다.
     """
     token = request.cookies.get(SESSION_COOKIE)
     if token:
