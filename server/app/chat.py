@@ -16,8 +16,9 @@ from pydantic import BaseModel
 from app import events, identity
 from app.authz import Action, Granted
 from app.chat_core import BodyError, clean_body, screen_message
-from app.chat_messages import find_press, insert_message, load_message, view
+from app.chat_messages import find_press, insert_message, load_message, session_messages, view
 from app.class_access import guard_class
+from app.class_state import viewable_session
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
 from app.realtime import PROFESSOR_ONLY, publish_class
@@ -28,6 +29,7 @@ router = APIRouter()
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_MANAGE, load_classroom))]
 PostGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_POST, load_classroom))]
+ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
 
 BAD_MODE = "채팅 시작 모드는 자유 또는 읽기 전용 중에서 골라 주세요."
 
@@ -176,3 +178,25 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
 
 def _own(is_student: bool):
     return "author" if is_student else "public"
+
+
+# --- 끝난 회차 다시 보기의 채팅(AC8, T007) ----------------------------------------------------
+
+
+@router.get("/api/class/{classroom_id}/sessions/{session_id}/chat")
+def replay_messages(session_id: int, granted: ViewGuard, db: Db, request: Request):
+    """회차의 공개되고 숨기지 않은 글(다시 보기, AC8). 내 글은 `mine`, 숨긴 글과 공개 전 글은 없다. 예정 회차는 빈 목록.
+
+    진행 중인 회차에 불러도 같은 규칙이다(`live`의 `chat`보다 좁다). 수업 화면은 `live`를 쓴다.
+    교수도 같은 공개 보기다(교수 전체 보기는 관리 페이지 목록, T010).
+    """
+    classroom_id = granted.resource.id
+    student = granted.actor.kind == "student"
+    row = viewable_session(db, classroom_id, session_id, student)
+    if row["status"] == "scheduled":
+        return {"messages": []}
+    messages = session_messages(
+        db, classroom_id, session_id, "replay", request.app.state.clock.now(),
+        granted.actor.membership_id if student else None,
+    )
+    return {"messages": messages}
