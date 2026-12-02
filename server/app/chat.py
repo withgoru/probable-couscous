@@ -28,7 +28,7 @@ from app.chat_messages import (
 from app.class_access import guard_class
 from app.class_state import viewable_session
 from app.classrooms import load_classroom
-from app.db import get_db, transaction
+from app.db import get_db, read_snapshot, transaction
 from app.realtime import PROFESSOR_ONLY, publish_class
 from app.sessions import load_session
 
@@ -209,6 +209,27 @@ def replay_messages(session_id: int, granted: ViewGuard, db: Db, request: Reques
         granted.actor.membership_id if student else None,
     )
     return {"messages": messages}
+
+
+# --- 관리 페이지의 회차 글 목록(AC24, T010) ------------------------------------------------------
+
+_ADMIN_FIELDS = ("id", "nickname", "at", "body", "hidden")
+
+
+@router.get("/api/classrooms/{classroom_id}/sessions/{session_id}/chat/messages")
+def admin_messages(session_id: int, granted: ManageGuard, db: Db, request: Request):
+    """회차의 학생 글(쓴 순서). 작성자 확인(T011)에서 글 하나를 고르는 목록이다. 교수 글은 없다(AC24).
+
+    끝난 회차와 보관된 강좌도 된다(`chat.manage`). 대기 중인 글도 싣는다(교수는 수업 화면에서도 본다, AC13).
+    닉네임만 싣고 학번·이름·멤버십 번호는 싣지 않는다(C7). 숨김 여부는 교수 보기와 같은 규칙으로 읽는다.
+    """
+    classroom_id = granted.resource.id
+    with read_snapshot(db):
+        load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
+        listed = session_messages(db, classroom_id, session_id, "professor", request.app.state.clock.now())
+    return {
+        "messages": [{k: m[k] for k in _ADMIN_FIELDS} for m in listed if m["author"] == "student"]
+    }
 
 
 # --- 숨김·복원(AC15~AC18, T008) --------------------------------------------------------------
