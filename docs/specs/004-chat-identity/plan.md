@@ -1,7 +1,7 @@
 ---
 spec: 004-chat-identity
 status: approved        # draft | approved | stale
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # 계획: 채팅 최소형 + 작성자 확인 최소형
@@ -71,8 +71,8 @@ updated: 2026-11-30
   - `GET /classrooms/{id}/identity-lookups` → 조회 기록(최근 것부터, 학번·이름 없음).
 - `live`의 `chat`: `{read_only, on_projector, messages: [...]}`. 학생 글 항목은 `{id, nickname, body, at, mine}`, 교수 글은 `{id, author: "professor", body, at}`. 교수 화면에는 `pending_until`, `hidden`이 더해진다. 학생 본인의 숨긴 글은 `{id, hidden: true, mine: true}`(내용 없음, AC17).
 - WebSocket(002 `/ws/class/{강좌}`), 서버 → 화면. 모든 발행은 DB 기록 뒤(C13).
-  - `chat.created{message}`: 교수 화면만(`PROFESSOR_ONLY`), 학생 글이 저장되는 순간(대기 중 표시 포함). 교수 글은 아래 `chat.message`로 모두에게 바로.
-  - `chat.message{message}`: 학생·프로젝터·교수. 학생 글은 공개 작업이 `visible_at`에, 교수 글과 복원(공개 시각이 지난 글)은 그 자리에서. 쓴 학생 본인 화면은 자기 글을 이미 갖고 있어 같은 번호면 무시한다.
+  - `chat.created{message}`: 교수 화면만(`PROFESSOR_ONLY`), 학생 글이 저장되는 순간(대기 중 표시 포함). 교수 글은 아래 `chat.message`로 모두에게 바로. 공개 전에 복원한 글도 이것으로 다른 교수 화면의 숨김 표시를 되돌린다.
+  - `chat.message{message}`: 학생·프로젝터·교수. 학생 글은 공개 작업이 `visible_at`에, 교수 글과 복원(공개 시각이 지난 글)은 그 자리에서. 화면은 이미 가진 번호의 글(`chat.created`·`chat.message`)이 오면 그 항목을 바꿔 넣는다. 원래 자리를 지키고, 쓴 학생 본인 화면은 `mine`을 지킨다. 그래서 내 글의 공개 알림은 "곧 모두에게 보입니다"를 지우고, 복원은 본인의 숨김 안내와 교수 화면의 숨김 표시를 원래 글로 되돌린다.
   - `chat.hidden{message_id}`: 모두. 학생 화면은 그 글이 있으면 빼고, 본인 글이면 "교수님이 이 글을 숨겼습니다."로 바꾼다. 프로젝터는 뺀다. 교수 화면은 숨김 표시로 바꾼다. 내용은 싣지 않는다.
   - `chat.settings{read_only, on_projector, version}`: 모두. 회차 `version`을 올린 값(002 방식, 낡은 것은 버린다).
 - 화면:
