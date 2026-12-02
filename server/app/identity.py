@@ -160,3 +160,36 @@ def forget_classroom_people(db: sqlite3.Connection, classroom_id: int) -> dict[s
         counts["device_logins"] += db.execute("DELETE FROM device_logins WHERE account_id = ?", (account_id,)).rowcount
         counts["accounts"] += db.execute("DELETE FROM accounts WHERE id = ?", (account_id,)).rowcount
     return counts
+
+
+@dataclass(frozen=True)
+class AuthorIdentity:
+    student_no: str
+    name: str
+    removed: bool  # 명단에서 빠진 항목이다(AC26 "명단에서 빠진 학생")
+
+
+def author_of(db: sqlite3.Connection, classroom_id: int, membership_id: int) -> AuthorIdentity | None:
+    """작성자 확인(004 T011)에서만 부른다. 이 멤버십이 이어진 명단 항목의 학번·이름. 이메일은 읽지 않는다.
+
+    부르는 쪽이 같은 쓰기 트랜잭션에서 조회 기록을 먼저 쓴 뒤에 부른다(C9: 기록 없이 결과 없음).
+    빠진 항목이면 같은 이메일의 지금 명단 항목을 찾는다. 다시 넣었지만 아직 다시 입장하지 않은 학생도 지금 명단의
+    학생으로 알린다(다시 입장하면 `membership_for`가 지금 항목으로 이어 준다). 없으면 빠진 항목을 `removed`로 돌려준다.
+    명단을 정리한 강좌(보관 6개월 뒤)면 None이다.
+    """
+    row = db.execute(
+        "SELECT r.student_no, r.name, r.removed_at, r.email_norm FROM member_identities i "
+        "JOIN roster_entries r ON r.id = i.roster_entry_id AND r.classroom_id = i.classroom_id "
+        "WHERE i.classroom_id = ? AND i.membership_id = ?",
+        (classroom_id, membership_id),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["removed_at"] is not None:
+        live = db.execute(
+            "SELECT student_no, name FROM roster_entries WHERE classroom_id = ? AND email_norm = ? AND removed_at IS NULL",
+            (classroom_id, row["email_norm"]),
+        ).fetchone()
+        if live is not None:
+            return AuthorIdentity(live["student_no"], live["name"], False)
+    return AuthorIdentity(row["student_no"], row["name"], row["removed_at"] is not None)
