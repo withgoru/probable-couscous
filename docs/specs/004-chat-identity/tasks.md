@@ -1,7 +1,7 @@
 ---
 spec: 004-chat-identity
-status: approved        # draft | approved | stale
-updated: 2026-11-30
+status: stale        # draft | approved | stale
+updated: 2026-12-02
 ---
 
 # 작업: 채팅 최소형 + 작성자 확인 최소형
@@ -183,7 +183,7 @@ updated: 2026-11-30
   - 의존: T007, T008, T009
   - 먼저 쓸 테스트: vitest.
     - `api.ts`의 채팅 함수(보내기, 숨김·복원, 설정, 시작 모드, 끝난 회차 목록, 관리 목록, 작성자 확인, 조회 기록)가 경로·본문·오류를 맞게 다룬다.
-    - `classLive.ts`가 `live.chat`을 받고, `chat.created`(교수), `chat.message`, `chat.hidden`, `chat.settings`를 반영한다. 같은 번호의 글은 한 번만 들어가고, 시각 순서를 지킨다. 낡은 `version`의 설정은 버린다.
+    - `classLive.ts`가 `live.chat`을 받고, `chat.created`(교수), `chat.message`, `chat.hidden`, `chat.settings`를 반영한다. 같은 번호의 글은 한 번만 들어가고(이미 있으면 바꿔 넣고 `mine`을 지킨다, 복원 포함), 시각 순서를 지킨다. 낡은 `version`의 설정은 버린다.
     - 다시 연결되거나 `resync`를 받으면 채팅 목록을 통째로 바꿔 끼운다.
     - 글자 수 세기 함수가 서버와 같은 규칙(NFC, 코드 포인트)이다.
   - 완료 기준: 테스트가 통과한다.
