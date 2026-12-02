@@ -64,7 +64,7 @@ typing-inspection==0.4.5
     # via
     #   fastapi
     #   pydantic
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via classroom-server (pyproject.toml)
 websockets==17.4
     # via classroom-server (pyproject.toml)
