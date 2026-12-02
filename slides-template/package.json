@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@slidev/cli": "53.1.0",
-    "@slidev/parser": "53.1.0",
+    "@slidev/parser": "53.2.0",
     "@slidev/theme-default": "0.25.0",
     "fflate": "0.8.3",
     "vue": "3.5.46"
