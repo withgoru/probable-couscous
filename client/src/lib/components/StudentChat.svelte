@@ -250,8 +250,9 @@
 		</div>
 		<div class="flex items-start justify-between gap-3 text-xs">
 			<p id="{uid}-error" role="alert" class="font-medium text-destructive-strong">{error}</p>
-			<p id="{uid}-count" class="shrink-0 tabular-nums {left < 0 ? 'font-medium text-destructive-strong' : 'text-muted-foreground'}">
-				{left < 0 ? `${-left}자 넘음` : `${left}자 남음`}
+			<!-- 쓴 글자 수/최대(사용자 결정 2026-12-03). 넘치면 파괴색. "12/200"은 낭독이 어색해 말로 된 글을 따로 둔다 -->
+			<p id="{uid}-count" data-count class="shrink-0 tabular-nums {left < 0 ? 'font-medium text-destructive-strong' : 'text-muted-foreground'}">
+				<span aria-hidden="true">{length}/{CHAT_MAX}</span><span class="sr-only">{CHAT_MAX}자 중 {length}자</span>
 			</p>
 		</div>
 	</form>

@@ -155,15 +155,18 @@ describe('보내기 (AC2)', () => {
 describe('글자 수 (AC3)', () => {
 	it('남은 글자 수가 보이고, 서버와 같이 센다(앞뒤 공백 빼고, 조합형·이모지는 한 글자)', async () => {
 		setup();
-		expect(screen.getByText('200자 남음')).toBeTruthy();
+		expect(screen.getByText('0/200')).toBeTruthy();
+		expect(count()?.textContent).toContain('200자 중 0자'); // 화면 낭독기에는 말로 읽힌다
 		await type('  각😀 ');
-		expect(screen.getByText('198자 남음')).toBeTruthy();
+		expect(screen.getByText('2/200')).toBeTruthy();
 	});
 
 	it('넘치면 넘은 수를 보인다', async () => {
 		setup();
 		await type('가'.repeat(203));
-		expect(screen.getByText('3자 넘음')).toBeTruthy();
+		expect(screen.getByText('203/200')).toBeTruthy();
+		expect(count()?.textContent).toContain('200자 중 203자');
+		expect(count()?.className).toContain('text-destructive-strong');
 	});
 
 	it('비었거나 넘치면 보내지 않고 안내를 보이며 글은 남는다', async () => {
@@ -305,6 +308,7 @@ describe('연결이 끊김 (오류 표, C12)', () => {
 
 // 리뷰·변형 검사로 더한 것
 const mineAt = (id: number, at: number, pendingMs = 5_000): ChatMessage => ({ ...posted(id, '내 질문'), at: iso(at), pending_until: iso(at + pendingMs) });
+const count = () => document.querySelector('[data-count]');
 const alertText = () => screen.getByRole('alert').textContent?.trim() ?? '';
 
 describe('공개 대기 시계 (리뷰)', () => {
@@ -342,11 +346,12 @@ describe('공개 대기 시계 (리뷰)', () => {
 });
 
 describe('입력 줄 세부 (변형 검사)', () => {
-	it('정확히 200자는 "0자 남음"이고 보낼 수 있다', async () => {
+	it('정확히 200자는 "200/200"이고 보낼 수 있다', async () => {
 		api.postChat.mockResolvedValue(posted(9, '가'));
 		setup();
 		await type('가'.repeat(200));
-		expect(screen.getByText('0자 남음')).toBeTruthy();
+		expect(screen.getByText('200/200')).toBeTruthy();
+		expect(count()?.className).not.toContain('text-destructive-strong');
 		expect(input().getAttribute('aria-invalid')).toBeNull();
 		await press();
 		expect(api.postChat).toHaveBeenCalledTimes(1);

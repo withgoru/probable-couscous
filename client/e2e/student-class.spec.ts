@@ -507,7 +507,7 @@ test('채팅을 보내면 내 글로 붙고, 읽기 전용이 되면 입력 줄�
 	const box = page.getByRole('textbox', { name: '채팅 입력' });
 	const sendButton = page.getByRole('button', { name: '보내기' });
 	await box.fill('  <b>질문</b> 있습니다 ');
-	await expect(page.getByText('186자 남음')).toBeVisible(); // 앞뒤 공백은 세지 않는다
+	await expect(page.getByText('14/200')).toBeVisible(); // 앞뒤 공백은 세지 않는다
 	await box.press('Enter');
 	const log = page.getByRole('log', { name: '채팅' });
 	await expect(log.locator('li[data-kind="mine"]')).toContainText('<b>질문</b> 있습니다');
