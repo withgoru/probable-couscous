@@ -495,6 +495,35 @@ test('끊긴 동안 명단에서 빠져도 입장 화면으로 간다 (AC44)', a
 	await expect(page.getByLabel('이메일')).toBeVisible();
 });
 
+// 004 T016: 학생이 채팅을 보내면 바로 내 글로 붙고 공개 대기 안내가 보인다. 교수가 읽기 전용으로 바꾸면 쓸 수 없다(AC2, AC9, AC10)
+test('채팅을 보내면 내 글로 붙고, 읽기 전용이 되면 입력 줄을 쓸 수 없다 (004 AC2, AC9, AC10)', async ({ page }) => {
+	const lee = student('chat-send');
+	const room = await classroomWith([lee], `채팅 보내기 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '13주차' } })).json();
+	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id);
+	await enterLive(page, room.token, lee.email);
+
+	const box = page.getByRole('textbox', { name: '채팅 입력' });
+	const sendButton = page.getByRole('button', { name: '보내기' });
+	await box.fill('  <b>질문</b> 있습니다 ');
+	await expect(page.getByText('14/200')).toBeVisible(); // 앞뒤 공백은 세지 않는다
+	await box.press('Enter');
+	const log = page.getByRole('log', { name: '채팅' });
+	await expect(log.locator('li[data-kind="mine"]')).toContainText('<b>질문</b> 있습니다');
+	await expect(log.getByText('곧 모두에게 보입니다')).toBeVisible();
+	await expect(box).toHaveValue('');
+	await expect(log.getByText('곧 모두에게 보입니다')).toHaveCount(0, { timeout: 10_000 }); // 5초 뒤 공개
+
+	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { read_only: true } });
+	expect(settings.ok()).toBe(true);
+	await expect(page.getByText('교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.')).toBeVisible();
+	await expect(box).toHaveAttribute('readonly', '');
+	await expect(sendButton).toHaveAttribute('aria-disabled', 'true');
+	await expectNoAxeViolations(page, '읽기 전용 채팅');
+	await expectNoHorizontalScroll(page);
+});
+
 // 002 T038: 기다리는 동안 다음 수업의 공개 묶음을 미리 받아 두면, 수업이 시작될 때 해시 파일을 다시 받지 않는다(plan 위험 4)
 test('공개 묶음은 대기 화면에서 미리 받아 두고, 수업이 시작되면 캐시에서 연다 (T038)', async ({ page }) => {
 	const pre = student('preload');

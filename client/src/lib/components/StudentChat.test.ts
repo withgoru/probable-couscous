@@ -12,11 +12,12 @@ const at = (m: number) => `2026-03-04T05:${String(m).padStart(2, '0')}:00+00:00`
 const other = (id: number, body = `글${id}`): ChatMessage => ({ id, author: 'student', nickname: '조용한 구름', body, at: at(id) });
 const mine = (id: number): ChatMessage => ({ ...other(id, '내 질문'), nickname: '느긋한 고래', mine: true });
 const prof = (id: number): ChatMessage => ({ id, author: 'professor', body: '교수 공지', at: at(id) });
+const BASE = { classroomId: 7, sessionId: 5 };
 const chat = (messages: ChatMessage[]): LiveChat => ({ read_only: false, on_projector: false, messages });
 
 function setup(messages: ChatMessage[], active = true) {
-	const view = render(StudentChat, { chat: chat(messages), active });
-	return { rerender: (next: ChatMessage[], nextActive = active) => view.rerender({ chat: chat(next), active: nextActive }) };
+	const view = render(StudentChat, { ...BASE, chat: chat(messages), active });
+	return { rerender: (next: ChatMessage[], nextActive = active) => view.rerender({ ...BASE, chat: chat(next), active: nextActive }) };
 }
 const log = () => screen.getByRole('log', { name: '채팅' });
 const rows = () => within(log()).getAllByRole('listitem');
@@ -86,7 +87,7 @@ describe('글 목록 (AC1)', () => {
 
 describe('안내 (AC7, C10)', () => {
 	it('목록 아래에 안내 문구가 있고 "익명"이라는 말은 없다', () => {
-		const { container } = render(StudentChat, { chat: chat([other(1)]), active: true });
+		const { container } = render(StudentChat, { ...BASE, chat: chat([other(1)]), active: true });
 		const notice = screen.getByText(NOTICE);
 		expect(notice).toBeTruthy();
 		// 목록보다 뒤에 있다
@@ -144,7 +145,7 @@ describe('목록 구조와 스크롤 (리뷰 뒤 추가)', () => {
 	});
 
 	it('닫힌 탭에서 돌아오면(active) 맨 아래로 간다', async () => {
-		const view = render(StudentChat, { chat: chat([other(1)]), active: false });
+		const view = render(StudentChat, { ...BASE, chat: chat([other(1)]), active: false });
 		await tick(); // 처음 그릴 때의 일이 끝난 뒤
 		const box = screen.getByRole('log', { name: '채팅', hidden: true });
 		sized(box, 800);

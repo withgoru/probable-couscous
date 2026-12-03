@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
-const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), options: null as unknown, id: 0 }));
+const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), putChat: vi.fn(), options: null as unknown, id: 0 }));
 vi.mock('#lib/classLive.js', () => ({
 	connectClass: (id: number, options: unknown) => {
 		live.id = id;
@@ -17,6 +17,7 @@ vi.mock('#lib/classLive.js', () => ({
 			goto: vi.fn(),
 			setMode: live.setMode,
 			reload: live.reload,
+			putChat: live.putChat,
 			stop: live.stop
 		};
 	}
@@ -43,7 +44,8 @@ const api = vi.hoisted(() => ({
 	fetchDeckNotes: vi.fn(),
 	fetchClassLive: vi.fn(),
 	checkInAttendance: vi.fn(),
-	requestAttendance: vi.fn()
+	requestAttendance: vi.fn(),
+	postChat: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -51,7 +53,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchDeckNotes: api.fetchDeckNotes,
 	fetchClassLive: api.fetchClassLive,
 	checkInAttendance: api.checkInAttendance,
-	requestAttendance: api.requestAttendance
+	requestAttendance: api.requestAttendance,
+	postChat: api.postChat
 }));
 
 const prefetch = vi.hoisted(() => ({ prefetchDeck: vi.fn() }));
@@ -2082,5 +2085,47 @@ describe('채팅 / 자료 탭 (004 AC1, 002 AC33)', () => {
 		await server(snapshot());
 		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
 		expect(screen.getByText('아직 글이 없습니다.')).toBeTruthy();
+	});
+});
+
+describe('채팅 보내기 연결 (004 T016)', () => {
+	const CHAT_STATE: LiveState = { ...STATE, chat: { read_only: false, on_projector: false, messages: [] } };
+
+	it('보낸 글은 이 회차로 보내고, 받은 글을 수업 연결에 넣는다(목록에 바로 붙는다, AC2)', async () => {
+		const message = { id: 9, author: 'student' as const, nickname: '느긋한 고래', body: '질문', at: 't', mine: true, pending_until: 'p' };
+		api.postChat.mockResolvedValue(message);
+		live.putChat.mockReset();
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '질문' } });
+		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+		await waitFor(() => expect(live.putChat).toHaveBeenCalledWith(5, message));
+		expect(api.postChat).toHaveBeenCalledWith(7, 5, { body: '질문', client_key: expect.any(String) });
+	});
+
+	it('연결이 끊기면 맨 위 한 곳에만 안내가 보이고, 보내기는 막히며 그 안내를 가리킨다', async () => {
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		await server(snapshot({ state: CHAT_STATE, status: 'reconnecting' }));
+		const log = screen.getByRole('log', { name: '채팅' });
+		// 맨 위 안내(002) 한 곳(사용자 결정 2026-12-03). 채팅보다 위에 있다(004 오류 표 "채팅 위에")
+		const notice = screen.getByText('연결이 끊겼습니다. 다시 연결하는 중…');
+		expect(notice.closest('[role="tabpanel"]')).toBeNull();
+		expect(notice.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const button = screen.getByRole('button', { name: '보내기' });
+		expect(button.getAttribute('aria-disabled')).toBe('true');
+		const described = (button.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '');
+		expect(described.join(' ')).toContain('연결이 끊겼습니다. 다시 연결하는 중…');
+	});
+
+	it('읽기 전용으로 거절되면 수업 상태를 다시 받는다(바뀜 알림과 응답이 엇갈렸을 수 있다)', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		api.postChat.mockRejectedValue(new ApiError(409, '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.'));
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		live.reload.mockClear();
+		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '질문' } });
+		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+		await waitFor(() => expect(live.reload).toHaveBeenCalledTimes(1));
 	});
 });
