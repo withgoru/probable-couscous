@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	// Iconoir regular(선 두께 1.5). 쓰는 아이콘만 가져와서 번들에 넣는다. 색은 currentColor
+	import chatBubble from 'iconoir/icons/regular/chat-bubble.svg?raw';
 	import check from 'iconoir/icons/regular/check.svg?raw';
 	import clock from 'iconoir/icons/regular/clock.svg?raw';
 	import copy from 'iconoir/icons/regular/copy.svg?raw';
@@ -12,6 +13,7 @@
 	import link from 'iconoir/icons/regular/link.svg?raw';
 	import logOut from 'iconoir/icons/regular/log-out.svg?raw';
 	import mail from 'iconoir/icons/regular/mail.svg?raw';
+	import page from 'iconoir/icons/regular/page.svg?raw';
 	import navArrowDown from 'iconoir/icons/regular/nav-arrow-down.svg?raw';
 	import plus from 'iconoir/icons/regular/plus.svg?raw';
 	import presentation from 'iconoir/icons/regular/presentation.svg?raw';
@@ -23,6 +25,7 @@
 	import xmark from 'iconoir/icons/regular/xmark.svg?raw';
 
 	const ICONS = {
+		'chat-bubble': chatBubble,
 		check,
 		clock,
 		copy,
@@ -36,6 +39,7 @@
 		'log-out': logOut,
 		mail,
 		'nav-arrow-down': navArrowDown,
+		page,
 		plus,
 		presentation,
 		refresh,

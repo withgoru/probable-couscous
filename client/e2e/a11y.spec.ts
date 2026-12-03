@@ -390,6 +390,10 @@ test.describe('002 수업 화면 (AC45)', () => {
 		await expect(phone.getByText('교수 화면 따라가는 중', { exact: true })).toBeVisible();
 		await expect(phone.getByRole('button', { name: '다음', exact: true })).toBeFocused();
 
+		// 자료 탭으로(004 AC1, 처음은 채팅): 탭 목록은 고른 탭 하나만 Tab으로 닿고 화살표로 옮긴다(WAI-ARIA 탭)
+		await tabTo(phone, phone.getByRole('tab', { name: '채팅' }), issues);
+		await phone.keyboard.press('ArrowRight');
+		await expect(phone.getByRole('tab', { name: /^자료/ })).toHaveAttribute('aria-selected', 'true');
 		// 복사(AC34)
 		await tabTo(phone, phone.getByRole('button', { name: '복사: 키보드로 복사할 글' }), issues);
 		await phone.keyboard.press('Enter');

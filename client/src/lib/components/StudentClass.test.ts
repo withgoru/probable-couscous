@@ -89,6 +89,12 @@ function mount() {
 	render(StudentClass, { classroomId: 7, title: '웹 프로그래밍 · 월수반', nickname: '느긋한 고래' });
 }
 const deck = () => decks.all[0];
+/** 자료 탭을 연다(004 T015부터 처음 탭은 채팅이다). */
+async function openMaterials() {
+	const materialsTab = screen.getByRole('tab', { name: /^자료/ });
+	await fireEvent.mouseDown(materialsTab);
+	await fireEvent.click(materialsTab);
+}
 const WAITING = '지금 진행 중인 수업이 없습니다. 수업이 시작되면 이 화면이 바뀝니다.';
 
 beforeEach(() => {
@@ -207,7 +213,7 @@ describe('수업 화면 (AC24, AC25, AC29, AC30)', () => {
 		expect(live.options).toMatchObject({ role: 'student' });
 	});
 
-	it('슬라이드, 수업 정보 줄(강좌·회차, 닉네임), 따라가기 줄, 자료 순서다', async () => {
+	it('슬라이드, 수업 정보 줄(강좌·회차, 닉네임), 따라가기 줄, 채팅 / 자료 탭 순서다', async () => {
 		mount();
 		await server(snapshot());
 		const slide = screen.getByTitle('수업 슬라이드');
@@ -215,8 +221,8 @@ describe('수업 화면 (AC24, AC25, AC29, AC30)', () => {
 		const sessionTitle = screen.getByText('3주차 1회차');
 		const nickname = screen.getByText('느긋한 고래');
 		const follow = screen.getByText('교수 화면 따라가는 중');
-		const materials = screen.getByRole('heading', { level: 2, name: '자료' });
-		const order = [slide, info, sessionTitle, nickname, follow, materials];
+		const tabs = screen.getByRole('tablist');
+		const order = [slide, info, sessionTitle, nickname, follow, tabs];
 		for (let i = 0; i < order.length - 1; i += 1) {
 			expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		}
@@ -241,6 +247,7 @@ describe('수업 화면 (AC24, AC25, AC29, AC30)', () => {
 	it('이번 회차에 이미 보낸 항목이 자료에 최근 것부터 보인다', async () => {
 		mount();
 		await server(snapshot());
+		await openMaterials();
 		const list = screen.getByRole('list', { name: '자료' });
 		const rows = within(list).getAllByRole('listitem');
 		expect(rows[0].textContent).toContain('https://example.com/b');
@@ -270,6 +277,7 @@ describe('수업 화면 (AC24, AC25, AC29, AC30)', () => {
 	it('자료 링크는 새 탭으로 안전하게 연다', async () => {
 		mount();
 		await server(snapshot());
+		await openMaterials();
 		const link = within(screen.getByRole('list', { name: '자료' })).getByRole('link');
 		expect(link.getAttribute('target')).toBe('_blank');
 		expect(link.getAttribute('rel')).toContain('noopener');
@@ -300,6 +308,7 @@ describe('수업 화면 (AC24, AC25, AC29, AC30)', () => {
 		await server(snapshot({ state: { ...STATE, deck: null } }));
 		expect(screen.getByText('이번 수업은 슬라이드 없이 진행합니다. 자료를 확인하세요.')).toBeTruthy();
 		expect(screen.queryByTitle('수업 슬라이드')).toBeNull();
+		await openMaterials();
 		expect(screen.getByRole('list', { name: '자료' })).toBeTruthy();
 	});
 
@@ -1115,6 +1124,7 @@ describe('연결 끊김과 느린 로딩 (오류 동작, C12)', () => {
 		await server(snapshot({ state: { ...STATE, current: { slide: 4, click: 0 }, items: [STATE.items[0], missed] } }));
 		expect(banner().textContent?.trim()).toBe('');
 		expect(deck().goto).toHaveBeenLastCalledWith({ slide: 4, click: 0 });
+		await openMaterials();
 		const list = screen.getByRole('list', { name: '자료' });
 		expect(within(list).getByText('끊긴 동안 보낸 자료')).toBeTruthy();
 		expect(within(list).queryByText('https://example.com/b')).toBeNull(); // 끊긴 동안 거뒀다
@@ -1148,6 +1158,7 @@ describe('연결 끊김과 느린 로딩 (오류 동작, C12)', () => {
 		mount();
 		await server(snapshot());
 		expect(screen.getByText('슬라이드를 불러오는 중…')).toBeTruthy();
+		await openMaterials();
 		expect(screen.getByRole('list', { name: '자료' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: /^복사/ })).toBeTruthy();
 		await drawn(STATE.current, 3); // 준비됐다
@@ -1994,5 +2005,82 @@ describe('수기 출석 요청: 검증에서 더한 경우', () => {
 		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'rejected' }));
 		expect(notice().textContent).toContain(REJECTED);
 		expect(notice().textContent).not.toContain('출석 시간이 끝났습니다');
+	});
+});
+
+describe('채팅 / 자료 탭 (004 AC1, 002 AC33)', () => {
+	const CHAT_STATE: LiveState = {
+		...STATE,
+		chat: {
+			read_only: false,
+			on_projector: false,
+			messages: [{ id: 1, author: 'student', nickname: '조용한 구름', body: '첫 질문', at: '2026-03-04T05:03:00+00:00' }]
+		}
+	};
+	const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
+
+	it('진행 중인 회차에 채팅 / 자료 탭이 있고 처음은 채팅이다', async () => {
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
+		expect(tabs.map((t) => t.textContent?.trim())).toEqual(['채팅', '자료']);
+		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByRole('log', { name: '채팅' })).toBeTruthy();
+		expect(screen.getByText('첫 질문')).toBeTruthy();
+		// 자료는 탭을 눌러야 보인다
+		expect(screen.queryByRole('list', { name: '자료' })).toBeNull();
+	});
+
+	it('자료 탭을 누르면 자료가 보이고, 채팅 목록은 새 글을 읽지 않는다', async () => {
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		await fireEvent.mouseDown(tab('자료'));
+		await fireEvent.click(tab('자료'));
+		expect(tab('자료').getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByRole('list', { name: '자료' })).toBeTruthy();
+		expect(screen.queryByRole('log', { name: '채팅' })).toBeNull();
+		expect(screen.getByRole('log', { name: '채팅', hidden: true }).getAttribute('aria-live')).toBe('off');
+	});
+
+	it('채팅 탭에 있는 동안 자료가 오면 "교수님이 자료를 보냈습니다."가 보이고 자료 탭에 새 자료 수가 보인다', async () => {
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		const items = [...CHAT_STATE.items, { id: 3, body: '새 자료', url: null, created_at: '2026-03-04T05:04:00+00:00' }];
+		await server(snapshot({ state: { ...CHAT_STATE, items } }));
+		const arrival = document.querySelector('[data-arrival]')!;
+		expect(arrival.textContent).toContain('교수님이 자료를 보냈습니다.');
+		expect(arrival.closest('[hidden]')).toBeNull(); // 숨긴 탭 안에 갇히지 않는다
+		expect(tab('자료').textContent).toContain('새 자료 1');
+		await fireEvent.mouseDown(tab('자료'));
+		await fireEvent.click(tab('자료'));
+		await waitFor(() => expect(tab('자료').textContent?.trim()).toBe('자료'));
+	});
+
+	it('채팅 탭을 보는 중에 온 자료 하나를 거두면 탭의 새 자료 수도 줄어든다', async () => {
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		const two = [
+			...CHAT_STATE.items,
+			{ id: 3, body: '셋째', url: null, created_at: '2026-03-04T05:04:00+00:00' },
+			{ id: 4, body: '넷째', url: null, created_at: '2026-03-04T05:05:00+00:00' }
+		];
+		await server(snapshot({ state: { ...CHAT_STATE, items: two } }));
+		expect(tab('자료').textContent).toContain('새 자료 2');
+		await server(snapshot({ state: { ...CHAT_STATE, items: two.filter((i) => i.id !== 4) } }));
+		expect(tab('자료').textContent).toContain('새 자료 1');
+	});
+
+	it('채팅 패널 자체는 Tab 정지점이 아니고 안의 목록이 정지점이다(같은 곳에 두 번 멈추지 않게)', async () => {
+		mount();
+		await server(snapshot({ state: CHAT_STATE }));
+		expect(screen.getByRole('tabpanel').getAttribute('tabindex')).toBe('-1');
+		expect(screen.getByRole('log', { name: '채팅' }).tabIndex).toBe(0);
+	});
+
+	it('채팅 정보가 없는 상태(이전 서버)에서도 탭은 보이고 채팅은 빈 목록이다', async () => {
+		mount();
+		await server(snapshot());
+		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByText('아직 글이 없습니다.')).toBeTruthy();
 	});
 });

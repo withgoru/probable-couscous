@@ -2,11 +2,18 @@
 	import { onMount, untrack } from 'svelte';
 	import type { LiveItem } from '#lib/classLive.js';
 	import Icon from '#lib/components/Icon.svelte';
+	import { portal } from '#lib/portal.js';
 	import { clockTime } from '#lib/time.js';
 
 	// 학생 수업 화면의 '자료'(002 AC33~AC35). 교수가 보낸 글과 링크가 최근 것부터 보인다.
 	// 거둔 항목은 수업 연결이 목록에서 빼므로 여기서도 사라진다.
-	let { items }: { items: LiveItem[] } = $props();
+	// shown: 자료 탭이 열려 있는가(004 T015, 탭이 없는 다시 보기는 늘 참). 닫혀 있으면 읽지 않은 것으로 센다.
+	// unread: 읽지 않은 수. 탭 이름에 보인다(AC33)
+	let {
+		items,
+		shown = true,
+		unread = $bindable(0)
+	}: { items: LiveItem[]; shown?: boolean; unread?: number } = $props();
 
 	const ARRIVED = '교수님이 자료를 보냈습니다.';
 	const ARRIVED_MS = 4_000; // 몇 초간 보인다
@@ -18,24 +25,27 @@
 	// 화면에 들어왔는지 알 수 없는 브라우저에서는 보인다고 본다(수가 쌓여 남지 않게)
 	let intersecting = $state(typeof IntersectionObserver === 'undefined');
 	let pageVisible = $state(typeof document === 'undefined' || document.visibilityState !== 'hidden');
-	const inView = $derived(intersecting && pageVisible);
+	const inView = $derived(shown && intersecting && pageVisible);
 	let arrival = $state('');
 	let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
 	let copied = $state<{ id: number; ok: boolean } | null>(null);
 	let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 	// 이미 본(알린) 항목과 아직 읽지 않은 항목
 	let known: Set<number> | null = null;
-	let unread = $state<number[]>([]);
+	let unreadIds = $state<number[]>([]);
 
 	const list = $derived([...items].sort((a, b) => b.id - a.id)); // 최근 것부터
 	const copyMessage = $derived(
 		copied ? (copied.ok ? '복사했습니다.' : '복사하지 못했습니다. 글을 선택해 직접 복사해 주세요.') : ''
 	);
 	// 거둔 항목은 읽지 않은 수에서도 빠진다
-	const unreadCount = $derived(unread.filter((id) => items.some((i) => i.id === id)).length);
+	const unreadCount = $derived(unreadIds.filter((id) => items.some((i) => i.id === id)).length);
+	$effect(() => {
+		unread = unreadCount;
+	});
 
 	$effect(() => {
-		if (inView) untrack(() => (unread = []));
+		if (inView) untrack(() => (unreadIds = []));
 	});
 
 	// 새 항목: 알리고, 자료가 보이지 않을 때 왔으면 읽지 않은 것으로 센다. 처음 열 때 있던 항목은 이미 본 것이다
@@ -50,7 +60,7 @@
 			for (const id of ids) known.add(id);
 			if (fresh.length === 0) return;
 			announce();
-			if (!inView) unread = [...unread, ...fresh];
+			if (!inView) unreadIds = [...unreadIds, ...fresh];
 		});
 	});
 
@@ -137,7 +147,9 @@
 <p role="status" data-copy-status class="sr-only">{copyMessage}</p>
 
 <!-- 도착 알림: 화면 아래에 몇 초 보이고 화면 낭독기에도 읽힌다. 자리는 늘 있고 글만 바뀐다 -->
+<!-- 숨긴 탭 패널 안에서도 보이고 읽히게 body로 옮긴다(portal) -->
 <div
+	use:portal
 	role="status"
 	aria-live="polite"
 	data-arrival
