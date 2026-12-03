@@ -11,6 +11,7 @@
 	import infoCircle from 'iconoir/icons/regular/info-circle.svg?raw';
 	import key from 'iconoir/icons/regular/key.svg?raw';
 	import link from 'iconoir/icons/regular/link.svg?raw';
+	import lock from 'iconoir/icons/regular/lock.svg?raw';
 	import logOut from 'iconoir/icons/regular/log-out.svg?raw';
 	import mail from 'iconoir/icons/regular/mail.svg?raw';
 	import page from 'iconoir/icons/regular/page.svg?raw';
@@ -36,6 +37,7 @@
 		'info-circle': infoCircle,
 		key,
 		link,
+		lock,
 		'log-out': logOut,
 		mail,
 		'nav-arrow-down': navArrowDown,

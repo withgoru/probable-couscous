@@ -257,8 +257,8 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
     // 학생 B의 연결이 끊긴 동안 교수가 넘기고 보낸다. 다시 붙으면 교수 위치와 놓친 항목을 되찾는다(C12)
     await b.sockets!.drop();
     await expect(
-      b.page.getByText("연결이 끊겼습니다. 다시 연결하는 중…"),
-    ).toBeVisible();
+      b.page.getByRole("status").getByText("연결이 끊겼습니다. 다시 연결하는 중…"),
+    ).toBeVisible(); // 맨 위 안내(채팅 탭 안에도 같은 안내가 있다)
     await press(teacher, "다음"); // (2, 2)
     await expect
       .poll(async () => (await serverState()).current)

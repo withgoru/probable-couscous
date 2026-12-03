@@ -249,6 +249,8 @@
 	// 창이 시간이 지나 저절로 닫히면 서버는 알리지 않는다(마감 시각은 DB에 있다). 마감 시각(서버 시각)이 되면 수업 상태를
 	// 다시 받아 창이 닫혔는지 확인한다. 서버 시각과의 차이는 마지막으로 받은 수업 상태의 server_now로 맞춘다
 	let clockOffset = 0;
+	// 채팅의 공개 대기 안내가 쓰는 서버 시각 차이. 채팅 탭이 출석 단계로 내려갔다 올라와도 처음 잰 값을 쓴다(004 T016)
+	const chatClock: { serverNow: string | null; offset: number } = { serverNow: null, offset: 0 };
 	$effect(() => {
 		const sent = attendance?.server_now;
 		if (sent) clockOffset = Date.parse(sent) - Date.now();
@@ -704,7 +706,17 @@
 				</Tabs.List>
 				<!-- 채팅 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(같은 곳에 두 번 멈추지 않게, 리뷰) -->
 				<Tabs.Content value="chat" tabindex={-1}>
-					<StudentChat chat={liveState.chat ?? NO_CHAT} active={tab === 'chat'} />
+					{@const chatSession = liveState.session.id}
+					<StudentChat
+						chat={liveState.chat ?? NO_CHAT}
+						active={tab === 'chat'}
+						{classroomId}
+						sessionId={chatSession}
+						{offline}
+						onPosted={(message) => classLive?.putChat(chatSession, message)}
+						onRefused={() => classLive?.reload()}
+						clockSync={chatClock}
+					/>
 				</Tabs.Content>
 				<Tabs.Content value="materials">
 					<MaterialsPanel items={liveState.items} shown={tab === 'materials'} bind:unread={unreadMaterials} />
