@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { ApiError, fetchClassLive } from '#lib/api.js';
+	import { ApiError, fetchChatReplay, fetchClassLive } from '#lib/api.js';
+	import type { ChatMessage } from '#lib/chat.js';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import type { LiveState } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import MaterialsPanel from '#lib/components/MaterialsPanel.svelte';
+	import StudentChat from '#lib/components/StudentChat.svelte';
 	import { connectDeck, type DeckBridge, type DeckSnapshot, type Direction, type Position } from '#lib/deckBridge.js';
 	import { nextPosition, prevPosition } from '#lib/slides.js';
 
@@ -19,6 +21,7 @@
 		ended = false,
 		takeFocus = false,
 		refresh = 0,
+		chatRefresh = 0,
 		preview = false,
 		onAnnounce = () => {},
 		onBack
@@ -30,6 +33,8 @@
 		takeFocus?: boolean;
 		/** 바뀌면 상태를 다시 받는다(그 회차의 묶음이나 공개 여부가 바뀜, AC41). */
 		refresh?: number;
+		/** 바뀌면 채팅만 다시 받는다(그 회차의 채팅 알림: 끝나기 직전에 쓴 글의 공개, 끝난 뒤 숨김·복원, 004 AC8). */
+		chatRefresh?: number;
 		/** 미리 보기(공개 묶음이 있는 예정 회차, AC49). 이름과 돌아가기 글이 다르고, 수업 전이라 자료가 없다. */
 		preview?: boolean;
 		/** 화면 낭독기에 알릴 글(학생 수업 화면의 늘 있는 알림 자리로 간다). 공개·비공개가 바뀔 때 쓴다. */
@@ -200,9 +205,38 @@
 			});
 	}
 
+	// 그 회차의 채팅(004 AC8). 끝난 회차라 읽기만 한다. 서버가 공개되고 숨기지 않은 글만 준다(내 글은 mine).
+	// 미리 보기(예정 회차)에는 채팅이 없다. 다시 받으라는 신호(refresh: 다시 연결 등)가 오면 함께 다시 받고,
+	// 그 회차의 채팅 알림(chatRefresh: 끝나기 직전에 쓴 글이 5초 뒤 공개됨, 끝난 뒤 숨김·복원)이 오면 채팅만 다시 받는다
+	let chatMessages = $state<ChatMessage[] | null>(null);
+	let chatFailed = $state(false);
+	let chatRequest = 0;
+	function loadChat() {
+		if (preview) return;
+		const ticket = ++chatRequest;
+		fetchChatReplay(classroomId, sessionId)
+			.then((messages) => {
+				if (!alive || ticket !== chatRequest) return;
+				chatMessages = messages;
+				chatFailed = false;
+			})
+			.catch(() => {
+				if (!alive || ticket !== chatRequest) return;
+				if (!chatMessages) chatFailed = true; // 보던 목록이 있으면 그대로 둔다
+			});
+	}
+
 	function showsSlides(s: LiveState): boolean {
 		return !!s.deck?.available && s.deck.public;
 	}
+
+	let lastChatRefresh = untrack(() => chatRefresh);
+	$effect(() => {
+		const now = chatRefresh;
+		if (now === lastChatRefresh) return;
+		lastChatRefresh = now;
+		untrack(loadChat);
+	});
 
 	let lastRefresh = untrack(() => refresh);
 	$effect(() => {
@@ -210,10 +244,12 @@
 		if (now === lastRefresh) return;
 		lastRefresh = now;
 		untrack(load);
+		untrack(loadChat);
 	});
 
 	onMount(() => {
 		load();
+		loadChat();
 		return () => {
 			alive = false;
 		};
@@ -273,7 +309,20 @@
 				<span class="text-sm text-muted-foreground" aria-live="polite">{mine?.slide} / {total ?? '?'} 슬라이드</span>
 			</div>
 		{/if}
-		{#if !preview}<MaterialsPanel items={replayState.items} />{/if}
+		{#if !preview}
+			<!-- 제목이 구역을 나눈다. 목록 상자가 "채팅" 영역(region)이라 바깥을 또 같은 이름의 영역으로 두지 않는다 -->
+			<div class="flex flex-col gap-2">
+				<h2 class="text-base font-semibold">채팅</h2>
+				{#if chatFailed}
+					<ErrorNotice title="채팅을 불러오지 못했습니다." hint="목록으로 돌아가 다시 열어 주세요." />
+				{:else if !chatMessages}
+					<p class="text-sm text-muted-foreground">채팅을 불러오는 중…</p>
+				{:else}
+					<StudentChat chat={{ read_only: true, on_projector: false, messages: chatMessages }} active replay />
+				{/if}
+			</div>
+			<MaterialsPanel items={replayState.items} />
+		{/if}
 	{/if}
 	<button bind:this={backButton} type="button" class="btn btn-outline self-start" onclick={onBack}>{preview ? '회차 목록으로' : '지난 회차 목록으로'}</button>
 </div>

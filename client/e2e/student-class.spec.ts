@@ -524,6 +524,53 @@ test('채팅을 보내면 내 글로 붙고, 읽기 전용이 되면 입력 줄�
 	await expectNoHorizontalScroll(page);
 });
 
+// 004 T017: 교수가 내 글을 숨기면 그 자리에 안내가 남고, 복원하면 돌아온다(AC17). 수업이 끝나면 입력 줄이 사라지고
+// 다시 보기에서 채팅을 읽기만 한다(숨긴 글은 없다, AC8)
+test('숨긴 내 글은 안내로 바뀌었다 돌아오고, 수업이 끝나면 다시 보기에서 채팅을 읽기만 한다 (004 AC8, AC17)', async ({ page }) => {
+	const han = student('chat-hidden');
+	const room = await classroomWith([han], `채팅 숨김 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '14주차' } })).json();
+	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`);
+	await skipAttendance(room.api, room.id, session.id);
+	await enterLive(page, room.token, han.email);
+
+	const box = page.getByRole('textbox', { name: '채팅 입력' });
+	const log = page.getByRole('log', { name: '채팅' });
+	const sentFirst = page.waitForResponse((r) => r.url().endsWith('/chat') && r.request().method() === 'POST');
+	await box.fill('숨겨질 글');
+	await box.press('Enter');
+	const first = (await (await sentFirst).json()).message;
+	await expect(log.getByText('곧 모두에게 보입니다')).toBeVisible();
+	await expect(log.getByText('곧 모두에게 보입니다')).toHaveCount(0, { timeout: 10_000 }); // 5초 뒤 공개
+
+	const moderate = (action: string) => room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/chat/${first.id}/${action}`);
+	expect((await moderate('hide')).ok()).toBe(true);
+	const mine = log.locator('li[data-kind="mine"]');
+	await expect(mine.first()).toContainText('교수님이 이 글을 숨겼습니다.');
+	await expect(log).not.toContainText('숨겨질 글');
+	await expectNoAxeViolations(page, '숨긴 내 글');
+	await page.reload(); // 다시 받아도 같다
+	await expect(page.getByRole('log', { name: '채팅' }).locator('li[data-kind="mine"]').first()).toContainText('교수님이 이 글을 숨겼습니다.');
+	expect((await moderate('restore')).ok()).toBe(true);
+	await expect(page.getByRole('log', { name: '채팅' })).toContainText('숨겨질 글');
+
+	expect((await moderate('hide')).ok()).toBe(true); // 숨긴 채로 끝낸다
+	await expect(page.getByRole('log', { name: '채팅' })).toContainText('교수님이 이 글을 숨겼습니다.');
+	// 끝나기 직전에 쓴 글: 공개 대기 중에 수업이 끝나도 5초 뒤 공개되면 다시 보기에 나타난다(리뷰)
+	await page.getByRole('textbox', { name: '채팅 입력' }).fill('남을 글');
+	await page.getByRole('textbox', { name: '채팅 입력' }).press('Enter');
+	await expect(page.getByRole('log', { name: '채팅' }).getByText('곧 모두에게 보입니다')).toBeVisible();
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/end`)).status()).toBe(200);
+	await expect(page.getByRole('heading', { level: 1, name: '14주차 다시 보기' })).toBeVisible();
+	const replay = page.getByRole('region', { name: '채팅' });
+	await expect(replay).toContainText('남을 글', { timeout: 10_000 });
+	await expect(replay).not.toContainText('숨겨질 글');
+	await expect(replay).not.toContainText('교수님이 이 글을 숨겼습니다.'); // 다시 보기에는 숨긴 글이 없다
+	await expect(page.getByRole('textbox', { name: '채팅 입력' })).toHaveCount(0);
+	await expectNoAxeViolations(page, '다시 보기의 채팅');
+	await expectNoHorizontalScroll(page);
+});
+
 // 002 T038: 기다리는 동안 다음 수업의 공개 묶음을 미리 받아 두면, 수업이 시작될 때 해시 파일을 다시 받지 않는다(plan 위험 4)
 test('공개 묶음은 대기 화면에서 미리 받아 두고, 수업이 시작되면 캐시에서 연다 (T038)', async ({ page }) => {
 	const pre = student('preload');
