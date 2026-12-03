@@ -253,6 +253,10 @@ def test_c6_the_purge_is_recorded_as_a_system_event_with_counts_and_no_personal_
         "attendance_decisions": 0,
         "attendance_requests": 0,
         "attendance_windows": 0,
+        # 004 채팅 표(T012). 이 강좌는 채팅이 없어 0이다. 채팅이 있는 강좌는 test_chat_purge.py가 본다
+        "identity_lookups": 0,
+        "chat_moderation": 0,
+        "chat_messages": 0,
     }
     assert "@" not in e["payload"]
 
