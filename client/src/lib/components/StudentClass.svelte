@@ -175,6 +175,7 @@
 
 	// 다시 보는 회차의 묶음이 바뀌거나(올리기·지우기 → session.updated) 공개 여부가 바뀌면(deck.updated) 다시 받는다(AC41)
 	let replayRefresh = $state(0);
+	let replayChatRefresh = $state(0);
 	function onClassEvent(event: Record<string, unknown>) {
 		// 기다리는 동안 교수가 예정 회차를 공개하거나 묶음을 바꾸면 목록(미리 볼 수 있는 회차)을 다시 받는다.
 		// 다시 연결되거나(ready) resync가 오면 그 사이 놓친 바뀜이 있을 수 있어 다시 받는다
@@ -185,6 +186,9 @@
 		if (event.type === 'ready' || event.type === 'resync') replayRefresh += 1;
 		else if (event.session_id === replay.id && (event.type === 'deck.updated' || event.type === 'session.updated'))
 			replayRefresh += 1;
+		// 다시 보는 회차의 채팅이 바뀌면(끝나기 직전에 쓴 글이 5초 뒤 공개됨, 끝난 뒤 숨김·복원) 채팅만 다시 받는다(004 AC8)
+		else if (!replay.preview && event.session_id === replay.id && (event.type === 'chat.message' || event.type === 'chat.hidden'))
+			replayChatRefresh += 1;
 	}
 
 	// 입장이 끝나면(goodbye 또는 4403으로 닫힘) 한 번만 알린다. 이 화면을 연 입장 페이지가 입장 화면으로 돌아간다(AC44)
@@ -734,6 +738,7 @@
 			ended={replay.ended}
 			takeFocus={replay.takeFocus}
 			refresh={replayRefresh}
+			chatRefresh={replayChatRefresh}
 			preview={replay.preview}
 			onAnnounce={announce}
 			onBack={closeReplay}

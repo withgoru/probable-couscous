@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, LiveChat } from '#lib/chat.js';
 import { clockTime } from '#lib/time.js';
 import StudentChat from './StudentChat.svelte';
@@ -78,11 +78,6 @@ describe('글 목록 (AC1)', () => {
 		expect(screen.getByText('아직 글이 없습니다.')).toBeTruthy();
 		expect(within(log()).queryAllByRole('listitem')).toEqual([]);
 	});
-
-	it('내용 없는 항목(숨긴 내 글)은 이 화면에서 그리지 않는다(T017에서 안내)', () => {
-		setup([other(1), { id: 2, hidden: true, mine: true }]);
-		expect(rows()).toHaveLength(1);
-	});
 });
 
 describe('안내 (AC7, C10)', () => {
@@ -153,5 +148,117 @@ describe('목록 구조와 스크롤 (리뷰 뒤 추가)', () => {
 		await view.rerender({ active: true }); // 글(같은 chat)은 그대로, 탭만 다시 열림
 		await tick();
 		expect(box.scrollTop).toBe(800);
+	});
+});
+
+// 004 T017: 숨긴 내 글(AC17)과 끝난 회차 다시 보기의 채팅(AC8)
+const HIDDEN = '교수님이 이 글을 숨겼습니다.';
+const hiddenMine = (id: number): ChatMessage => ({ id, hidden: true, mine: true });
+
+describe('숨긴 내 글 (AC17)', () => {
+	it('내 글이 숨겨지면 그 자리에 "교수님이 이 글을 숨겼습니다."가 보이고 내용은 보이지 않는다', async () => {
+		const { rerender } = setup([other(1), mine(2), other(3)]);
+		await rerender([other(1), hiddenMine(2), other(3)]);
+		const [, second] = rows();
+		expect(second.getAttribute('data-kind')).toBe('mine');
+		expect(second.textContent).toContain(HIDDEN);
+		expect(second.textContent).not.toContain('내 질문');
+		expect(rows()).toHaveLength(3);
+	});
+
+	it('복원되면 원래 글로 돌아오고, 항목은 같은 자리 그대로다(새 글로 다시 읽히지 않게)', async () => {
+		const { rerender } = setup([other(1), hiddenMine(2)]);
+		const before = rows()[1];
+		await rerender([other(1), mine(2)]);
+		expect(rows()[1]).toBe(before);
+		expect(before.textContent).toContain('내 질문');
+		expect(before.textContent).not.toContain(HIDDEN);
+	});
+
+	it('다시 받은 상태에 숨긴 내 글이 있어도 같은 안내가 보인다', () => {
+		setup([hiddenMine(4)]);
+		expect(rows()[0].textContent).toContain(HIDDEN);
+		expect(screen.queryByText('아직 글이 없습니다.')).toBeNull();
+	});
+
+	it('숨김은 색만이 아니라 글로 보이고, 내 글 자리(오른쪽)에 "(나)"와 함께 있다', () => {
+		setup([hiddenMine(4)]);
+		const row = rows()[0];
+		expect(row.className).toContain('items-end');
+		expect(row.textContent).toContain('(나)');
+	});
+
+	it('남의 글이 숨겨지면 목록에서 사라진다', async () => {
+		const { rerender } = setup([other(1), other(2, '지울 글')]);
+		await rerender([other(1)]);
+		expect(screen.queryByText('지울 글')).toBeNull();
+		expect(rows()).toHaveLength(1);
+	});
+});
+
+describe('다시 보기의 채팅 (AC8)', () => {
+	function replay(messages: ChatMessage[]) {
+		render(StudentChat, { chat: chat(messages), active: true, replay: true });
+	}
+
+	it('글을 읽기만 한다: 입력 줄과 보내기가 없다', () => {
+		replay([other(1, '지난 질문'), mine(2)]);
+		expect(screen.getByText('지난 질문')).toBeTruthy();
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.queryByRole('button', { name: '보내기' })).toBeNull();
+	});
+
+	it('끝난 목록이라 새 글 낭독 자리(log)가 아니고, 이름 있는 스크롤 영역이다', () => {
+		replay([other(1)]);
+		expect(screen.queryByRole('log')).toBeNull();
+		const region = screen.getByRole('region', { name: '채팅' });
+		expect(region.getAttribute('tabindex')).toBe('0');
+		expect(within(region).getAllByRole('listitem')).toHaveLength(1);
+	});
+
+	it('글이 없으면 "이 회차에는 채팅 글이 없습니다."', () => {
+		replay([]);
+		expect(screen.getByText('이 회차에는 채팅 글이 없습니다.')).toBeTruthy();
+		expect(screen.queryByText('아직 글이 없습니다.')).toBeNull();
+	});
+
+	it('읽기 전용 안내와 공개 대기 안내가 없고, 공개 대기 타이머도 걸지 않는다', () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		try {
+			const soon = new Date(Date.now() + 5_000).toISOString();
+			render(StudentChat, { chat: { ...chat([{ ...mine(2), pending_until: soon }]), read_only: true }, active: true, replay: true });
+			expect(screen.queryByText('교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.')).toBeNull();
+			expect(screen.queryByText('곧 모두에게 보입니다')).toBeNull();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
+	});
+
+	it('낭독 자리가 아니므로 aria-live가 없다', () => {
+		replay([other(1)]);
+		expect(screen.getByRole('region', { name: '채팅' }).hasAttribute('aria-live')).toBe(false);
+	});
+
+	it('숨긴 내 글 항목이 와도 안내로 그린다(빈 말풍선이 아니다)', () => {
+		replay([hiddenMine(3)]);
+		expect(screen.getByText(HIDDEN)).toBeTruthy();
+	});
+});
+
+describe('보낼 곳이 없으면 (검증 뒤 추가)', () => {
+	it('강좌·회차 번호 없이 그려지면 보내기를 눌러도 보내지 않는다', async () => {
+		const fetchSpy = vi.fn();
+		vi.stubGlobal('fetch', fetchSpy);
+		try {
+			render(StudentChat, { chat: chat([]), active: true, classroomId: 7 });
+			await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '질문' } });
+			await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+			await tick();
+			expect(fetchSpy).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

@@ -45,7 +45,8 @@ const api = vi.hoisted(() => ({
 	fetchClassLive: vi.fn(),
 	checkInAttendance: vi.fn(),
 	requestAttendance: vi.fn(),
-	postChat: vi.fn()
+	postChat: vi.fn(),
+	fetchChatReplay: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -54,7 +55,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchClassLive: api.fetchClassLive,
 	checkInAttendance: api.checkInAttendance,
 	requestAttendance: api.requestAttendance,
-	postChat: api.postChat
+	postChat: api.postChat,
+	fetchChatReplay: api.fetchChatReplay
 }));
 
 const prefetch = vi.hoisted(() => ({ prefetchDeck: vi.fn() }));
@@ -109,6 +111,8 @@ beforeEach(() => {
 	api.fetchClassSessions.mockResolvedValue({ items: PAST, live_session_id: null });
 	api.fetchDeckNotes.mockReset();
 	api.fetchClassLive.mockReset();
+	api.fetchChatReplay.mockReset();
+	api.fetchChatReplay.mockResolvedValue([]);
 	prefetch.prefetchDeck.mockReset();
 	prefetch.prefetchDeck.mockResolvedValue(true);
 	api.fetchClassLive.mockImplementation(async (_c: number, sid: number) => ({
@@ -651,6 +655,45 @@ describe('수업이 끝나면 (AC38)', () => {
 		expect(await screen.findByRole('heading', { level: 1, name: '3주차 1회차 다시 보기' })).toBeTruthy();
 		expect(api.fetchClassLive).toHaveBeenCalledWith(7, 5);
 		expect(screen.queryByText(WAITING)).toBeNull();
+	});
+
+	it('입력 줄이 사라지고, 다시 보기에서 그 회차의 채팅을 읽기만 한다 (004 AC8)', async () => {
+		api.fetchChatReplay.mockResolvedValue([{ id: 1, author: 'student', nickname: '조용한 구름', body: '끝난 수업 질문', at: '2026-03-04T05:03:00+00:00' }]);
+		mount();
+		await server(snapshot());
+		expect(screen.getByRole('textbox', { name: '채팅 입력' })).toBeTruthy();
+		await server(snapshot({ state: null, liveSessionId: null })); // 교수가 끝냈다
+		expect(await screen.findByText('끝난 수업 질문')).toBeTruthy();
+		expect(api.fetchChatReplay).toHaveBeenCalledWith(7, 5);
+		expect(screen.queryByRole('textbox', { name: '채팅 입력' })).toBeNull();
+		expect(screen.queryByRole('tab', { name: /^채팅/ })).toBeNull();
+	});
+
+	it('다시 보는 회차의 채팅 알림(공개·숨김)이 오면 채팅을 다시 받는다(끝나기 직전에 쓴 글, 004 AC8)', async () => {
+		const event = (e: Record<string, unknown>) => act(() => (live.options as { onEvent?: (e: unknown) => void }).onEvent?.(e));
+		mount();
+		await server(snapshot());
+		await server(snapshot({ state: null, liveSessionId: null }));
+		await screen.findByRole('heading', { level: 1, name: '3주차 1회차 다시 보기' });
+		await waitFor(() => expect(api.fetchChatReplay).toHaveBeenCalledTimes(1));
+		const liveCalls = api.fetchClassLive.mock.calls.length;
+		await event({ type: 'chat.message', session_id: 5, message: { id: 9, author: 'student', nickname: '조용한 구름', body: '막 공개', at: 'x' } });
+		await waitFor(() => expect(api.fetchChatReplay).toHaveBeenCalledTimes(2));
+		await event({ type: 'chat.hidden', session_id: 5, message_id: 9 });
+		await waitFor(() => expect(api.fetchChatReplay).toHaveBeenCalledTimes(3));
+		await event({ type: 'chat.message', session_id: 6, message: { id: 10 } }); // 다른 회차
+		await act(() => Promise.resolve());
+		expect(api.fetchChatReplay).toHaveBeenCalledTimes(3);
+		expect(api.fetchClassLive.mock.calls.length).toBe(liveCalls); // 회차 상태는 다시 받지 않는다
+	});
+
+	it('대기 화면에는 채팅이 없다 (004 AC8)', async () => {
+		mount();
+		await server(snapshot({ state: null, liveSessionId: null }));
+		await screen.findByRole('list', { name: '지난 회차' });
+		expect(screen.queryByRole('log', { name: '채팅' })).toBeNull();
+		expect(screen.queryByRole('region', { name: '채팅' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: '채팅 입력' })).toBeNull();
 	});
 
 	it('다시 보기에서 목록으로 가면 대기 화면과 지난 회차가 보인다', async () => {

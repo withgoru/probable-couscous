@@ -21,8 +21,12 @@ vi.mock('#lib/deckBridge.js', () => ({
 		};
 	}
 }));
-const api = vi.hoisted(() => ({ fetchClassLive: vi.fn() }));
-vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), fetchClassLive: api.fetchClassLive }));
+const api = vi.hoisted(() => ({ fetchClassLive: vi.fn(), fetchChatReplay: vi.fn() }));
+vi.mock('#lib/api.js', async (original) => ({
+	...(await original<object>()),
+	fetchClassLive: api.fetchClassLive,
+	fetchChatReplay: api.fetchChatReplay
+}));
 
 import ReplayView from './ReplayView.svelte';
 
@@ -51,6 +55,8 @@ beforeEach(() => {
 	decks.all = [];
 	api.fetchClassLive.mockReset();
 	api.fetchClassLive.mockResolvedValue(structuredClone(ENDED));
+	api.fetchChatReplay.mockReset();
+	api.fetchChatReplay.mockResolvedValue([]);
 	vi.stubGlobal('IntersectionObserver', undefined);
 });
 afterEach(() => {
@@ -520,5 +526,125 @@ describe('느린 로딩: 검증 뒤 추가', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+// 004 T017: 끝난 회차 다시 보기의 채팅(AC8). 읽기만 하고, 숨긴 글은 없다(서버가 빼고 준다)
+describe('다시 보기의 채팅 (004 AC8)', () => {
+	const MESSAGES = [
+		{ id: 1, author: 'student' as const, nickname: '조용한 구름', body: '지난 질문', at: '2026-02-26T05:03:00+00:00' },
+		{ id: 2, author: 'professor' as const, body: '교수 답', at: '2026-02-26T05:04:00+00:00' }
+	];
+
+	it('그 회차의 채팅을 받아 읽기만 하는 목록으로 보인다', async () => {
+		api.fetchChatReplay.mockResolvedValue(MESSAGES);
+		mount();
+		expect(await screen.findByText('지난 질문')).toBeTruthy();
+		expect(api.fetchChatReplay).toHaveBeenCalledWith(7, 4);
+		expect(screen.getByRole('heading', { level: 2, name: '채팅' })).toBeTruthy();
+		const region = screen.getByRole('region', { name: '채팅' });
+		expect(within(region).getAllByRole('listitem')).toHaveLength(2);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.queryByRole('button', { name: '보내기' })).toBeNull();
+	});
+
+	it('수업이 끝나 이어 보는 다시 보기에도 채팅이 있다', async () => {
+		api.fetchChatReplay.mockResolvedValue(MESSAGES);
+		mount({ start: 'last', ended: true });
+		expect(await screen.findByText('교수 답')).toBeTruthy();
+	});
+
+	it('채팅을 받지 못하면 그 자리에 이유와 할 일을 보이고, 슬라이드와 자료는 그대로 본다', async () => {
+		api.fetchChatReplay.mockRejectedValue(new TypeError('network'));
+		mount();
+		const alert = await screen.findByRole('alert'); // 화면 낭독기에도 알리고, 색만이 아니라 아이콘과 글로 보인다
+		expect(alert.textContent).toContain('채팅을 불러오지 못했습니다.');
+		expect(alert.textContent).toContain('목록으로 돌아가 다시 열어 주세요.');
+		expect(screen.getByRole('list', { name: '자료' })).toBeTruthy();
+	});
+
+	it('다시 받으라는 신호(refresh: 다시 연결 등)가 오면 채팅도 다시 받는다', async () => {
+		api.fetchChatReplay.mockResolvedValue(MESSAGES);
+		const view = render(ReplayView, { classroomId: 7, sessionId: 4, onBack: vi.fn(), refresh: 0 });
+		await screen.findByText('지난 질문');
+		api.fetchChatReplay.mockResolvedValue([MESSAGES[1]]); // 끊긴 동안 교수가 숨김
+		await view.rerender({ classroomId: 7, sessionId: 4, onBack: vi.fn(), refresh: 1 });
+		await waitFor(() => expect(screen.queryByText('지난 질문')).toBeNull());
+		expect(api.fetchChatReplay).toHaveBeenCalledTimes(2);
+	});
+
+	it('미리 보기(예정 회차)에는 채팅이 없고 받지도 않는다', async () => {
+		api.fetchClassLive.mockResolvedValue({ ...structuredClone(ENDED), session: { ...ENDED.session, status: 'scheduled' }, items: [] });
+		render(ReplayView, { classroomId: 7, sessionId: 8, onBack: vi.fn(), preview: true });
+		await screen.findByRole('heading', { level: 1 });
+		expect(api.fetchChatReplay).not.toHaveBeenCalled();
+		expect(screen.queryByRole('heading', { level: 2, name: '채팅' })).toBeNull();
+	});
+});
+
+describe('다시 보기의 채팅: 검증 뒤 추가', () => {
+	const MSG = (id: number, body: string) => ({ id, author: 'student' as const, nickname: '조용한 구름', body, at: '2026-02-26T05:03:00+00:00' });
+	const props = (over: Record<string, unknown> = {}) => ({ classroomId: 7, sessionId: 4, onBack: vi.fn(), refresh: 0, chatRefresh: 0, ...over });
+
+	it('채팅 알림 신호(chatRefresh)가 오면 채팅만 다시 받는다(끝나기 직전에 쓴 글이 공개됨)', async () => {
+		api.fetchChatReplay.mockResolvedValue([MSG(1, '먼저 글')]);
+		const view = render(ReplayView, props());
+		await screen.findByText('먼저 글');
+		api.fetchChatReplay.mockResolvedValue([MSG(1, '먼저 글'), MSG(2, '막 공개된 글')]);
+		await view.rerender(props({ chatRefresh: 1 }));
+		expect(await screen.findByText('막 공개된 글')).toBeTruthy();
+		expect(api.fetchClassLive).toHaveBeenCalledTimes(1); // 회차 상태는 다시 받지 않는다
+	});
+
+	it('늦게 온 예전 채팅 응답이 새 응답을 덮지 않는다', async () => {
+		let first!: (m: unknown[]) => void;
+		api.fetchChatReplay.mockImplementationOnce(() => new Promise((r) => (first = r))).mockResolvedValueOnce([MSG(2, '새 목록')]);
+		const view = render(ReplayView, props());
+		await screen.findByRole('heading', { level: 1 });
+		await view.rerender(props({ chatRefresh: 1 }));
+		await screen.findByText('새 목록');
+		await act(() => first([MSG(1, '예전 목록')]));
+		expect(screen.queryByText('예전 목록')).toBeNull();
+		expect(screen.getByText('새 목록')).toBeTruthy();
+	});
+
+	it('늦게 실패한 예전 요청은 안내를 띄우지 않는다', async () => {
+		let fail!: (e: unknown) => void;
+		let second!: (m: unknown[]) => void;
+		api.fetchChatReplay
+			.mockImplementationOnce(() => new Promise((_r, j) => (fail = j)))
+			.mockImplementationOnce(() => new Promise((r) => (second = r)));
+		const view = render(ReplayView, props());
+		await screen.findByRole('heading', { level: 1 });
+		await view.rerender(props({ chatRefresh: 1 }));
+		await act(() => fail(new TypeError('network')));
+		expect(screen.queryByText('채팅을 불러오지 못했습니다.')).toBeNull();
+		await act(() => second([]));
+	});
+
+	it('보던 목록이 있으면 다시 받기에 실패해도 목록을 그대로 두고 안내를 띄우지 않는다', async () => {
+		api.fetchChatReplay.mockResolvedValueOnce([MSG(1, '보던 글')]).mockRejectedValueOnce(new TypeError('network'));
+		const view = render(ReplayView, props());
+		await screen.findByText('보던 글');
+		await view.rerender(props({ chatRefresh: 1 }));
+		await waitFor(() => expect(api.fetchChatReplay).toHaveBeenCalledTimes(2));
+		await act(() => Promise.resolve());
+		expect(screen.getByText('보던 글')).toBeTruthy();
+		expect(screen.queryByText('채팅을 불러오지 못했습니다.')).toBeNull();
+	});
+
+	it('처음에 실패했어도 다시 받기에 성공하면 안내가 사라지고 목록이 보인다', async () => {
+		api.fetchChatReplay.mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce([MSG(1, '받은 글')]);
+		const view = render(ReplayView, props());
+		await screen.findByText('채팅을 불러오지 못했습니다.');
+		await view.rerender(props({ chatRefresh: 1 }));
+		expect(await screen.findByText('받은 글')).toBeTruthy();
+		expect(screen.queryByText('채팅을 불러오지 못했습니다.')).toBeNull();
+	});
+
+	it('받는 동안 "채팅을 불러오는 중…"이 보인다', async () => {
+		api.fetchChatReplay.mockImplementation(() => new Promise(() => {}));
+		render(ReplayView, props());
+		expect(await screen.findByText('채팅을 불러오는 중…')).toBeTruthy();
 	});
 });
