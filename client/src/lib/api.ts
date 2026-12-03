@@ -1,4 +1,5 @@
 import type { AttendanceWindow, LiveState } from './classLive';
+import type { ChatMessage } from './chat';
 
 
 export type Me = { github_id: number; login: string };
@@ -33,6 +34,8 @@ export type Classroom = {
 	created_at: string;
 	/** 003 출석 받는 시간(분, 5·10·15). 다음에 시작하는 수업부터 쓰인다(AC1). */
 	attendance_minutes?: number;
+	/** 004 채팅 시작 모드. 참이면 새 수업이 읽기 전용으로 시작한다(AC11). */
+	chat_start_read_only?: boolean;
 };
 export type ClassroomList = {
 	classrooms: Classroom[];
@@ -736,4 +739,134 @@ export function fetchClassLive(
 	fetchFn: FetchFn = fetch
 ): Promise<LiveState> {
 	return getJson<LiveState>(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/live`);
+}
+
+// --- 004 채팅과 작성자 확인 -----------------------------------------------------------------------
+
+async function sendJson<T>(fetchFn: FetchFn, url: string, method: string, body: unknown): Promise<T> {
+	const res = await fetchFn(url, {
+		method,
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify(body)
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as T;
+}
+
+export type NewChat = { body: string; client_key: string };
+
+/**
+ * 채팅 보내기(학생·교수, AC2, AC14). `client_key`는 누름마다 새로 만들고, 다시 보낼 때는 같은 값을 쓴다(두 번 기록 막기).
+ * 거절은 서버 안내를 담은 ApiError: 422 길이(AC3), 429 보내기 간격(`data.retry_after`, AC4), 409 읽기 전용·진행 중 아님.
+ */
+export async function postChat(
+	classroomId: number,
+	sessionId: number,
+	input: NewChat,
+	fetchFn: FetchFn = fetch
+): Promise<ChatMessage> {
+	const url = `/api/class/${classroomId}/sessions/${sessionId}/chat`;
+	return (await sendJson<{ message: ChatMessage }>(fetchFn, url, 'POST', input)).message;
+}
+
+async function moderateChat(
+	classroomId: number,
+	sessionId: number,
+	messageId: number,
+	action: 'hide' | 'restore',
+	fetchFn: FetchFn
+): Promise<ChatMessage> {
+	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/chat/${messageId}/${action}`;
+	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	if (!res.ok) throw await failure(res);
+	return ((await res.json()) as { message: ChatMessage }).message;
+}
+
+/** 학생 글 숨기기(AC15). 이미 숨겼으면 그대로 돌려준다. 바뀐 글(교수 보기, `hidden` 포함)을 돌려준다. */
+export function hideChat(classroomId: number, sessionId: number, messageId: number, fetchFn: FetchFn = fetch) {
+	return moderateChat(classroomId, sessionId, messageId, 'hide', fetchFn);
+}
+
+/** 숨긴 글 복원(AC18). */
+export function restoreChat(classroomId: number, sessionId: number, messageId: number, fetchFn: FetchFn = fetch) {
+	return moderateChat(classroomId, sessionId, messageId, 'restore', fetchFn);
+}
+
+export type ChatSettings = { read_only: boolean; on_projector: boolean; version: number };
+
+/** 읽기 전용·프로젝터 표시(AC9, AC20). 바꿀 값만 보낸다. 진행 중인 수업이 아니면 409. */
+export function saveChatSettings(
+	classroomId: number,
+	sessionId: number,
+	change: { read_only?: boolean; on_projector?: boolean },
+	fetchFn: FetchFn = fetch
+): Promise<ChatSettings> {
+	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/chat-settings`;
+	return sendJson<ChatSettings>(fetchFn, url, 'PUT', change);
+}
+
+/** 강좌의 채팅 시작 모드(AC11). 다음에 시작하는 수업부터 쓰인다. 저장된 값을 돌려준다. */
+export async function saveChatStartMode(classroomId: number, readOnly: boolean, fetchFn: FetchFn = fetch): Promise<boolean> {
+	const url = `/api/classrooms/${classroomId}/chat-start-mode`;
+	return (await sendJson<{ chat_start_read_only: boolean }>(fetchFn, url, 'PUT', { read_only: readOnly }))
+		.chat_start_read_only;
+}
+
+/** 끝난 회차 다시 보기의 채팅(AC8). 공개되고 숨기지 않은 글, 내 글은 `mine`. */
+export async function fetchChatReplay(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<ChatMessage[]> {
+	return (await getJson<{ messages: ChatMessage[] }>(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/chat`))
+		.messages;
+}
+
+/** 관리 페이지의 회차 글 한 줄(AC24). 닉네임만 있고 학번·이름은 없다(C7). */
+export type SessionChatRow = { id: number; nickname: string; at: string; body: string; hidden: boolean };
+
+/** 관리 페이지의 회차 글 목록(학생 글만, 쓴 순서, AC24). 작성자 확인에서 글 하나를 고른다. */
+export async function fetchSessionChat(
+	classroomId: number,
+	sessionId: number,
+	fetchFn: FetchFn = fetch
+): Promise<SessionChatRow[]> {
+	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/chat/messages`;
+	return (await getJson<{ messages: SessionChatRow[] }>(fetchFn, url)).messages;
+}
+
+/** 작성자 확인 사유(AC25). 순서와 값은 서버 `identity_lookups.REASONS`와 같다. 직접 쓰는 사유는 없다. */
+export const LOOKUP_REASONS = [
+	{ value: 'threat', label: '협박·위해 예고' },
+	{ value: 'harassment', label: '심한 괴롭힘·혐오 표현' },
+	{ value: 'self_harm', label: '자해·위기 신호' },
+	{ value: 'illegal', label: '불법 정보' },
+	{ value: 'cheating', label: '부정행위' }
+] as const;
+export type LookupReason = (typeof LOOKUP_REASONS)[number]['value'];
+/** 작성자 확인 결과(AC26). 이메일은 없다. `removed`면 "명단에서 빠진 학생". */
+export type LookupResult = { student_no: string; name: string; removed: boolean };
+
+/** 작성자 확인(AC26, C9). 서버가 조회 기록을 남긴 뒤 학번·이름을 준다. 사유가 없으면 422, 남의 글이면 404. */
+export function lookupAuthor(
+	classroomId: number,
+	input: { message_id: number; reason: LookupReason },
+	fetchFn: FetchFn = fetch
+): Promise<LookupResult> {
+	return sendJson<LookupResult>(fetchFn, `/api/classrooms/${classroomId}/identity-lookups`, 'POST', input);
+}
+
+/** 조회 기록 한 줄(AC28). 학번·이름은 없다. `excerpt`는 내용 앞부분. */
+export type LookupRecord = {
+	id: number;
+	at: string;
+	reason: LookupReason;
+	session_id: number;
+	session_title: string;
+	message_id: number;
+	nickname: string | null;
+	excerpt: string;
+	viewer: string | null;
+};
+
+/** 강좌의 조회 기록(최근 것부터, AC28). */
+export async function fetchLookups(classroomId: number, fetchFn: FetchFn = fetch): Promise<LookupRecord[]> {
+	return (await getJson<{ lookups: LookupRecord[] }>(fetchFn, `/api/classrooms/${classroomId}/identity-lookups`)).lookups;
 }

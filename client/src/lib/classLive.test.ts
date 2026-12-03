@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatMessage } from './chat';
 import { classSocketUrl, connectClass, RETRY_DELAYS, type ClassSnapshot, type LiveState } from './classLive';
 
 /** 브라우저 WebSocket을 흉내 낸다. 테스트가 서버 쪽 동작(메시지, 닫힘)을 직접 일으킨다. */
@@ -664,5 +665,259 @@ describe('학생 자기 출석 알림 (003 T020)', () => {
 		last().push({ type: 'attendance.mine', session_id: 5, status: 'present', request: 'none' });
 		await vi.runAllTimersAsync();
 		expect(now().state?.attendance?.status).toBe('present');
+	});
+});
+
+describe('채팅 (004 T014)', () => {
+	const at = (s: number) => `2026-03-01T09:00:${String(s).padStart(2, '0')}+00:00`;
+	const msg = (id: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+		id,
+		author: 'student',
+		nickname: `학생${id}`,
+		body: `글${id}`,
+		at: at(id),
+		...extra
+	});
+	const CHAT = { read_only: false, on_projector: false, messages: [msg(1), msg(3)], server_now: at(10) };
+	const withChat = (role: 'professor' | 'projector' | 'student' = 'student', chat: Record<string, unknown> = CHAT) =>
+		setup({ role, server: { live: { ...structuredClone(LIVE), chat: structuredClone(chat) } as LiveState } });
+	const ids = (s: ClassSnapshot) => s.state?.chat?.messages.map((m) => m.id);
+
+	it('live.chat을 받는다', async () => {
+		const { now } = withChat();
+		await ready();
+		expect(now().state?.chat).toEqual(CHAT);
+	});
+
+	it('chat.message는 번호 순서 자리에 넣고 version을 바꾸지 않는다(다시 받지 않는다)', async () => {
+		const { now, fetchFn } = withChat();
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
+		expect(ids(now())).toEqual([1, 2, 3]);
+		expect(now().state?.session.version).toBe(3);
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBe(calls);
+	});
+
+	it('같은 번호의 글은 한 번만 들어가고, 내 글이면 mine을 지킨다(복원 포함)', async () => {
+		const mine = { ...CHAT, messages: [msg(1), { id: 2, hidden: true, mine: true } as ChatMessage] };
+		const { now } = withChat('student', mine);
+		await ready();
+		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
+		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
+		expect(now().state?.chat?.messages).toEqual([msg(1), { ...msg(2), mine: true }]);
+	});
+
+	it('chat.hidden: 학생은 남의 글을 빼고 내 글은 숨김 항목으로 바꾼다', async () => {
+		const mine = { ...CHAT, messages: [msg(1, { mine: true }), msg(3)] };
+		const { now } = withChat('student', mine);
+		await ready();
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 3 });
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 1 });
+		expect(now().state?.chat?.messages).toEqual([{ id: 1, hidden: true, mine: true }]);
+	});
+
+	it('chat.hidden: 프로젝터는 뺀다', async () => {
+		const { now } = withChat('projector');
+		await ready();
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 1 });
+		expect(ids(now())).toEqual([3]);
+	});
+
+	it('chat.hidden: 교수는 숨김 표시로 바꾸고, 모르는 글이면 통째로 다시 받는다', async () => {
+		const prof = { ...CHAT, messages: [msg(1, { hidden: false, pending_until: at(6) })] };
+		const { now, fetchFn } = withChat('professor', prof);
+		await ready();
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 1 });
+		expect(now().state?.chat?.messages[0].hidden).toBe(true);
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 99 });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('chat.created는 교수 화면만 반영한다(대기 중 글, 공개 전 복원)', async () => {
+		const prof = { ...CHAT, messages: [msg(1, { hidden: true, pending_until: at(6) })] };
+		const { now } = withChat('professor', prof);
+		await ready();
+		last().push({ type: 'chat.created', session_id: 5, message: msg(1, { hidden: false, pending_until: at(6) }) });
+		last().push({ type: 'chat.created', session_id: 5, message: msg(4, { hidden: false, pending_until: at(9) }) });
+		expect(now().state?.chat?.messages).toEqual([
+			msg(1, { hidden: false, pending_until: at(6) }),
+			msg(4, { hidden: false, pending_until: at(9) })
+		]);
+	});
+
+	it('학생·프로젝터는 chat.created를 무시한다', async () => {
+		for (const role of ['student', 'projector'] as const) {
+			FakeSocket.all = [];
+			const { now } = withChat(role);
+			await ready();
+			const before = now().state;
+			last().push({ type: 'chat.created', session_id: 5, message: msg(2) });
+			expect(now().state).toBe(before);
+		}
+	});
+
+	it('chat.settings는 바로 다음 version이면 적용하고 낡은 것은 버린다', async () => {
+		const { now } = withChat();
+		await ready();
+		last().push({ type: 'chat.settings', session_id: 5, read_only: true, on_projector: true, version: 4 });
+		expect(now().state?.chat).toMatchObject({ read_only: true, on_projector: true });
+		expect(now().state?.session.version).toBe(4);
+		last().push({ type: 'chat.settings', session_id: 5, read_only: false, on_projector: false, version: 4 });
+		last().push({ type: 'chat.settings', session_id: 5, read_only: false, on_projector: false, version: 2 });
+		expect(now().state?.chat).toMatchObject({ read_only: true, on_projector: true });
+	});
+
+	it('chat.settings가 version을 건너뛰면 통째로 다시 받는다', async () => {
+		const { fetchFn } = withChat();
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.settings', session_id: 5, read_only: true, on_projector: false, version: 6 });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('형식이 맞지 않는 설정은 통째로 다시 받는다', async () => {
+		const { now, fetchFn } = withChat();
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.settings', session_id: 5, read_only: 'yes', on_projector: false, version: 4 });
+		expect(now().state?.chat?.read_only).toBe(false);
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('다른 회차의 채팅 알림은 무시한다', async () => {
+		const { now } = withChat();
+		await ready();
+		const before = now().state;
+		last().push({ type: 'chat.message', session_id: 6, message: msg(2) });
+		last().push({ type: 'chat.hidden', session_id: 6, message_id: 1 });
+		last().push({ type: 'chat.settings', session_id: 6, read_only: true, on_projector: true, version: 4 });
+		expect(now().state).toBe(before);
+	});
+
+	it.each([
+		['message 없음', { type: 'chat.message', session_id: 5 }],
+		['message가 문자열', { type: 'chat.message', session_id: 5, message: '글' }],
+		['번호가 문자열', { type: 'chat.message', session_id: 5, message: { id: '3', body: '번호 문자열' } }],
+		['교수에게 번호 없는 chat.created', { type: 'chat.created', session_id: 5, message: { body: 'x' } }],
+		['숨김 번호가 문자열', { type: 'chat.hidden', session_id: 5, message_id: '1' }],
+		['숨김 번호 없음', { type: 'chat.hidden', session_id: 5 }]
+	])('형식이 맞지 않는 글 알림(%s)은 넣지 않고 통째로 다시 받는다', async (_name, event) => {
+		const { now, fetchFn } = withChat('professor');
+		await ready();
+		const before = now().state;
+		const calls = fetchFn.mock.calls.length;
+		last().push(event);
+		expect(now().state).toBe(before);
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('채팅 정보가 없는 상태에 오면 통째로 다시 받는다', async () => {
+		const { fetchFn } = setup({ role: 'student' });
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('resync를 받으면 채팅 목록을 통째로 바꿔 끼운다', async () => {
+		const { now, server } = withChat();
+		await ready();
+		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
+		(server.live as LiveState).chat = { read_only: true, on_projector: false, messages: [msg(3)] };
+		last().push({ type: 'resync' });
+		await vi.runAllTimersAsync();
+		expect(now().state?.chat).toEqual({ read_only: true, on_projector: false, messages: [msg(3)] });
+	});
+
+	it('다시 연결되면 채팅 목록을 통째로 바꿔 끼운다(끊긴 동안 놓친 글·숨김, C12)', async () => {
+		const { now, server } = withChat();
+		await ready();
+		last().drop();
+		(server.live as LiveState).chat = { read_only: false, on_projector: false, messages: [msg(3), msg(5)] };
+		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
+		await ready();
+		expect(ids(now())).toEqual([3, 5]);
+	});
+
+	it('다시 받는 중에 온 채팅 알림은 받은 상태 위에 적용한다', async () => {
+		const { now } = withChat();
+		await ready();
+		last().push({ type: 'session.updated', session_id: 5 });
+		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 1 });
+		await vi.runAllTimersAsync();
+		expect(ids(now())).toEqual([2, 3]);
+	});
+
+	it('프로젝터는 live를 ?role=projector로 받는다(공개 보기: 숨긴 글·대기 글 없음, AC21)', async () => {
+		const { fetchFn } = withChat('projector');
+		await ready();
+		const urls = fetchFn.mock.calls.map((c) => String(c[0]));
+		expect(urls).toContain('/api/class/7/sessions/5/live?role=projector');
+		expect(urls.filter((u) => u.includes('/live') && !u.endsWith('?role=projector'))).toEqual([]);
+	});
+
+	it('교수·학생의 live 주소에는 role을 붙이지 않는다', async () => {
+		for (const role of ['professor', 'student'] as const) {
+			FakeSocket.all = [];
+			const { fetchFn } = withChat(role);
+			await ready();
+			expect(fetchFn.mock.calls.map((c) => String(c[0]))).toContain('/api/class/7/sessions/5/live');
+		}
+	});
+
+	it('putChat: 다시 받는 중에 온 응답은 받은 상태 위에 넣는다(옛 스냅숏에 덮여 사라지지 않는다)', async () => {
+		const { now, live } = withChat('student', { ...CHAT, messages: [] });
+		await ready();
+		last().push({ type: 'session.updated', session_id: 5 }); // 다시 받기 시작. 받은 목록에는 새 글이 없다
+		live.putChat(5, msg(4, { mine: true, pending_until: at(9) }));
+		await vi.runAllTimersAsync();
+		expect(now().state?.chat?.messages).toEqual([msg(4, { mine: true, pending_until: at(9) })]);
+		last().push({ type: 'chat.message', session_id: 5, message: msg(4) });
+		expect(now().state?.chat?.messages).toEqual([msg(4, { mine: true })]); // 공개된 뒤에도 내 글
+	});
+
+	it('putChat: 이미 있는 글은 늦게 온 응답으로 덮지 않는다(공개 알림이 먼저 옴)', async () => {
+		const { now, live } = withChat('student', { ...CHAT, messages: [] });
+		await ready();
+		live.putChat(5, msg(4, { mine: true, pending_until: at(9) }));
+		last().push({ type: 'chat.message', session_id: 5, message: msg(4) });
+		live.putChat(5, msg(4, { mine: true, pending_until: at(9) })); // 같은 키 다시 보내기의 늦은 응답
+		expect(now().state?.chat?.messages).toEqual([msg(4, { mine: true })]);
+	});
+
+	it('putChat: 응답보다 숨김 알림이 먼저 왔으면 내 글을 숨김 항목으로 넣는다(AC17)', async () => {
+		const { now, live } = withChat('student', { ...CHAT, messages: [] });
+		await ready();
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 4 });
+		live.putChat(5, msg(4, { mine: true, pending_until: at(9) }));
+		expect(now().state?.chat?.messages).toEqual([{ id: 4, hidden: true, mine: true }]);
+	});
+
+	it('putChat: 숨김 뒤 복원 알림까지 왔으면 숨김으로 넣지 않는다', async () => {
+		const { now, live } = withChat('student', { ...CHAT, messages: [] });
+		await ready();
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 4 });
+		last().push({ type: 'chat.message', session_id: 5, message: msg(4) });
+		live.putChat(5, msg(4, { mine: true, pending_until: at(9) }));
+		expect(now().state?.chat?.messages).toEqual([msg(4, { mine: true })]);
+	});
+
+	it('putChat: 보내기 응답의 글을 같은 규칙으로 넣는다(알림이 먼저 와도 한 번만)', async () => {
+		const { now, live } = withChat('professor', { ...CHAT, messages: [] });
+		await ready();
+		const post: ChatMessage = { id: 2, author: 'professor', body: '공지', at: at(2) };
+		last().push({ type: 'chat.message', session_id: 5, message: post });
+		live.putChat(5, post);
+		live.putChat(6, { ...post, id: 8 }); // 다른 회차의 응답은 넣지 않는다
+		expect(now().state?.chat?.messages).toEqual([post]);
 	});
 });

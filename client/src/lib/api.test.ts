@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin } from './api';
+import { ApiError, archiveClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -686,5 +686,145 @@ describe('출석부 내려받기 API (003 AC24, T025)', () => {
 	it('거절하면 서버의 안내로 ApiError를 낸다', async () => {
 		const fetch = vi.fn(() => json(403, { detail: '이 강좌에 대한 권한이 없습니다.' }));
 		await expect(downloadAttendanceCsv(7, fetch)).rejects.toMatchObject({ status: 403, message: '이 강좌에 대한 권한이 없습니다.' });
+	});
+});
+
+describe('채팅 (004 T014)', () => {
+	const MSG = { id: 3, author: 'student', nickname: '푸른 고래', body: '질문', at: 't', mine: true, pending_until: 'p' };
+	const call = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls[0] as unknown as [string, RequestInit];
+
+	it('postChat: 학생·교수 보내기. 본문과 누름 번호를 보내고 글을 돌려준다', async () => {
+		const fetch = vi.fn(() => json(201, { message: MSG }));
+		expect(await postChat(7, 5, { body: '질문', client_key: 'k1' }, fetch)).toEqual(MSG);
+		const [url, init] = call(fetch);
+		expect(url).toBe('/api/class/7/sessions/5/chat');
+		expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+		expect(JSON.parse(String(init.body))).toEqual({ body: '질문', client_key: 'k1' });
+		expect(init.headers).toMatchObject({ 'Content-Type': 'application/json' });
+	});
+
+	it('postChat: 429면 남은 초를 data.retry_after로 준다(AC4)', async () => {
+		const err = await postChat(7, 5, { body: 'a', client_key: 'k' }, () =>
+			json(429, { detail: '잠시 뒤에 보내 주세요.', retry_after: 2 })
+		).catch((e) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect([err.status, err.message, err.data]).toEqual([429, '잠시 뒤에 보내 주세요.', { retry_after: 2 }]);
+	});
+
+	it('postChat: 읽기 전용(409)·길이(422)는 서버 안내를 그대로 올린다', async () => {
+		for (const [status, detail] of [
+			[409, '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.'],
+			[422, '글은 1~200자로 써 주세요.']
+		] as const) {
+			const err = await postChat(7, 5, { body: 'a', client_key: 'k' }, () => json(status, { detail })).catch((e) => e);
+			expect([err.status, err.message]).toEqual([status, detail]);
+		}
+	});
+
+	it('hideChat·restoreChat: 교수 경로로 보내고 바뀐 글을 돌려준다', async () => {
+		const shaped = { ...MSG, hidden: true };
+		const fetch = vi.fn(() => json(200, { message: shaped }));
+		expect(await hideChat(7, 5, 3, fetch)).toEqual(shaped);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/sessions/5/chat/3/hide');
+		expect(call(fetch)[1]).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+		const fetch2 = vi.fn(() => json(200, { message: MSG }));
+		await restoreChat(7, 5, 3, fetch2);
+		expect(call(fetch2)[0]).toBe('/api/classrooms/7/sessions/5/chat/3/restore');
+	});
+
+	it('hideChat: 없는 글이면 404 안내를 올린다', async () => {
+		const err = await hideChat(7, 5, 3, () => json(404, { detail: '찾을 수 없는 글입니다.' })).catch((e) => e);
+		expect([err.status, err.message]).toEqual([404, '찾을 수 없는 글입니다.']);
+	});
+
+	it('saveChatSettings: 바꿀 값만 보내고 회차의 설정과 version을 돌려준다', async () => {
+		const result = { read_only: true, on_projector: false, version: 9 };
+		const fetch = vi.fn(() => json(200, result));
+		expect(await saveChatSettings(7, 5, { read_only: true }, fetch)).toEqual(result);
+		const [url, init] = call(fetch);
+		expect(url).toBe('/api/classrooms/7/sessions/5/chat-settings');
+		expect(init.method).toBe('PUT');
+		expect(JSON.parse(String(init.body))).toEqual({ read_only: true });
+	});
+
+	it('saveChatSettings: 진행 중이 아니면 409 안내를 올린다', async () => {
+		const detail = '진행 중인 수업에서만 채팅 설정을 바꿀 수 있습니다.';
+		const err = await saveChatSettings(7, 5, { on_projector: true }, () => json(409, { detail })).catch((e) => e);
+		expect([err.status, err.message]).toEqual([409, detail]);
+	});
+
+	it('saveChatStartMode: 강좌의 시작 모드를 보내고 저장된 값을 돌려준다(AC11)', async () => {
+		const fetch = vi.fn(() => json(200, { chat_start_read_only: true }));
+		expect(await saveChatStartMode(7, true, fetch)).toBe(true);
+		const [url, init] = call(fetch);
+		expect(url).toBe('/api/classrooms/7/chat-start-mode');
+		expect(init.method).toBe('PUT');
+		expect(JSON.parse(String(init.body))).toEqual({ read_only: true });
+	});
+
+	it('saveChatStartMode: 보낸 값이 아니라 서버가 저장한 값을 돌려준다', async () => {
+		expect(await saveChatStartMode(7, false, () => json(200, { chat_start_read_only: true }))).toBe(true);
+	});
+
+	it('fetchChatReplay: 끝난 회차 다시 보기 목록(AC8)', async () => {
+		const fetch = vi.fn(() => json(200, { messages: [MSG] }));
+		expect(await fetchChatReplay(7, 5, fetch)).toEqual([MSG]);
+		expect(call(fetch)[0]).toBe('/api/class/7/sessions/5/chat');
+	});
+
+	it('fetchSessionChat: 관리 페이지의 회차 글 목록(AC24)', async () => {
+		const row = { id: 3, nickname: '푸른 고래', at: 't', body: '질문', hidden: false };
+		const fetch = vi.fn(() => json(200, { messages: [row] }));
+		expect(await fetchSessionChat(7, 5, fetch)).toEqual([row]);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/sessions/5/chat/messages');
+	});
+
+	it('lookupAuthor: 글과 사유를 보내고 학번·이름·명단 제외 여부를 돌려준다(AC25, AC26)', async () => {
+		const who = { student_no: '20261234', name: '홍길동', removed: false };
+		const fetch = vi.fn(() => json(201, who));
+		expect(await lookupAuthor(7, { message_id: 3, reason: 'threat' }, fetch)).toEqual(who);
+		const [url, init] = call(fetch);
+		expect(url).toBe('/api/classrooms/7/identity-lookups');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(String(init.body))).toEqual({ message_id: 3, reason: 'threat' });
+	});
+
+	it('lookupAuthor: 사유가 없으면 422 안내, 남의 글이면 404 안내를 올린다', async () => {
+		for (const [status, detail] of [
+			[422, '사유를 목록에서 골라 주세요.'],
+			[404, '찾을 수 없는 글입니다.']
+		] as const) {
+			const err = await lookupAuthor(7, { message_id: 3, reason: 'threat' }, () => json(status, { detail })).catch(
+				(e) => e
+			);
+			expect([err.status, err.message]).toEqual([status, detail]);
+		}
+	});
+
+	it('fetchLookups: 조회 기록(최근 것부터, AC28)', async () => {
+		const entry = {
+			id: 1,
+			at: 't',
+			reason: 'threat',
+			session_id: 5,
+			session_title: '1회차',
+			message_id: 3,
+			nickname: '푸른 고래',
+			excerpt: '질문',
+			viewer: 'kim'
+		};
+		const fetch = vi.fn(() => json(200, { lookups: [entry] }));
+		expect(await fetchLookups(7, fetch)).toEqual([entry]);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/identity-lookups');
+	});
+
+	it('LOOKUP_REASONS는 서버의 사유 목록과 같은 순서이고 스펙 문구를 쓴다(AC25)', () => {
+		expect(LOOKUP_REASONS).toEqual([
+			{ value: 'threat', label: '협박·위해 예고' },
+			{ value: 'harassment', label: '심한 괴롭힘·혐오 표현' },
+			{ value: 'self_harm', label: '자해·위기 신호' },
+			{ value: 'illegal', label: '불법 정보' },
+			{ value: 'cheating', label: '부정행위' }
+		]);
 	});
 });

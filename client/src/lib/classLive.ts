@@ -11,6 +11,7 @@
  * `goodbye`를 받거나 4403으로 닫히면(명단에서 빠짐, 로그인 끊김) 다시 붙지 않는다.
  */
 
+import { hideMessage, putMessage, type ChatMessage, type LiveChat } from './chat';
 import type { Position } from './deckBridge';
 
 export type Role = 'professor' | 'projector' | 'student';
@@ -36,6 +37,8 @@ export type LiveState = {
 	items: LiveItem[];
 	/** 003 출석. 교수는 창과 수까지, 학생은 창과 자기 상태만 온다. */
 	attendance?: LiveAttendance;
+	/** 004 채팅: 모드와 글 목록. 보는 사람마다 다르다(`chat.ts`). */
+	chat?: LiveChat;
 };
 /** 화면에 보이는 마지막 출석 창(003). 한 번도 열지 않았으면 null. */
 export type AttendanceWindow = { open: boolean; opened_at: string; closes_at: string; closed_at: string | null };
@@ -78,6 +81,13 @@ type Options = {
 	onEvent?: (event: Record<string, unknown> & { type: string }) => void;
 };
 type Incoming = Record<string, unknown> & { type: string };
+/** 보내기 응답을 미뤄 둔 것. 서버가 보낸 JSON과 섞이지 않게 클래스로 가린다. */
+class LocalPut {
+	constructor(
+		readonly local: ChatMessage,
+		readonly session_id: number
+	) {}
+}
 
 export const RETRY_DELAYS = [1_000, 2_000, 5_000, 10_000];
 export const GOODBYE_CODE = 4403;
@@ -145,7 +155,10 @@ export function connectClass(classroomId: number, options: Options) {
 	let stopped = false;
 	let loading: Promise<void> | null = null;
 	let again = false; // 불러오는 동안 다시 받으라는 신호가 왔다
-	let queued: Incoming[] = []; // 불러오는 동안 온 발행
+	// 불러오는 동안 온 발행과 보내기 응답(004 putChat). 받은 상태 위에 차례로 적용한다
+	let queued: (Incoming | LocalPut)[] = [];
+	// 숨김 알림을 받았고 그 뒤 복원 알림이 없는 글 번호. 숨김이 보내기 응답보다 먼저 온 내 글을 숨김 항목으로 넣는다(AC17)
+	const hiddenSeen = new Set<number>();
 	let mode: 'follow' | 'browse' = 'follow';
 	let nextReq = 0;
 	const pending = new Map<string, { resolve: (v: number) => void; reject: (f: GotoFailure) => void }>();
@@ -163,7 +176,13 @@ export function connectClass(classroomId: number, options: Options) {
 		const list = await getJson<{ live_session_id: number | null }>(fetchFn, `/api/class/${classroomId}/sessions`);
 		const focus = options.sessionId ?? list.live_session_id;
 		const state =
-			focus == null ? null : await getJson<LiveState>(fetchFn, `/api/class/${classroomId}/sessions/${focus}/live`);
+			focus == null
+				? null
+				: await getJson<LiveState>(
+						fetchFn,
+						// 프로젝터는 교수 로그인으로 열리므로 공개 보기를 고른다(숨긴 글·대기 글 없음, 004 AC21). 연결 주소와 같다
+						`/api/class/${classroomId}/sessions/${focus}/live${role === 'projector' ? '?role=projector' : ''}`
+					);
 		return { liveSessionId: list.live_session_id, state };
 	}
 
@@ -183,7 +202,10 @@ export function connectClass(classroomId: number, options: Options) {
 				update({ liveSessionId, state, loadError: null, loaded: true });
 				const events = queued;
 				queued = [];
-				for (const event of events) apply(event);
+				for (const event of events) {
+					if (event instanceof LocalPut) putLocal(event);
+					else apply(event);
+				}
 			} catch (err) {
 				if (stopped) return;
 				update({ loadError: err instanceof Error ? err.message : '불러오지 못했습니다.' });
@@ -227,16 +249,75 @@ export function connectClass(classroomId: number, options: Options) {
 		setState({ ...state, attendance: { ...state.attendance, status, request } });
 	}
 
+	/** 채팅 목록을 바꾼다. 채팅 정보를 모르는 상태면 통째로 다시 받는다. */
+	function setChat(state: LiveState, change: (chat: LiveChat) => LiveChat) {
+		if (!state.chat) return reload();
+		const chat = change(state.chat);
+		if (chat !== state.chat) setState({ ...state, chat });
+	}
+
+	/**
+	 * 채팅 글 알림(004). 글 알림에는 version이 없어 받은 대로 적용한다. 같은 번호는 바꿔 넣으므로 두 번 와도 같다.
+	 * 다시 받는 중에 온 것은 다른 발행처럼 미뤘다가 받은 상태 위에 적용한다.
+	 * - `chat.created`: 교수 화면만(대기 중 글, 공개 전 복원). 서버도 교수에게만 보낸다.
+	 * - `chat.message`: 공개, 교수 글, 공개 뒤 복원.
+	 * - `chat.hidden`: 교수 화면이 모르는 글이면 놓친 것이 있으니 다시 받는다.
+	 */
+	function applyChat(event: Incoming) {
+		const state = snapshot.state;
+		if (!state || event.session_id !== state.session.id) return;
+		if (event.type === 'chat.created' && role !== 'professor') return;
+		if (event.type === 'chat.hidden') {
+			const id = event.message_id;
+			if (typeof id !== 'number') return reload();
+			hiddenSeen.add(id);
+			if (role === 'professor' && state.chat && !state.chat.messages.some((m) => m.id === id)) return reload();
+			return setChat(state, (chat) => {
+				const messages = hideMessage(chat.messages, id, role);
+				return messages === chat.messages ? chat : { ...chat, messages };
+			});
+		}
+		const message = event.message as ChatMessage | undefined;
+		if (!message || typeof message !== 'object' || typeof message.id !== 'number') return reload();
+		if (message.hidden !== true) hiddenSeen.delete(message.id); // 복원(공개 뒤 chat.message, 공개 전 chat.created)
+		setChat(state, (chat) => ({ ...chat, messages: putMessage(chat.messages, message, role) }));
+	}
+
+	/**
+	 * 보내기 응답의 글(004). 알림이 이미 넣은 글은 그대로 두고 내 글 표시만 더한다: 같은 커밋의 알림이거나 그 뒤의
+	 * 공개·숨김이라 더 새롭다.
+	 * 숨김 알림이 응답보다 먼저 온 내 글은 내용 없는 숨김 항목으로 넣는다(AC17).
+	 */
+	function putLocal({ local: message, session_id }: LocalPut) {
+		const state = snapshot.state;
+		if (!state?.chat || state.session.id !== session_id) return;
+		const existing = state.chat.messages.find((m) => m.id === message.id);
+		if (existing) {
+			// 공개 알림이 응답보다 먼저 와 남의 글처럼 들어갔으면 내 글 표시만 더한다
+			if (!message.mine || existing.mine) return;
+			const messages = state.chat.messages.map((m) => (m === existing ? { ...m, mine: true } : m));
+			return setState({ ...state, chat: { ...state.chat, messages } });
+		}
+		const item: ChatMessage =
+			role === 'student' && message.mine && hiddenSeen.has(message.id)
+				? { id: message.id, hidden: true, mine: true }
+				: message;
+		setState({ ...state, chat: { ...state.chat, messages: putMessage(state.chat.messages, item, role) } });
+	}
+
 	function apply(event: Incoming) {
 		if (event.type === 'attendance.tally') return applyTally(event);
 		if (event.type === 'attendance.mine') return applyMine(event);
+		if (event.type === 'chat.created' || event.type === 'chat.message' || event.type === 'chat.hidden')
+			return applyChat(event);
 		const state = snapshot.state;
 		const sessionEvent =
 			event.type === 'position' ||
 			event.type === 'deck.updated' ||
 			event.type === 'item.created' ||
 			event.type === 'item.retracted' ||
-			event.type === 'attendance.updated';
+			event.type === 'attendance.updated' ||
+			event.type === 'chat.settings';
 		if (!sessionEvent || !state || event.session_id !== state.session.id) return;
 		const version = event.version;
 		if (typeof version !== 'number' || version <= state.session.version) return;
@@ -255,6 +336,11 @@ export function connectClass(classroomId: number, options: Options) {
 			const window = event.window as AttendanceWindow | null | undefined;
 			if (window !== null && !isWindow(window)) return reload();
 			setState({ ...state, session, attendance: { ...state.attendance, window: window ? { ...window } : null } });
+		} else if (event.type === 'chat.settings') {
+			// 읽기 전용·프로젝터 표시(004 AC9, AC20). 회차 version을 올린 값이라 낡은 것은 위에서 버렸다
+			const { read_only, on_projector } = event;
+			if (!state.chat || typeof read_only !== 'boolean' || typeof on_projector !== 'boolean') return reload();
+			setState({ ...state, session, chat: { ...state.chat, read_only, on_projector } });
 		} else if (role === 'professor') {
 			reload(); // 교수 목록은 거둔 시각까지 보여 주므로 다시 받는다
 		} else if (event.type === 'item.created') {
@@ -412,6 +498,16 @@ export function connectClass(classroomId: number, options: Options) {
 		setMode(next: 'follow' | 'browse') {
 			mode = next;
 			if (role === 'student') send({ type: 'mode', mode });
+		},
+		/**
+		 * 보내기 응답의 글을 넣는다(004). 교수 글처럼 알림이 응답보다 먼저 와도 한 번만 있고, 이미 있으면 알림 쪽을 지킨다.
+		 * 지금 보는 회차의 응답만 넣는다.
+		 */
+		putChat(sessionId: number, message: ChatMessage) {
+			const put = new LocalPut(message, sessionId);
+			// 다시 받는 중이면 받은 상태 위에 넣는다. 지금 넣으면 그 글이 없는 옛 스냅숏이 덮는다
+			if (loading) queued.push(put);
+			else putLocal(put);
 		},
 		reload,
 		stop() {
