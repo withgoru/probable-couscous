@@ -8,6 +8,9 @@
 	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import MaterialsPanel from '#lib/components/MaterialsPanel.svelte';
+	import StudentChat from '#lib/components/StudentChat.svelte';
+	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import type { LiveChat } from '#lib/chat.js';
 	import ReplayView from '#lib/components/ReplayView.svelte';
 	import { prefetchDeck } from '#lib/deckPrefetch.js';
 	import Icon from '#lib/components/Icon.svelte';
@@ -50,6 +53,11 @@
 	} = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
+	// 채팅 / 자료 탭(004 AC1). 처음은 채팅. 회차가 바뀌어도 학생이 고른 탭을 둔다
+	let tab = $state<'chat' | 'materials'>('chat');
+	let unreadMaterials = $state(0);
+	// 채팅 정보가 없는 수업 상태(채팅 이전 서버)는 빈 목록으로 보인다
+	const NO_CHAT: LiveChat = { read_only: false, on_projector: false, messages: [] };
 	let past = $state<ClassSessionSummary[] | null>(null);
 	// 미리 볼 수 있는 회차: 공개 묶음이 있는 예정 회차(AC49). 서버가 회차 순서로 준다
 	let previews = $state<ClassSessionSummary[]>([]);
@@ -683,9 +691,25 @@
 			{/if}
 		</div>
 
-		<!-- 자료(AC33~AC35). 회차가 바뀌면 새로 시작한다(새 회차의 항목을 '새 자료'로 세지 않게) -->
+		<!-- 밑줄 탭 채팅 / 자료(004 AC1, 처음은 채팅). 두 패널 모두 그려 둔다(bits-ui는 닫힌 패널을 hidden으로 둔다):
+		     닫힌 자료 탭도 새 자료를 세고 알린다(002 AC33). 회차가 바뀌면 새로 시작한다(새 회차의 항목을 '새 자료'로 세지 않게) -->
 		{#key liveState.session.id}
-			<MaterialsPanel items={liveState.items} />
+			<Tabs.Root bind:value={tab} class="gap-3">
+				<Tabs.List class="w-full">
+					<Tabs.Trigger value="chat" class="flex-1"><Icon name="chat-bubble" class="size-4" />채팅</Tabs.Trigger>
+					<Tabs.Trigger value="materials" class="flex-1">
+						<Icon name="page" class="size-4" />자료
+						{#if unreadMaterials > 0}<span class="badge badge-info">새 자료 {unreadMaterials}</span>{/if}
+					</Tabs.Trigger>
+				</Tabs.List>
+				<!-- 채팅 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(같은 곳에 두 번 멈추지 않게, 리뷰) -->
+				<Tabs.Content value="chat" tabindex={-1}>
+					<StudentChat chat={liveState.chat ?? NO_CHAT} active={tab === 'chat'} />
+				</Tabs.Content>
+				<Tabs.Content value="materials">
+					<MaterialsPanel items={liveState.items} shown={tab === 'materials'} bind:unread={unreadMaterials} />
+				</Tabs.Content>
+			</Tabs.Root>
 		{/key}
 	</div>
 {:else if replay}

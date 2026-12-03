@@ -84,3 +84,9 @@ export async function skipAttendance(api: APIRequestContext, classroomId: number
 	const res = await api.post(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/close`);
 	expect(res.status(), await res.text()).toBe(200);
 }
+
+/** 학생 수업 화면에서 자료 탭을 연다(004 T015부터 처음 탭은 채팅이다). */
+export async function openMaterials(page: Page) {
+	await page.getByRole('tab', { name: /^자료/ }).click();
+	await expect(page.getByRole('tab', { name: /^자료/ })).toHaveAttribute('aria-selected', 'true');
+}

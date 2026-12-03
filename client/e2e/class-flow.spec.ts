@@ -6,6 +6,7 @@ import { controlSockets } from "./class-helpers";
 import {
   classroomWith,
   lastCode,
+  openMaterials,
   requestCode,
   skipAttendance,
   student,
@@ -223,6 +224,7 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
     await panel.getByRole("button", { name: "학생에게 보내기" }).click();
     await panel.getByLabel("글").fill("잘못 보낸 글");
     await panel.getByRole("button", { name: "학생에게 보내기" }).click();
+    for (const phone of [a.page, b.page]) await openMaterials(phone); // 처음 탭은 채팅(004 AC1)
     for (const phone of [a.page, b.page]) {
       await expect(phone.getByRole("list", { name: "자료" })).toContainText(
         "실습 1 안내",

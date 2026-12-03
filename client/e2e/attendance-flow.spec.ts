@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, type FocusIssue } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, student, typeCode, type Student } from './helpers';
+import { classroomWith, lastCode, openMaterials, requestCode, student, typeCode, type Student } from './helpers';
 
 // 003 T026: 출석 흐름 전체를 실제 서버와 실제 브라우저로 본다. 교수 화면, 프로젝터, 학생들을 서로 다른 컨텍스트로 연다.
 // 1) 수업 시작 → 교수·프로젝터 같은 코드 → B 수기 요청 → 마감·다시 받기 → A 코드 출석 → B 승인 → 관리 페이지(직접 바꾸기, CSV)
@@ -203,6 +203,7 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	await expect(pa.getByText('출석했습니다.', { exact: true })).toBeVisible();
 	await expect(pa.locator('[data-attendance-badge]')).toHaveText('출석 완료');
 	await expect(pa.getByRole('heading', { level: 1, name: room.name })).toBeVisible();
+	await openMaterials(pa); // 처음 탭은 채팅(004 AC1)
 	await expect(pa.getByRole('list', { name: '자료' })).toContainText('오늘 실습 안내');
 
 	// 교수가 B의 요청을 승인하면 B에게 배지가 생기고 대기 요청이 사라진다(AC18, AC19)

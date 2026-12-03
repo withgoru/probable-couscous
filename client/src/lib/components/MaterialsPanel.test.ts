@@ -184,3 +184,31 @@ describe('복사와 링크 (AC34)', () => {
 		expect(screen.getByRole('button', { name: `복사: ${'가'.repeat(30)}…` })).toBeTruthy();
 	});
 });
+
+describe('탭 안에서 (004 T015)', () => {
+	it('자료 탭이 닫혀 있으면(shown=false) 화면에 들어와 있어도 새 항목을 읽지 않은 것으로 세고, 수를 밖으로 알린다', async () => {
+		const seen: number[] = [];
+		const view = render(MaterialsPanel, {
+			items: [item(1, '첫 자료')],
+			shown: false,
+			get unread() {
+				return seen.at(-1) ?? 0;
+			},
+			set unread(v: number) {
+				seen.push(v);
+			}
+		});
+		await visible(true);
+		await view.rerender({ items: [item(1, '첫 자료'), item(2, '둘째')], shown: false });
+		expect(seen.at(-1)).toBe(1);
+		await view.rerender({ items: [item(1, '첫 자료'), item(2, '둘째')], shown: true });
+		expect(seen.at(-1)).toBe(0);
+	});
+
+	it('도착 알림은 body 아래로 옮겨져 숨긴 탭 안에 갇히지 않는다', () => {
+		const { container } = render(MaterialsPanel, { items: [item(1, '첫 자료')], shown: false });
+		const arrival = document.querySelector('[data-arrival]')!;
+		expect(arrival.parentElement).toBe(document.body);
+		expect(container.contains(arrival)).toBe(false);
+	});
+});

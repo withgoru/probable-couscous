@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions } from './a11y-helpers';
 import { controlSockets } from './class-helpers';
-import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
+import { classroomWith, lastCode, openMaterials, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 002 T023: 입장한 학생의 수업 화면. 수업이 없으면 대기, 교수가 시작하면 새로 고치지 않고 수업 화면이 되고
 // 교수가 넘기면 따라간다(AC23~AC25, AC29, AC30). 학생 화면은 390px(AC24).
@@ -47,6 +47,7 @@ test('대기하다가 수업이 시작되면 수업 화면이 되고, 교수가 
 	await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/items`, { data: { body: '오늘 실습 안내', client_key: 'e2e1' } });
 	await expect(page.getByTitle('수업 슬라이드')).toBeVisible();
 	await expect(page.getByText('교수 화면 따라가는 중')).toBeVisible();
+	await openMaterials(page); // 처음 탭은 채팅(004 AC1)
 	await expect(page.getByRole('list', { name: '자료' })).toContainText('오늘 실습 안내'); // AC29
 	await expect.poll(() => slideOf(page)).toMatch(/^#\/1/);
 	await expect(page.getByText(/노트/)).toHaveCount(0); // AC30: 화면에도
@@ -201,6 +202,7 @@ test('교수가 보낸 자료가 바로 나타나고 알림이 뜨며, 복사할
 	await panel.getByRole('button', { name: '학생에게 보내기' }).click();
 
 	// 학생: 맨 위에 새 항목, 도착 알림(AC33)
+	await openMaterials(page);
 	const list = page.getByRole('list', { name: '자료' });
 	await expect(list.getByRole('listitem').first()).toContainText('실습 코드 예시');
 	await expect(page.locator('[data-arrival]')).toContainText('교수님이 자료를 보냈습니다.');
@@ -453,6 +455,7 @@ test('끊기면 안내하고, 다시 붙으면 교수 위치와 놓친 자료로
 	await sockets.restore();
 	await expect(page.getByText('연결이 끊겼습니다. 다시 연결하는 중…')).toHaveCount(0, { timeout: 20_000 }); // 1·2·5·10초 간격으로 다시 붙는다
 	await expect.poll(() => slideOf(page)).toMatch(/^#\/2/); // 따라가던 학생은 교수 위치로
+	await openMaterials(page);
 	await expect(page.getByRole('list', { name: '자료' })).toContainText('끊긴 동안 보낸 자료'); // 놓친 항목 0개
 });
 
