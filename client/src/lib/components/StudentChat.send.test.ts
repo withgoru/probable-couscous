@@ -46,6 +46,7 @@ function setup(over: { chat?: LiveChat; offline?: boolean; clockSync?: { serverN
 		offline: over.offline ?? false,
 		onPosted,
 		onRefused,
+		offlineNotice: undefined as string | undefined,
 		...(over.clockSync ? { clockSync: over.clockSync } : {})
 	};
 	const view = render(StudentChat, props);
@@ -287,9 +288,10 @@ describe('읽기 전용 (AC9, AC10)', () => {
 });
 
 describe('연결이 끊김 (오류 표, C12)', () => {
-	it('채팅 위에 안내가 보이고 보내기를 쓸 수 없다. 쓰던 글은 그대로 쓸 수 있다', async () => {
+	// 안내는 수업 화면 맨 위 한 곳에만 있다(StudentClass, 사용자 결정 2026-12-03). 채팅은 보내기를 막고 그 안내를 가리킨다
+	it('보내기를 쓸 수 없고 채팅 안에 안내를 다시 그리지 않는다. 쓰던 글은 그대로 쓸 수 있다', async () => {
 		setup({ offline: true });
-		expect(screen.getByText(OFFLINE)).toBeTruthy();
+		expect(screen.queryByText(OFFLINE)).toBeNull();
 		expect(send().getAttribute('aria-disabled')).toBe('true');
 		expect(input().readOnly).toBe(false);
 		await type('끊긴 동안 쓴 글');
@@ -298,10 +300,9 @@ describe('연결이 끊김 (오류 표, C12)', () => {
 		expect(input().value).toBe('끊긴 동안 쓴 글');
 	});
 
-	it('다시 연결되면 안내가 사라지고 보낼 수 있다', async () => {
+	it('다시 연결되면 보낼 수 있다', async () => {
 		const { rerender } = setup({ offline: true });
 		await rerender({ offline: false });
-		expect(screen.queryByText(OFFLINE)).toBeNull();
 		expect(send().getAttribute('aria-disabled')).toBe('false');
 	});
 });
@@ -499,7 +500,13 @@ describe('읽기 전용 거절 세부 (변형 검사, 리뷰)', () => {
 		const { rerender } = setup({ chat: chat({ read_only: true }) });
 		expect(describedText(send())).toContain(READ_ONLY);
 		expect(describedText(input())).toContain(READ_ONLY);
-		await rerender({ chat: chat(), offline: true });
+		// 끊김 안내는 부모(맨 위)에 있다. 그 id를 받아 가리킨다
+		const banner = document.body.appendChild(Object.assign(document.createElement('p'), { id: 'class-offline', textContent: OFFLINE }));
+		await rerender({ chat: chat(), offline: true, offlineNotice: 'class-offline' });
 		expect(describedText(send())).toContain(OFFLINE);
+		expect(describedText(input())).toContain(OFFLINE);
+		await rerender({ chat: chat(), offline: false, offlineNotice: 'class-offline' });
+		expect(describedText(send())).not.toContain(OFFLINE);
+		banner.remove();
 	});
 });

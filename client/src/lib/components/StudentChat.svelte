@@ -19,7 +19,8 @@
 		offline = false,
 		onPosted = () => {},
 		onRefused = () => {},
-		clockSync = { serverNow: null, offset: 0 }
+		clockSync = { serverNow: null, offset: 0 },
+		offlineNotice
 	}: {
 		chat: LiveChat;
 		active: boolean;
@@ -31,6 +32,8 @@
 		onRefused?: () => void;
 		/** 서버 시각과의 차이. 출석 창 등으로 이 컴포넌트가 다시 그려져도 처음 잰 값을 쓰도록 부모가 들고 있다 */
 		clockSync?: { serverNow: string | null; offset: number };
+		/** 연결 끊김 안내(수업 화면 맨 위)의 id. 막힌 보내기가 그 안내를 설명으로 가리킨다 */
+		offlineNotice?: string;
 	} = $props();
 	const uid = $props.id();
 
@@ -40,7 +43,6 @@
 	const RANGE = `글은 1~${CHAT_MAX}자로 써 주세요.`;
 	const READ_ONLY = '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.';
 	const NOT_SENT = '글을 보내지 못했습니다. 연결을 확인하고 다시 눌러 주세요.';
-	const OFFLINE = '연결이 끊겼습니다. 다시 연결하는 중…';
 	const STICK_PX = 48;
 	const BUBBLE = {
 		mine: 'bg-primary text-primary-foreground',
@@ -111,7 +113,7 @@
 	const length = $derived(chatLength(text));
 	// 보내기와 입력이 막힌 이유(위 안내)를 화면 낭독기에서도 이어 읽게 한다(리뷰)
 	const describedBy = (own: string) =>
-		[own, readOnly && `${uid}-read-only`, offline && `${uid}-offline`].filter(Boolean).join(' ') || undefined;
+		[own, readOnly && `${uid}-read-only`, offline && offlineNotice].filter(Boolean).join(' ') || undefined;
 	const left = $derived(CHAT_MAX - length);
 
 	// 같은 글을 연결 문제로 다시 보낼 때만 같은 누름 번호를 쓴다. 서버가 처음 글을 돌려주므로 두 번 기록되지 않는다.
@@ -179,16 +181,13 @@
 </script>
 
 <div class="flex flex-col gap-3">
-	<!-- 읽기 전용 안내는 바뀔 때 읽히도록 늘 있는 status 자리 안에 넣는다(AC10). 연결 끊김은 화면 맨 위 안내가 이미 읽으므로
-	     여기서는 보이기만 한다 -->
+	<!-- 읽기 전용 안내는 바뀔 때 읽히도록 늘 있는 status 자리 안에 넣는다(AC10). 연결 끊김 안내는 수업 화면 맨 위
+	     한 곳에만 있다(채팅보다 위다. 같은 안내가 두 번 보이지 않게, 사용자 결정 2026-12-03) -->
 	<div role="status" class="empty:hidden">
 		{#if readOnly}
 			<p id="{uid}-read-only" class="alert alert-info"><Icon name="lock" /><span>{READ_ONLY}</span></p>
 		{/if}
 	</div>
-	{#if offline}
-		<p id="{uid}-offline" class="alert alert-warning"><Icon name="warning-circle" /><span>{OFFLINE}</span></p>
-	{/if}
 	<!-- 낭독 자리(role="log")는 바깥 상자에, 목록 의미는 안쪽 ol에 둔다(log가 ol의 역할을 덮으면 항목이 목록에서 빠진다, 리뷰).
 	     스크롤 영역이라 키보드로도 들어간다(tabindex). 이름은 탭과 같은 "채팅" -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->

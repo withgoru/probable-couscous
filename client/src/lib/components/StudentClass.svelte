@@ -569,7 +569,7 @@
 <!-- 비어 있을 때는 화면 흐름을 차지하지 않는다(자리는 늘 있어야 바뀔 때 읽힌다) -->
 <div role="status" data-connection class={offline ? '' : 'sr-only'}>
 	{#if offline}
-		<p class="alert alert-warning"><Icon name="warning-circle" />연결이 끊겼습니다. 다시 연결하는 중…</p>
+		<p id="class-offline" class="alert alert-warning"><Icon name="warning-circle" />연결이 끊겼습니다. 다시 연결하는 중…</p>
 	{/if}
 </div>
 <p role="status" data-class-status class="sr-only">{announcement}</p>
@@ -713,6 +713,7 @@
 						{classroomId}
 						sessionId={chatSession}
 						{offline}
+						offlineNotice="class-offline"
 						onPosted={(message) => classLive?.putChat(chatSession, message)}
 						onRefused={() => classLive?.reload()}
 						clockSync={chatClock}

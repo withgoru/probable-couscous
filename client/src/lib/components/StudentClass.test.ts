@@ -2103,17 +2103,19 @@ describe('채팅 보내기 연결 (004 T016)', () => {
 		expect(api.postChat).toHaveBeenCalledWith(7, 5, { body: '질문', client_key: expect.any(String) });
 	});
 
-	it('연결이 끊기면 채팅 위에도 안내가 보이고 보내기를 쓸 수 없다', async () => {
+	it('연결이 끊기면 맨 위 한 곳에만 안내가 보이고, 보내기는 막히며 그 안내를 가리킨다', async () => {
 		mount();
 		await server(snapshot({ state: CHAT_STATE }));
 		await server(snapshot({ state: CHAT_STATE, status: 'reconnecting' }));
 		const log = screen.getByRole('log', { name: '채팅' });
-		// 맨 위 안내(002)와 채팅 바로 위 안내 두 곳. 채팅 위 안내는 탭 패널 안에 있다(스크롤해 채팅을 보는 중에도 보인다)
-		const notices = screen.getAllByText('연결이 끊겼습니다. 다시 연결하는 중…');
-		expect(notices).toHaveLength(2);
-		const inChat = notices.find((n) => n.closest('[role="tabpanel"]'));
-		expect(inChat && inChat.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(screen.getByRole('button', { name: '보내기' }).getAttribute('aria-disabled')).toBe('true');
+		// 맨 위 안내(002) 한 곳(사용자 결정 2026-12-03). 채팅보다 위에 있다(004 오류 표 "채팅 위에")
+		const notice = screen.getByText('연결이 끊겼습니다. 다시 연결하는 중…');
+		expect(notice.closest('[role="tabpanel"]')).toBeNull();
+		expect(notice.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const button = screen.getByRole('button', { name: '보내기' });
+		expect(button.getAttribute('aria-disabled')).toBe('true');
+		const described = (button.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '');
+		expect(described.join(' ')).toContain('연결이 끊겼습니다. 다시 연결하는 중…');
 	});
 
 	it('읽기 전용으로 거절되면 수업 상태를 다시 받는다(바뀜 알림과 응답이 엇갈렸을 수 있다)', async () => {

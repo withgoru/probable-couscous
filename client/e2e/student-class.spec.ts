@@ -433,7 +433,7 @@ test('끊기면 안내하고, 다시 붙으면 교수 위치와 놓친 자료로
 	await expect.poll(() => slideOf(page)).toMatch(/^#\/1/);
 
 	await sockets.drop();
-	await expect(page.getByRole('status').getByText('연결이 끊겼습니다. 다시 연결하는 중…')).toBeVisible(); // 맨 위 안내(채팅 탭 안에도 같은 안내가 있다)
+	await expect(page.getByText('연결이 끊겼습니다. 다시 연결하는 중…')).toBeVisible();
 	await expect(page.getByTitle('수업 슬라이드')).toBeVisible(); // 슬라이드는 그대로
 	await expectNoAxeViolations(page, '연결이 끊긴 학생 화면');
 
@@ -485,7 +485,7 @@ test('끊긴 동안 명단에서 빠져도 입장 화면으로 간다 (AC44)', a
 	await skipAttendance(room.api, room.id, session.id); // 출석 단계를 건너뛴다(003, 이 테스트는 수업 화면을 본다)
 	await enterLive(page, room.token, kwon.email);
 	await sockets.drop(); // 휴대폰 화면이 꺼지는 등
-	await expect(page.getByRole('status').getByText('연결이 끊겼습니다. 다시 연결하는 중…')).toBeVisible(); // 맨 위 안내(채팅 탭 안에도 같은 안내가 있다)
+	await expect(page.getByText('연결이 끊겼습니다. 다시 연결하는 중…')).toBeVisible();
 	const roster = await (await room.api.get(`/api/classrooms/${room.id}/roster`)).json();
 	const entry = roster.entries.find((e: { email: string }) => e.email === kwon.email);
 	expect((await room.api.delete(`/api/classrooms/${room.id}/roster/${entry.id}`)).ok()).toBe(true);
