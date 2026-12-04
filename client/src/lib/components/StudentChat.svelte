@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { ApiError, postChat } from '#lib/api.js';
-	import { CHAT_MAX, chatLength, type ChatMessage, type LiveChat } from '#lib/chat.js';
+	import type { ApiError } from '#lib/api.js';
+	import type { ChatMessage, LiveChat } from '#lib/chat.js';
 	import { clockTime } from '#lib/time.js';
+	import ChatInput from './ChatInput.svelte';
 	import Icon from './Icon.svelte';
 
 	// 학생 수업 화면의 '채팅' 탭(004 AC1, AC7). 글은 오래된 것부터 쌓이고 새 글은 아래에 붙는다.
@@ -46,9 +47,7 @@
 	const NOTICE =
 		'다른 학생에게는 닉네임으로만 보입니다. 교수님은 심각한 사안에 한해 사유를 기록하고 작성자를 확인할 수 있습니다. 채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.';
 	// 아래 끝에서 이만큼 안이면 "맨 아래를 보는 중"으로 본다. 그때만 새 글로 따라 내려간다(위 글을 읽는 중이면 두다)
-	const RANGE = `글은 1~${CHAT_MAX}자로 써 주세요.`;
 	const READ_ONLY = '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.';
-	const NOT_SENT = '글을 보내지 못했습니다. 연결을 확인하고 다시 눌러 주세요.';
 	const STICK_PX = 48;
 	const BUBBLE = {
 		mine: 'bg-primary text-primary-foreground',
@@ -103,11 +102,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	// ── 입력 줄 ──
-	let text = $state('');
-	let error = $state('');
-	let invalid = $state(false);
-	let sending = false;
+	// ── 입력 줄(ChatInput) ──
 	// 교수가 읽기 전용으로 바꾼 직후에 보내 거절되면(409), 바뀜 알림이 오기 전이라도 안내를 보인다.
 	// 채팅 상태가 새로 오면(바뀜 알림, 거절 뒤 다시 받은 상태) 그 값을 따른다. 켰다 바로 끈 알림이 응답보다 먼저 와도
 	// 다시 받은 상태로 풀린다(리뷰)
@@ -117,74 +112,13 @@
 		refusedReadOnly = false;
 	});
 	const readOnly = $derived(chat.read_only || refusedReadOnly);
-	const blocked = $derived(readOnly || offline);
-	const length = $derived(chatLength(text));
 	// 보내기와 입력이 막힌 이유(위 안내)를 화면 낭독기에서도 이어 읽게 한다(리뷰)
-	const describedBy = (own: string) =>
-		[own, readOnly && `${uid}-read-only`, offline && offlineNotice].filter(Boolean).join(' ') || undefined;
-	const left = $derived(CHAT_MAX - length);
-
-	// 같은 글을 연결 문제로 다시 보낼 때만 같은 누름 번호를 쓴다. 서버가 처음 글을 돌려주므로 두 번 기록되지 않는다.
-	// 글을 고치거나, 보냈거나, 서버가 답했으면 새 번호다(고친 글을 같은 번호로 보내면 예전 글이 돌아온다)
-	let clientKey = '';
-	function newKey(): string {
-		// crypto.randomUUID는 보안 연결에서만 있다. getRandomValues는 어디서나 된다(SendPanel과 같다)
-		const bytes = crypto.getRandomValues(new Uint8Array(16));
-		return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-	}
-
-	// 같은 안내가 다시 나도 알림 자리가 바뀌어야 다시 읽힌다. 한 번 비우고 채운다(리뷰)
-	async function showError(message: string) {
-		error = '';
-		await tick();
-		error = message;
-	}
-
-	function onInput() {
-		clientKey = '';
-		error = '';
-		invalid = false;
-	}
-	// 한글 조합을 마치는 Enter로 글이 반쯤 보내지지 않게 한다
-	function onKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
-	}
-
-	async function submit(event: SubmitEvent) {
-		event.preventDefault();
-		if (sending || blocked || classroomId === undefined || sessionId === undefined) return;
-		if (length < 1 || length > CHAT_MAX) {
-			invalid = true;
-			await showError(RANGE);
-			return;
-		}
-		const body = text;
-		clientKey ||= newKey();
-		sending = true;
-		try {
-			const message = await postChat(classroomId, sessionId, { body, client_key: clientKey });
-			clientKey = '';
-			if (text === body) text = '';
-			error = '';
-			onPosted(message);
-		} catch (e) {
-			// 연결이 끊겼거나 프록시가 5xx로 답했으면 서버가 글을 기록했는지 모른다. 같은 번호로 다시 보내게 둔다(오류 표)
-			if (!(e instanceof ApiError) || e.status >= 500) {
-				await showError(NOT_SENT);
-				return;
-			}
-			clientKey = '';
-			if (e.status === 409 && e.message === READ_ONLY) {
-				refusedReadOnly = true; // 안내는 채팅 위 한 곳에만 보인다
-				error = '';
-				onRefused();
-			} else {
-				invalid = e.status === 422;
-				await showError(e.message);
-			}
-		} finally {
-			sending = false;
-		}
+	const blockedBy = $derived([readOnly && `${uid}-read-only`, offline && offlineNotice].filter(Boolean).join(' ') || undefined);
+	function refused(e: ApiError): boolean {
+		if (e.status !== 409 || e.message !== READ_ONLY) return false;
+		refusedReadOnly = true; // 안내는 채팅 위 한 곳에만 보인다
+		onRefused();
+		return true;
 	}
 </script>
 
@@ -240,40 +174,7 @@
 		{/if}
 	</div>
 	{#if !replay}
-	<form onsubmit={submit} class="flex flex-col gap-1.5" novalidate>
-		<div class="flex gap-2">
-			<label for="{uid}-input" class="sr-only">채팅 입력</label>
-			<input
-				id="{uid}-input"
-				type="text"
-				bind:value={text}
-				oninput={onInput}
-				onkeydown={onKeydown}
-				readonly={readOnly}
-				autocomplete="off"
-				enterkeyhint="send"
-				aria-invalid={invalid || left < 0 ? 'true' : undefined}
-				aria-describedby={describedBy(`${uid}-count ${uid}-error`)}
-				class="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none read-only:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-invalid:border-destructive-strong"
-			/>
-			<button
-				type="submit"
-				aria-disabled={blocked ? 'true' : 'false'}
-				aria-describedby={describedBy('')}
-				class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-			>
-				<Icon name="send" class="size-4" />
-				보내기
-			</button>
-		</div>
-		<div class="flex items-start justify-between gap-3 text-xs">
-			<p id="{uid}-error" role="alert" class="font-medium text-destructive-strong">{error}</p>
-			<!-- 쓴 글자 수/최대(사용자 결정 2026-12-03). 넘치면 파괴색. "12/200"은 낭독이 어색해 말로 된 글을 따로 둔다 -->
-			<p id="{uid}-count" data-count class="shrink-0 tabular-nums {left < 0 ? 'font-medium text-destructive-strong' : 'text-muted-foreground'}">
-				<span aria-hidden="true">{length}/{CHAT_MAX}</span><span class="sr-only">{CHAT_MAX}자 중 {length}자</span>
-			</p>
-		</div>
-	</form>
+	<ChatInput {classroomId} {sessionId} {readOnly} {offline} describedBy={blockedBy} {onPosted} onRefused={refused} />
 	{/if}
 	<p class="text-xs text-muted-foreground">{NOTICE}</p>
 </div>

@@ -447,6 +447,8 @@
 			     (학생 화면과 같다) -->
 			<section class="card pt-2" aria-label="채팅과 보내기">
 				{#key liveState.session.id}
+					<!-- 보낸 글은 보낸 회차의 목록에 넣는다(응답이 회차가 바뀐 뒤에 와도 새 회차에 섞이지 않게, 학생 화면과 같다) -->
+					{@const chatSession = liveState.session.id}
 					<Tabs.Root bind:value={sideTab} class="card-content gap-3">
 						<Tabs.List class="w-full">
 							<Tabs.Trigger value="chat" class="flex-1">
@@ -456,7 +458,16 @@
 						</Tabs.List>
 						<!-- 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(학생 화면과 같다) -->
 						<Tabs.Content value="chat" tabindex={-1}>
-							<ProfessorChat {chat} active={sideTab === 'chat'} classroomId={data.classroom.id} sessionId={liveState.session.id} clockSync={chatClock} />
+							<ProfessorChat
+								{chat}
+								active={sideTab === 'chat'}
+								classroomId={data.classroom.id}
+								sessionId={chatSession}
+								{offline}
+								offlineNotice="offline-notice"
+								onPosted={(message) => classLive?.putChat(chatSession, message)}
+								clockSync={chatClock}
+							/>
 						</Tabs.Content>
 						<!-- 보내기 칸의 첫 칸(글)이 Tab으로 닿으므로 이 패널도 Tab 정지점이 아니다 -->
 						<Tabs.Content value="send" tabindex={-1}>

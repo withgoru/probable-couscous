@@ -4,6 +4,7 @@
 	import { ApiError, hideChat, restoreChat } from '#lib/api.js';
 	import type { ChatMessage, LiveChat } from '#lib/chat.js';
 	import { clockTime } from '#lib/time.js';
+	import ChatInput from './ChatInput.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
 	import Icon from './Icon.svelte';
 
@@ -11,18 +12,29 @@
 	// 교수 화면에는 공개 전 글과 숨긴 글도 온다(classLive, 교수 보기). 학생 글은 저장되는 순간 나타나고(chat.created)
 	// 공개 시각까지 "N초 뒤 공개"를 단다. 남은 초는 1초마다 바뀌므로 낭독 자리 밖에 두고, 대기 중이라는 것만 글로 한 번 읽힌다(AC33).
 	// 글에는 닉네임만 그린다. 학번·이름·이메일은 받지도 그리지도 않는다(AC19, C7).
-	// 학생 글마다 숨김, 숨긴 글에는 숨김 표시와 복원·원문 펼치기(T019, AC15, AC16, AC18). 입력 줄은 T020, 스위치는 T021.
+	// 학생 글마다 숨김, 숨긴 글에는 숨김 표시와 복원·원문 펼치기(T019, AC15, AC16, AC18). 스위치는 T021.
+	// 입력 줄(T020, AC14)은 학생과 같은 ChatInput이다. 교수 글은 서버가 "교수"로 공개 대기 없이 바로 모두에게 보내고,
+	// 속도 제한·읽기 전용을 적용하지 않는다. 그래서 여기서는 읽기 전용이어도 막지 않는다.
 	let {
 		chat,
 		active,
 		classroomId,
 		sessionId,
+		offline = false,
+		offlineNotice,
+		onPosted = () => {},
 		clockSync = { serverNow: null, offset: 0 }
 	}: {
 		chat: LiveChat;
 		active: boolean;
 		classroomId: number;
 		sessionId: number;
+		/** 연결이 끊겼다. 보내지 않는다(글은 남는다) */
+		offline?: boolean;
+		/** 연결 끊김 안내(수업 화면 맨 위)의 id. 막힌 보내기가 그 안내를 설명으로 가리킨다 */
+		offlineNotice?: string;
+		/** 보낸 글(응답). 목록에 넣는 일은 부모가 classLive.putChat으로 한다 */
+		onPosted?: (message: ChatMessage) => void;
 		/** 서버 시각과의 차이. 다시 그려져도 처음 잰 값을 쓰도록 부모가 들고 있다(StudentChat과 같다). */
 		clockSync?: { serverNow: string | null; offset: number };
 	} = $props();
@@ -272,5 +284,6 @@
 			</ol>
 		{/if}
 	</div>
+	<ChatInput {classroomId} {sessionId} {offline} describedBy={offline ? offlineNotice : undefined} {onPosted} />
 	<p class="text-xs text-muted-foreground">{NOTICE}</p>
 </div>

@@ -9,6 +9,7 @@ import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode
 const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.zip', import.meta.url));
 const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T018/', import.meta.url));
 const SHOTS_T019 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T019/', import.meta.url));
+const SHOTS_T020 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T020/', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 const NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.';
 
@@ -200,4 +201,83 @@ test('교수가 숨기면 다른 학생 화면에서 바로 사라지고, 대기
 	await expect(tlog.locator('li', { hasText: '곧 복원할 글' })).toContainText(/초 뒤 공개/);
 	await expect(vlog).toContainText('곧 복원할 글', { timeout: 8_000 });
 	await expect.poll(order).toEqual([0, 1, 2, 3]);
+});
+
+// 004 T020: 교수가 채팅 탭 입력 줄로 쓴다(키보드로). 교수 글은 "교수"로 공개 대기 없이 학생 화면에 1초 안에 나타나고,
+// 이어 보내도 막히지 않으며(속도 제한 없음), 길이 규칙은 학생과 같고, 읽기 전용에서도 쓸 수 있다(AC14)
+test('교수가 입력 줄로 쓴 글은 "교수"로 공개 대기 없이 학생 화면에 바로 나타나고, 읽기 전용에서도 쓸 수 있다 (004 AC14)', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const kim = student('prof-input');
+	const room = await classroomWith([kim], `교수 입력 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '17주차' } })).json();
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id);
+	const chatUrl = `/api/class/${room.id}/sessions/${session.id}/chat`;
+
+	const teacher = await (await browser.newContext({ viewport: LAPTOP })).newPage();
+	await openLive(teacher, room.id);
+	const tlog = teacher.getByRole('log', { name: '채팅' });
+	const box = teacher.getByRole('textbox', { name: '채팅 입력' });
+	await expect(box).toBeVisible();
+
+	const pupil = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+	await requestCode(pupil, room.token, kim.email);
+	await typeCode(pupil, await lastCode(kim.email));
+	await pupil.getByRole('button', { name: '확인하고 입장' }).click();
+	const plog = pupil.getByRole('log', { name: '채팅' });
+	await expect(plog).toBeVisible();
+
+	let posts = 0;
+	teacher.on('request', (r) => {
+		if (r.method() === 'POST' && r.url().endsWith(chatUrl)) posts += 1;
+	});
+	const write = async (body: string) => {
+		const sent = teacher.waitForResponse((r) => r.url().endsWith(chatUrl) && r.request().method() === 'POST');
+		await box.fill(body);
+		await box.press('Enter');
+		const r = await sent;
+		expect(r.status(), await r.text()).toBe(201);
+	};
+
+	// 1) 키보드로 쓰고 Enter. 교수 화면에 "교수"로 바로, 공개 대기 표시 없이. 학생 화면에 1초 안에
+	await box.focus();
+	await write('5분 뒤에 다시 시작합니다');
+	await expect(box).toHaveValue('');
+	const trow = tlog.locator('li', { hasText: '5분 뒤에 다시 시작합니다' });
+	await expect(trow).toHaveAttribute('data-kind', 'professor');
+	await expect(trow).toContainText('교수');
+	await expect(trow).not.toContainText(/초 뒤 공개|공개 대기/);
+	const prow = plog.locator('li', { hasText: '5분 뒤에 다시 시작합니다' });
+	await expect(prow).toBeVisible({ timeout: 1_000 });
+	await expect(prow).toHaveAttribute('data-kind', 'professor');
+	await expect(prow).toContainText('교수');
+
+	// 2) 바로 이어 써도 막히지 않는다(속도 제한 없음). 교수 화면에 한 번씩만 있다
+	await write('질문은 채팅으로 남겨 주세요');
+	await expect(plog.locator('li', { hasText: '질문은 채팅으로 남겨 주세요' })).toBeVisible({ timeout: 1_000 });
+	await expect(tlog.locator('li', { hasText: '질문은 채팅으로 남겨 주세요' })).toHaveCount(1);
+	await expect(tlog.locator('li', { hasText: '5분 뒤에 다시 시작합니다' })).toHaveCount(1);
+	await expect(teacher.getByRole('alert').filter({ hasText: /./ })).toHaveCount(0);
+
+	// 3) 길이 규칙은 학생과 같다: 201자는 보내지 않고 안내한다. 글은 남는다
+	const before = posts;
+	await box.fill('가'.repeat(201));
+	await box.press('Enter');
+	await expect(teacher.getByRole('alert').filter({ hasText: '글은 1~200자로 써 주세요.' })).toBeVisible();
+	await expect(box).toHaveAttribute('aria-invalid', 'true');
+	await expect(box).toHaveValue('가'.repeat(201));
+	expect(posts).toBe(before);
+
+	// 4) 읽기 전용에서도 교수는 쓸 수 있다. 학생 입력 줄은 막힌다
+	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { read_only: true } });
+	expect(settings.ok()).toBe(true);
+	await expect(teacher.locator('[data-chat-mode]')).toContainText('읽기 전용');
+	await expect(pupil.getByRole('textbox', { name: '채팅 입력' })).toHaveAttribute('readonly', '');
+	await expect(box).not.toHaveAttribute('readonly');
+	await write('읽기 전용 중에도 공지합니다');
+	await expect(plog.locator('li', { hasText: '읽기 전용 중에도 공지합니다' })).toBeVisible({ timeout: 1_000 });
+
+	await teacher.screenshot({ path: `${SHOTS_T020}professor-1280x800-input.png` });
+	await expectNoAxeViolations(teacher, '교수 채팅 탭(입력 줄)');
+	await pupil.screenshot({ path: `${SHOTS_T020}student-390-professor-post.png` });
 });
