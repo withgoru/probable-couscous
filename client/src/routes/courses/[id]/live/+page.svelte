@@ -9,6 +9,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import ChatSwitches from '#lib/components/ChatSwitches.svelte';
 	import ProfessorChat from '#lib/components/ProfessorChat.svelte';
 	import SendPanel from '#lib/components/SendPanel.svelte';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
@@ -312,6 +313,12 @@
 			{/if}
 			{#if elapsed}<span>경과 {elapsed}</span>{/if}
 			{#if online !== null}<span class="flex items-center gap-1"><Icon name="group" />접속 {online}명{stale}</span>{/if}
+			{#if liveState?.session.status === 'live'}
+				<!-- 채팅 읽기 전용(AC9)·프로젝터에 채팅 표시(AC20). 회차가 바뀌면 바꾸던 값과 안내를 새로 시작한다 -->
+				{#key liveState.session.id}
+					<ChatSwitches classroomId={data.classroom.id} sessionId={liveState.session.id} {chat} {offline} offlineNotice="offline-notice" />
+				{/key}
+			{/if}
 			<button type="button" class="btn btn-outline" onclick={openProjector}>
 				<Icon name="presentation" />프로젝터 화면 열기
 			</button>

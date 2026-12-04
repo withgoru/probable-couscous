@@ -75,7 +75,8 @@ const api = vi.hoisted(() => ({
 	fetchAttendanceRequests: vi.fn(),
 	decideAttendanceRequest: vi.fn(),
 	hideChat: vi.fn(),
-	postChat: vi.fn()
+	postChat: vi.fn(),
+	saveChatSettings: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -85,6 +86,7 @@ vi.mock('#lib/api.js', async (original) => ({
 	controlAttendance: api.controlAttendance,
 	hideChat: api.hideChat,
 	postChat: api.postChat,
+	saveChatSettings: api.saveChatSettings,
 	fetchAttendanceRequests: api.fetchAttendanceRequests,
 	decideAttendanceRequest: api.decideAttendanceRequest
 }));
@@ -159,6 +161,7 @@ beforeEach(() => {
 	live.reload.mockReset();
 	live.putChat.mockReset();
 	api.postChat.mockReset();
+	api.saveChatSettings.mockReset();
 	api.sendItem.mockReset();
 	api.endSession.mockReset();
 	nav.goto.mockClear();
@@ -1081,6 +1084,40 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		expect(send.getAttribute('aria-disabled')).toBe('true');
 		expect(send.getAttribute('aria-describedby')).toContain('offline-notice');
 		expect(document.getElementById('offline-notice')).toBeTruthy();
+	});
+
+	it('위쪽 줄에 채팅 읽기 전용과 프로젝터에 채팅 표시 스위치가 있고, 이 강좌·이 회차로 바꾼다(AC9, AC20)', async () => {
+		api.saveChatSettings.mockReturnValue(new Promise(() => {}));
+		await open(snapshot({ state: CHAT }));
+		const header = screen.getByRole('banner');
+		const readOnly = within(header).getByRole('switch', { name: '채팅 읽기 전용' });
+		const projector = within(header).getByRole('switch', { name: '프로젝터에 채팅 표시' });
+		expect(projector.getAttribute('aria-checked')).toBe('false'); // 처음에는 꺼져 있다
+		await fireEvent.click(readOnly);
+		expect(api.saveChatSettings).toHaveBeenCalledWith(7, 5, { read_only: true });
+		await fireEvent.click(projector);
+		expect(api.saveChatSettings).toHaveBeenCalledWith(7, 5, { on_projector: true });
+	});
+
+	it('다른 화면에서 바뀐 설정(chat.settings)을 스위치와 모드 줄이 따른다', async () => {
+		await open(snapshot({ state: CHAT }));
+		await server(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, read_only: true, on_projector: true } } }));
+		expect(screen.getByRole('switch', { name: '채팅 읽기 전용' }).getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' }).getAttribute('aria-checked')).toBe('true');
+		expect((document.querySelector('[data-chat-mode]') as HTMLElement).textContent).toContain('읽기 전용');
+	});
+
+	it('끝난 수업에는 채팅 스위치가 없다', async () => {
+		await open(snapshot({ state: { ...CHAT, session: { ...CHAT.session, status: 'ended' } }, liveSessionId: null }));
+		expect(screen.queryByRole('switch', { name: '채팅 읽기 전용' })).toBeNull();
+		expect(screen.queryByRole('switch', { name: '프로젝터에 채팅 표시' })).toBeNull();
+	});
+
+	it('연결이 끊긴 동안 스위치는 맨 위의 끊김 안내를 가리킨다', async () => {
+		await open(snapshot({ state: CHAT, status: 'reconnecting' }));
+		const readOnly = screen.getByRole('switch', { name: '채팅 읽기 전용' });
+		expect(readOnly.getAttribute('aria-disabled')).toBe('true');
+		expect(readOnly.getAttribute('aria-describedby')).toContain('offline-notice');
 	});
 
 	it('모드 줄과 AC19 안내가 있다', async () => {

@@ -10,6 +10,7 @@ const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.z
 const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T018/', import.meta.url));
 const SHOTS_T019 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T019/', import.meta.url));
 const SHOTS_T020 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T020/', import.meta.url));
+const SHOTS_T021 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T021/', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 const NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.';
 
@@ -280,4 +281,79 @@ test('교수가 입력 줄로 쓴 글은 "교수"로 공개 대기 없이 학생
 	await teacher.screenshot({ path: `${SHOTS_T020}professor-1280x800-input.png` });
 	await expectNoAxeViolations(teacher, '교수 채팅 탭(입력 줄)');
 	await pupil.screenshot({ path: `${SHOTS_T020}student-390-professor-post.png` });
+});
+
+// 004 T021: 위쪽 줄의 채팅 읽기 전용·프로젝터에 채팅 표시 스위치(키보드로). 읽기 전용을 켜면 학생 화면에 1초 안에 안내가 보이고
+// 입력 줄이 막히며, 끄면 풀린다(AC9). 프로젝터 표시는 처음 꺼져 있고 켜면 서버에 기록되며 다른 교수 화면이 따라온다(AC20 교수 쪽)
+test('교수가 위쪽 줄 스위치로 채팅을 읽기 전용으로 바꾸고 프로젝터 표시를 켠다 (004 AC9, AC20)', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const park = student('prof-switch');
+	const room = await classroomWith([park], `교수 스위치 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '18주차' } })).json();
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	const live = async () => (await (await room.api.get(`/api/class/${room.id}/sessions/${session.id}/live`)).json()).chat;
+
+	const teacher = await (await browser.newContext({ viewport: LAPTOP })).newPage();
+	await openLive(teacher, room.id);
+	const header = teacher.getByRole('banner');
+	const readOnly = header.getByRole('switch', { name: '채팅 읽기 전용' });
+	const projector = header.getByRole('switch', { name: '프로젝터에 채팅 표시' });
+	await expect(readOnly).toHaveAttribute('aria-checked', 'false');
+	await expect(projector).toHaveAttribute('aria-checked', 'false'); // 처음에는 꺼져 있다
+
+	// 같은 교수의 다른 화면(태블릿 등)
+	const other = await (await browser.newContext({ viewport: LAPTOP })).newPage();
+	await openLive(other, room.id);
+	const otherProjector = other.getByRole('banner').getByRole('switch', { name: '프로젝터에 채팅 표시' });
+
+	const pupil = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+	await requestCode(pupil, room.token, park.email);
+	await typeCode(pupil, await lastCode(park.email));
+	await pupil.getByRole('button', { name: '확인하고 입장' }).click();
+	await skipAttendance(room.api, room.id, session.id);
+	const pupilInput = pupil.getByRole('textbox', { name: '채팅 입력' });
+	await expect(pupilInput).toBeVisible();
+	const READ_ONLY = '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.';
+
+	// 1) 키보드로 읽기 전용을 켠다: 학생 화면에 1초 안에 안내, 입력 줄이 막힌다. 모드 줄도 바뀐다
+	await readOnly.focus();
+	await teacher.keyboard.press('Space');
+	await expect(readOnly).toHaveAttribute('aria-checked', 'true');
+	await expect(readOnly).toBeFocused();
+	await expect(pupil.getByText(READ_ONLY)).toBeVisible({ timeout: 1_000 });
+	await expect(pupilInput).toHaveAttribute('readonly', '');
+	await expect(teacher.locator('[data-chat-mode]')).toContainText('읽기 전용');
+	expect((await live()).read_only).toBe(true);
+
+	// 2) 프로젝터 표시를 켠다: 서버에 기록되고 다른 교수 화면이 따라온다
+	await teacher.keyboard.press('Tab');
+	await expect(projector).toBeFocused();
+	await teacher.keyboard.press('Enter');
+	await expect(projector).toHaveAttribute('aria-checked', 'true');
+	await expect(otherProjector).toHaveAttribute('aria-checked', 'true', { timeout: 1_000 });
+	await expect.poll(async () => (await live()).on_projector).toBe(true);
+	await teacher.screenshot({ path: `${SHOTS_T021}professor-1280x800-switches-on.png` });
+	await expectNoAxeViolations(teacher, '교수 수업 화면(채팅 스위치 켬)');
+
+	// 3) 글자를 눌러 읽기 전용을 끈다: 학생 화면의 안내가 사라지고 다시 쓸 수 있다
+	await header.getByText('채팅 읽기 전용').click();
+	await expect(readOnly).toHaveAttribute('aria-checked', 'false');
+	await expect(pupil.getByText(READ_ONLY)).toBeHidden({ timeout: 1_000 });
+	await expect(pupilInput).not.toHaveAttribute('readonly');
+	await expect(teacher.locator('[data-chat-mode]')).toContainText('자유 모드');
+	expect(await live()).toMatchObject({ read_only: false, on_projector: true });
+});
+
+// 출석을 받는 동안(위쪽 줄이 가장 붐빌 때) 스위치가 들어간 위쪽 줄
+test('출석을 받는 동안에도 위쪽 줄에 채팅 스위치가 보인다 (004 AC9, AC20)', async ({ browser }) => {
+	const room = await classroomWith([student('prof-switch-open')], `교수 스위치 출석 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '19주차' } })).json();
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	const teacher = await (await browser.newContext({ viewport: LAPTOP })).newPage();
+	await openLive(teacher, room.id);
+	const header = teacher.getByRole('banner');
+	await expect(header.getByRole('switch', { name: '채팅 읽기 전용' })).toBeVisible();
+	await expect(header.getByRole('switch', { name: '프로젝터에 채팅 표시' })).toBeVisible();
+	await teacher.screenshot({ path: `${SHOTS_T021}professor-1280x800-attendance-open.png` });
+	await expectNoAxeViolations(teacher, '교수 수업 화면(출석 받는 중, 채팅 스위치)');
 });
