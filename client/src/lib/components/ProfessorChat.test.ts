@@ -7,11 +7,12 @@ import type { ChatMessage, LiveChat } from '#lib/chat.js';
 import { clockTime } from '#lib/time.js';
 import ProfessorChat from './ProfessorChat.svelte';
 
-const api = vi.hoisted(() => ({ hideChat: vi.fn(), restoreChat: vi.fn() }));
+const api = vi.hoisted(() => ({ hideChat: vi.fn(), restoreChat: vi.fn(), postChat: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	hideChat: api.hideChat,
-	restoreChat: api.restoreChat
+	restoreChat: api.restoreChat,
+	postChat: api.postChat
 }));
 
 // 004 T018: 교수 수업 화면의 채팅 탭. 글 목록(AC12), 공개 대기 남은 초(AC13), 모드 줄(AC12), 안내(AC19)
@@ -36,9 +37,15 @@ const chat = (messages: ChatMessage[], over: Partial<LiveChat> = {}): LiveChat =
 	...over
 });
 
-function setup(c: LiveChat, active = true) {
-	const view = render(ProfessorChat, { chat: c, active, classroomId: 7, sessionId: 3 });
-	return { rerender: (next: LiveChat, nextActive = active) => view.rerender({ chat: next, active: nextActive }) };
+function setup(c: LiveChat, active = true, over: { offline?: boolean } = {}) {
+	const onPosted = vi.fn();
+	const props = { chat: c, active, classroomId: 7, sessionId: 3, onPosted, offline: over.offline ?? false, offlineNotice: 'offline-notice' };
+	const view = render(ProfessorChat, props);
+	return {
+		onPosted,
+		rerender: (next: LiveChat, nextActive = active) => view.rerender({ ...props, chat: next, active: nextActive }),
+		setOffline: (offline: boolean) => view.rerender({ ...props, offline })
+	};
 }
 const log = () => screen.getByRole('log', { name: '채팅' });
 const rows = () => within(log()).getAllByRole('listitem');
@@ -46,6 +53,7 @@ const rows = () => within(log()).getAllByRole('listitem');
 beforeEach(() => {
 	api.hideChat.mockReset();
 	api.restoreChat.mockReset();
+	api.postChat.mockReset();
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 	vi.setSystemTime(NOW);
 });
@@ -497,4 +505,202 @@ describe('숨김·복원 (AC15, AC16, AC18, C14)', () => {
 		setup(chat([student(1, '가'.repeat(60))]));
 		expect(within(rows()[0]).getByRole('button', { name: /^숨김/ }).getAttribute('aria-label')).toBe(`숨김: 조용한 구름, ${'가'.repeat(40)}…`);
 	});
+});
+
+// 004 T020: 교수 입력 줄(AC14). 학생과 같은 입력 줄이다. 교수 글은 "교수"로 공개 대기 없이 바로 나가고,
+// 길이 규칙(1~200자)은 같고, 속도 제한은 없고, 읽기 전용에서도 쓸 수 있다. 실패하면 글을 남기고 이유를 보인다(C12)
+describe('입력 줄 (AC14)', () => {
+	const RANGE = '글은 1~200자로 써 주세요.';
+	const NOT_SENT = '글을 보내지 못했습니다. 연결을 확인하고 다시 눌러 주세요.';
+	const mine = (id: number, body: string): ChatMessage => ({ id, author: 'professor', body, at: iso(NOW) });
+	const input = () => screen.getByRole('textbox', { name: '채팅 입력' }) as HTMLInputElement;
+	const send = () => screen.getByRole('button', { name: '보내기' });
+	const alert = () => screen.queryAllByRole('alert').map((el) => el.textContent?.trim()).filter(Boolean);
+	async function type(text: string) {
+		await fireEvent.input(input(), { target: { value: text } });
+	}
+	async function press() {
+		await fireEvent.click(send());
+		await act(() => Promise.resolve());
+	}
+	const keyOf = (call: number) => (api.postChat.mock.calls[call][2] as { client_key: string }).client_key;
+
+	it('채팅 탭 목록 아래에 입력 줄과 보내기가 있다', () => {
+		setup(chat([]));
+		const field = input();
+		expect(field.className).toContain('h-11');
+		expect(send().className).toContain('h-11');
+		// 목록 다음, 안내 앞
+		expect(log().compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const notice = screen.getByText(NOTICE);
+		expect(field.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('보내면 이 강좌·이 회차로 글과 누름 번호를 보내고, 받은 글을 넘기며 입력 줄을 비운다', async () => {
+		const message = mine(9, '5분 쉬겠습니다');
+		api.postChat.mockResolvedValue(message);
+		const { onPosted } = setup(chat([]));
+		await type('5분 쉬겠습니다');
+		await press();
+		expect(api.postChat).toHaveBeenCalledWith(7, 3, { body: '5분 쉬겠습니다', client_key: expect.any(String) });
+		expect(keyOf(0).length).toBeGreaterThan(0);
+		expect(onPosted).toHaveBeenCalledWith(message, 3);
+		expect(input().value).toBe('');
+		expect(alert()).toEqual([]);
+	});
+
+	it('보낸 글이 목록에 들어오면 "교수"로 그리고 공개 대기 표시가 없다(공개 시각 값이 와도)', async () => {
+		api.postChat.mockResolvedValue(mine(9, '공지'));
+		const { rerender } = setup(chat([student(1, '질문')]));
+		await type('공지');
+		await press();
+		await rerender(chat([student(1, '질문'), { ...mine(9, '공지'), pending_until: iso(NOW + 5_000) }]));
+		const row = rows()[1];
+		expect(row.getAttribute('data-kind')).toBe('professor');
+		expect(row.textContent).toContain('교수');
+		expect(row.textContent).toContain('공지');
+		expect(row.querySelector('[data-pending]')).toBeNull();
+		expect(row.textContent).not.toContain('공개 대기');
+	});
+
+	it('Enter로도 보내고, 한글 조합 중의 Enter로는 보내지 않는다', async () => {
+		api.postChat.mockResolvedValue(mine(9, '엔터'));
+		setup(chat([]));
+		await type('엔터');
+		const composing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+		input().dispatchEvent(composing);
+		expect(composing.defaultPrevented).toBe(true);
+		await fireEvent.submit(input().form!);
+		await act(() => Promise.resolve());
+		expect(api.postChat).toHaveBeenCalledTimes(1);
+	});
+
+	it('길이 규칙은 학생과 같다: 비었거나 공백뿐이면 보내지 않고 1~200자 안내를 보인다', async () => {
+		setup(chat([]));
+		await press();
+		await type('   ');
+		await press();
+		expect(api.postChat).not.toHaveBeenCalled();
+		expect(alert()).toEqual([RANGE]);
+		expect(input().getAttribute('aria-invalid')).toBe('true');
+	});
+
+	it('200자는 보내고, 201자는 글자 수를 파괴색으로 보이며 보내지 않는다', async () => {
+		api.postChat.mockResolvedValue(mine(9, '가'.repeat(200)));
+		setup(chat([]));
+		await type('가'.repeat(201));
+		const count = document.querySelector('[data-count]') as HTMLElement;
+		expect(count.textContent).toContain('201/200');
+		expect(count.className).toContain('text-destructive-strong');
+		await press();
+		expect(api.postChat).not.toHaveBeenCalled();
+		expect(alert()).toEqual([RANGE]);
+		await type('가'.repeat(200));
+		expect(count.textContent).toContain('200/200');
+		await press();
+		expect(api.postChat).toHaveBeenCalledTimes(1);
+	});
+
+	it('바로 이어 보내도 입력 줄이 막지 않는다(속도 제한은 서버가 교수에게 걸지 않는다, test_chat_post)', async () => {
+		api.postChat.mockResolvedValueOnce(mine(9, '하나')).mockResolvedValueOnce(mine(10, '둘'));
+		setup(chat([]));
+		await type('하나');
+		await press();
+		await type('둘');
+		await press();
+		expect(api.postChat).toHaveBeenCalledTimes(2);
+		expect(send().getAttribute('aria-disabled')).toBe('false');
+		expect(alert()).toEqual([]);
+		expect(document.body.textContent).not.toContain('잠시 뒤');
+	});
+
+	it('보내는 중에 다시 눌러도 한 번만 보낸다', async () => {
+		let resolve!: (m: ChatMessage) => void;
+		api.postChat.mockImplementation(() => new Promise((r) => (resolve = r)));
+		setup(chat([]));
+		await type('한 번');
+		await fireEvent.click(send());
+		await fireEvent.click(send());
+		expect(api.postChat).toHaveBeenCalledTimes(1);
+		await act(() => resolve(mine(9, '한 번')));
+	});
+
+	it('읽기 전용에서도 쓸 수 있다(입력 줄이 막히지 않는다)', async () => {
+		api.postChat.mockResolvedValue(mine(9, '읽기 전용 중 공지'));
+		const { onPosted } = setup(chat([], { read_only: true }));
+		expect(input().readOnly).toBe(false);
+		expect(send().getAttribute('aria-disabled')).toBe('false');
+		await type('읽기 전용 중 공지');
+		await press();
+		expect(api.postChat).toHaveBeenCalledTimes(1);
+		expect(onPosted).toHaveBeenCalled();
+	});
+
+	it('연결 문제로 보내지 못하면 글을 남기고 이유를 보이며, 다시 누르면 같은 누름 번호로 보낸다', async () => {
+		api.postChat.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(mine(9, '다시'));
+		const { onPosted } = setup(chat([]));
+		await type('다시');
+		await press();
+		expect(input().value).toBe('다시');
+		expect(alert()).toEqual([NOT_SENT]);
+		expect(onPosted).not.toHaveBeenCalled();
+		await press();
+		expect(keyOf(1)).toBe(keyOf(0));
+		expect(onPosted).toHaveBeenCalledWith(mine(9, '다시'), 3);
+		expect(input().value).toBe('');
+		expect(alert()).toEqual([]);
+	});
+
+	it('서버 오류(5xx)도 글을 남기고 연결 문제처럼 안내한다', async () => {
+		api.postChat.mockRejectedValue(new ApiError(502, 'Bad Gateway'));
+		setup(chat([]));
+		await type('공지');
+		await press();
+		expect(input().value).toBe('공지');
+		expect(alert()).toEqual([NOT_SENT]);
+	});
+
+	it('서버가 거절하면(수업이 끝남 등) 글을 남기고 서버의 이유를 보인다. 글을 고치면 새 누름 번호다', async () => {
+		api.postChat.mockRejectedValueOnce(new ApiError(409, '진행 중인 수업이 아닙니다.')).mockResolvedValueOnce(mine(9, '공지!'));
+		setup(chat([]));
+		await type('공지');
+		await press();
+		expect(input().value).toBe('공지');
+		expect(alert()).toEqual(['진행 중인 수업이 아닙니다.']);
+		await type('공지!');
+		expect(alert()).toEqual([]);
+		await press();
+		expect(keyOf(1)).not.toBe(keyOf(0));
+	});
+
+	it('연결이 끊긴 동안에는 보내지 않고, 보내기가 수업 화면 맨 위의 끊김 안내를 가리킨다', async () => {
+		api.postChat.mockResolvedValue(mine(9, '공지'));
+		const { setOffline } = setup(chat([]), true, { offline: true });
+		await type('공지');
+		expect(send().getAttribute('aria-disabled')).toBe('true');
+		expect(send().getAttribute('aria-describedby')).toContain('offline-notice');
+		await press();
+		expect(api.postChat).not.toHaveBeenCalled();
+		expect(input().value).toBe('공지');
+		await setOffline(false);
+		expect(send().getAttribute('aria-disabled')).toBe('false');
+		await press();
+		expect(api.postChat).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('입력 줄: 보낸 회차 (리뷰)', () => {
+	it('응답이 오기 전에 회차가 바뀌어도 보낸 회차로 넘긴다', async () => {
+		let resolve!: (m: ChatMessage) => void;
+		api.postChat.mockImplementation(() => new Promise((r) => (resolve = r)));
+		const onPosted = vi.fn();
+		const props = { chat: chat([]), active: true, classroomId: 7, sessionId: 3, onPosted };
+		const view = render(ProfessorChat, props);
+		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '공지' } });
+		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+		await view.rerender({ ...props, sessionId: 4 });
+		await act(() => resolve({ id: 9, author: 'professor', body: '공지', at: iso(NOW) }));
+		expect(onPosted).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }), 3);
+	});
+
 });

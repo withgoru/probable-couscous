@@ -87,7 +87,7 @@ describe('보내기 (AC2)', () => {
 		await press();
 		expect(api.postChat).toHaveBeenCalledWith(7, 5, { body: '질문 있습니다', client_key: expect.any(String) });
 		expect(keyOf(0).length).toBeGreaterThan(0);
-		expect(onPosted).toHaveBeenCalledWith(message);
+		expect(onPosted).toHaveBeenCalledWith(message, 5);
 		expect(input().value).toBe('');
 	});
 

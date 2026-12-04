@@ -10,6 +10,7 @@ const live = vi.hoisted(() => ({
 	goto: vi.fn(),
 	stop: vi.fn(),
 	reload: vi.fn(),
+	putChat: vi.fn(),
 	options: null as unknown
 }));
 vi.mock('#lib/classLive.js', () => ({
@@ -23,6 +24,7 @@ vi.mock('#lib/classLive.js', () => ({
 			goto: live.goto,
 			setMode: vi.fn(),
 			reload: live.reload,
+			putChat: live.putChat,
 			stop: live.stop
 		};
 	}
@@ -72,7 +74,8 @@ const api = vi.hoisted(() => ({
 	controlAttendance: vi.fn(),
 	fetchAttendanceRequests: vi.fn(),
 	decideAttendanceRequest: vi.fn(),
-	hideChat: vi.fn()
+	hideChat: vi.fn(),
+	postChat: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -81,11 +84,20 @@ vi.mock('#lib/api.js', async (original) => ({
 	endSession: api.endSession,
 	controlAttendance: api.controlAttendance,
 	hideChat: api.hideChat,
+	postChat: api.postChat,
 	fetchAttendanceRequests: api.fetchAttendanceRequests,
 	decideAttendanceRequest: api.decideAttendanceRequest
 }));
 
 import LivePage from './+page.svelte';
+
+// 채팅 입력 줄(T020)의 안내 자리(role="alert")는 늘 있다. 슬라이드·넘기기 오류는 그 밖의 알림이다
+const pageAlerts = () => screen.queryAllByRole('alert').filter((el) => !el.hasAttribute('data-chat-error'));
+const pageAlert = () => waitFor(() => {
+	const [only, ...rest] = pageAlerts();
+	if (!only || rest.length) throw new Error(`알림 ${pageAlerts().length}개`);
+	return only;
+});
 
 const CLASSROOM = { id: 7, name: '웹 프로그래밍', section_name: '월수반', status: 'active', student_count: 40, session_count: 3, created_at: 'x' } as const;
 const STATE: LiveState = {
@@ -145,6 +157,8 @@ beforeEach(() => {
 	live.goto.mockReset();
 	live.stop.mockReset();
 	live.reload.mockReset();
+	live.putChat.mockReset();
+	api.postChat.mockReset();
 	api.sendItem.mockReset();
 	api.endSession.mockReset();
 	nav.goto.mockClear();
@@ -263,7 +277,7 @@ describe('슬라이드, 다음 슬라이드, 노트 (AC13, AC16)', () => {
 	it('노트 파일과 빌드의 슬라이드 수가 다르면 알린다', async () => {
 		await open();
 		await slides(main(), { total: 5, position: { slide: 2, click: 0 }, clicksTotal: 3 });
-		const alert = await screen.findByRole('alert');
+		const alert = await pageAlert();
 		expect(alert.textContent).toContain('노트(4장)와 슬라이드(5장)의 수가 다릅니다.');
 		expect(alert.textContent).toContain('템플릿으로 다시 빌드해 올려 주세요.');
 	});
@@ -277,7 +291,7 @@ describe('슬라이드, 다음 슬라이드, 노트 (AC13, AC16)', () => {
 
 	it('묶음이 열리지 않으면 슬라이드를 열 수 없다고 알린다', async () => {
 		await open(snapshot({ state: { ...STATE, deck: { id: 9, slide_count: 4, available: false, public: false } } }));
-		expect(screen.getByRole('alert').textContent).toContain('슬라이드를 열 수 없습니다. 메시지·자료 보내기는 계속 쓸 수 있습니다.'); // 오류 동작 문구
+		expect((await pageAlert()).textContent).toContain('슬라이드를 열 수 없습니다. 메시지·자료 보내기는 계속 쓸 수 있습니다.'); // 오류 동작 문구
 		expect(screen.queryByTitle('현재 슬라이드')).toBeNull();
 	});
 });
@@ -416,7 +430,7 @@ describe('넘기기 (AC13, AC14, AC17)', () => {
 		live.goto.mockRejectedValue({ reason: 'out_of_range', message: '그 위치로 넘길 수 없습니다. 슬라이드 범위를 확인해 주세요.' });
 		await open();
 		await fireEvent.click(screen.getByRole('button', { name: '다음' }));
-		expect((await screen.findByRole('alert')).textContent).toContain('그 위치로 넘길 수 없습니다.');
+		expect((await pageAlert()).textContent).toContain('그 위치로 넘길 수 없습니다.');
 	});
 
 	it('키보드 →·Space는 다음, ←는 이전이다', async () => {
@@ -725,7 +739,7 @@ describe('연결 끊김 (C12)', () => {
 		await server(snapshot({ status: 'reconnecting' }));
 		await server(snapshot({ status: 'live' }));
 		expect(screen.queryByText('연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.')).toBeNull();
-		expect(screen.queryByRole('alert')).toBeNull();
+		expect(pageAlerts()).toEqual([]);
 	});
 
 	it('끊겨도 마지막 슬라이드는 그대로 둔다', async () => {
@@ -1029,6 +1043,44 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		await open(snapshot({ state: CHAT }));
 		await fireEvent.click(screen.getByRole('button', { name: '숨김: 조용한 구름, 첫 질문' }));
 		expect(api.hideChat).toHaveBeenCalledWith(7, 5, 1);
+	});
+
+	it('교수가 쓴 글은 이 강좌·이 회차로 보내고, 받은 글을 그 회차의 목록에 넣는다(AC14)', async () => {
+		const message = { id: 30, author: 'professor', body: '5분 쉬겠습니다', at: '2026-03-04T05:00:00Z' };
+		api.postChat.mockResolvedValue(message);
+		await open(snapshot({ state: CHAT }));
+		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '5분 쉬겠습니다' } });
+		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+		await act(() => Promise.resolve());
+		expect(api.postChat).toHaveBeenCalledWith(7, 5, { body: '5분 쉬겠습니다', client_key: expect.any(String) });
+		expect(live.putChat).toHaveBeenCalledWith(5, message);
+	});
+
+	it('응답이 오기 전에 회차가 바뀌면 보낸 글은 보낸 회차의 목록에 넣는다(새 회차에 섞이지 않게)', async () => {
+		let resolve!: (m: unknown) => void;
+		api.postChat.mockImplementation(() => new Promise((r) => (resolve = r)));
+		await open(snapshot({ state: CHAT }));
+		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '공지' } });
+		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+		await server(snapshot({ liveSessionId: 6, state: { ...CHAT, session: { ...CHAT.session, id: 6 } } }));
+		const message = { id: 31, author: 'professor', body: '공지', at: '2026-03-04T05:00:00Z' };
+		await act(() => resolve(message));
+		expect(live.putChat).toHaveBeenCalledWith(5, message);
+		expect(live.putChat).not.toHaveBeenCalledWith(6, expect.anything());
+	});
+
+	it('연결되어 있으면 채팅 보내기가 끊김 안내를 가리키지 않는다', async () => {
+		await open(snapshot({ state: CHAT }));
+		expect(screen.getByRole('button', { name: '보내기' }).getAttribute('aria-describedby') ?? '').not.toContain('offline-notice');
+		expect(screen.getByRole('textbox', { name: '채팅 입력' }).getAttribute('aria-describedby') ?? '').not.toContain('offline-notice');
+	});
+
+	it('연결이 끊긴 동안 채팅 보내기는 맨 위의 끊김 안내를 가리킨다', async () => {
+		await open(snapshot({ state: CHAT, status: 'reconnecting' }));
+		const send = screen.getByRole('button', { name: '보내기' });
+		expect(send.getAttribute('aria-disabled')).toBe('true');
+		expect(send.getAttribute('aria-describedby')).toContain('offline-notice');
+		expect(document.getElementById('offline-notice')).toBeTruthy();
 	});
 
 	it('모드 줄과 AC19 안내가 있다', async () => {

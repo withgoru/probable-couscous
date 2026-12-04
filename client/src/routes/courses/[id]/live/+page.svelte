@@ -456,7 +456,16 @@
 						</Tabs.List>
 						<!-- 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(학생 화면과 같다) -->
 						<Tabs.Content value="chat" tabindex={-1}>
-							<ProfessorChat {chat} active={sideTab === 'chat'} classroomId={data.classroom.id} sessionId={liveState.session.id} clockSync={chatClock} />
+							<ProfessorChat
+								{chat}
+								active={sideTab === 'chat'}
+								classroomId={data.classroom.id}
+								sessionId={liveState.session.id}
+								{offline}
+								offlineNotice="offline-notice"
+								onPosted={(message, sent) => classLive?.putChat(sent, message)}
+								clockSync={chatClock}
+							/>
 						</Tabs.Content>
 						<!-- 보내기 칸의 첫 칸(글)이 Tab으로 닿으므로 이 패널도 Tab 정지점이 아니다 -->
 						<Tabs.Content value="send" tabindex={-1}>
