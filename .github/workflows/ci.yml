@@ -76,10 +76,14 @@ jobs:
           npm run build
 
   # 학생 입장 E2E(Playwright, T033). 빌드한 클라이언트를 E2E 전용 서버(client/e2e/server.py)가 내려준다.
-  # 실제 60초 간격을 기다리는 테스트가 있어 1분 남짓 걸린다. 필수 체크로 둘지는 브랜치 보호 규칙에서 정한다.
+  # 테스트는 4분 남짓 걸린다. 필수 체크로 둘지는 브랜치 보호 규칙에서 정한다.
+  # Playwright가 쓰는 시스템 패키지(apt, 약 35MB)는 Ubuntu 미러가 느린 날 내려받기에 10~20분이 걸렸다.
+  # 받은 .deb와 브라우저를 캐시에 두고 다음 실행부터 꺼내 쓴다. 단계를 나눠 어디가 느린지 바로 보이게 한다.
   e2e:
     name: e2e
     runs-on: ubuntu-latest
+    env:
+      APT_ARCHIVES: /home/runner/apt-archives
     steps:
       - uses: actions/checkout@v7
       - id: detect
@@ -90,6 +94,7 @@ jobs:
         with:
           python-version: "3.12"
       - if: steps.detect.outputs.exists == 'true'
+        name: 서버 의존성 설치
         working-directory: server
         run: pip install -c constraints.txt -e ".[dev]"
       - if: steps.detect.outputs.exists == 'true'
@@ -99,13 +104,56 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - if: steps.detect.outputs.exists == 'true'
+        name: 클라이언트 의존성 설치
+        working-directory: client
+        run: npm ci
+      - if: steps.detect.outputs.exists == 'true'
+        id: playwright
+        name: Playwright 버전과 러너 이미지 확인
+        working-directory: client
+        run: |
+          echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "image-version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      # 캐시 이름: 러너 이미지와 그 버전, Playwright 버전. 이미지가 주마다 바뀌면 지난 캐시를 꺼내(restore-keys)
+      # 바뀐 패키지만 받고 새 이름으로 저장한다
+      - if: steps.detect.outputs.exists == 'true'
+        name: 시스템 패키지(apt) 캐시
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.APT_ARCHIVES }}
+          key: apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.image-version }}-playwright-${{ steps.playwright.outputs.version }}
+          restore-keys: |
+            apt-${{ steps.playwright.outputs.image }}-
+      - if: steps.detect.outputs.exists == 'true'
+        name: 브라우저 캐시
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: browsers-${{ steps.playwright.outputs.image }}-playwright-${{ steps.playwright.outputs.version }}
+      # apt가 캐시 폴더의 .deb를 쓰고(있으면 내려받지 않는다), 새로 받은 것도 그 폴더에 남긴다.
+      # 끝나면 캐시가 저장될 수 있게 임시 폴더를 지우고 소유자를 러너로 돌린다(apt는 root로 쓴다)
+      - if: steps.detect.outputs.exists == 'true'
+        name: 시스템 패키지 설치
+        working-directory: client
+        run: |
+          sudo mkdir -p "$APT_ARCHIVES/partial"
+          printf 'Dir::Cache::Archives "%s";\nAPT::Keep-Downloaded-Packages "true";\nAPT::Sandbox::User "root";\n' "$APT_ARCHIVES" | sudo tee /etc/apt/apt.conf.d/90playwright-cache > /dev/null
+          echo "캐시에 있는 패키지: $(ls "$APT_ARCHIVES"/*.deb 2>/dev/null | wc -l)개"
+          npx playwright install-deps chromium
+          sudo apt-get autoclean -qq  # 이미지가 바뀌어 더 쓰지 않는 옛 버전은 캐시에서 뺀다
+          sudo rm -rf "$APT_ARCHIVES/partial" "$APT_ARCHIVES/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$APT_ARCHIVES"
+      - if: steps.detect.outputs.exists == 'true'
+        name: 브라우저 설치
+        working-directory: client
+        run: npx playwright install chromium
+      - if: steps.detect.outputs.exists == 'true'
+        name: E2E 테스트
         working-directory: client
         env:
           E2E_PYTHON: python
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          npm run test:e2e
+        run: npm run test:e2e
 
   # constitution의 필수 회귀 테스트만 따로 돌린다. 이 작업은 항상 필수 체크로 둔다.
   constitution-tests:
