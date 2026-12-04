@@ -17,6 +17,7 @@
 	import RosterSection from '#lib/components/RosterSection.svelte';
 	import ClassStart from '#lib/components/ClassStart.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
+	import ChatStartModeSettings from '#lib/components/ChatStartModeSettings.svelte';
 	import AttendanceTable from '#lib/components/AttendanceTable.svelte';
 	import AttendanceDownload from '#lib/components/AttendanceDownload.svelte';
 	import DeckSection from '#lib/components/DeckSection.svelte';
@@ -164,9 +165,12 @@
 			<JoinRequestsSection classroomId={data.classroom.id} {requests} loadError={requestsError} {onDecided} />
 			<PendingAuthSection items={pending} {now} loadError={pendingError} />
 		</div>
-		<!-- 강좌 설정: 출석 받는 시간(003 AC1). 강좌가 바뀌면 새로 시작한다 -->
+		<!-- 강좌 설정: 출석 받는 시간(003 AC1)과 그 옆의 채팅 시작 모드(004 AC11). 강좌가 바뀌면 새로 시작한다 -->
 		{#key data.classroom.id}
-			<AttendanceSettings classroomId={data.classroom.id} minutes={data.classroom.attendance_minutes} archived={data.classroom.status === 'archived'} />
+			<div class="grid gap-4 lg:grid-cols-2">
+				<AttendanceSettings classroomId={data.classroom.id} minutes={data.classroom.attendance_minutes} archived={data.classroom.status === 'archived'} />
+				<ChatStartModeSettings classroomId={data.classroom.id} readOnly={data.classroom.chat_start_read_only} archived={data.classroom.status === 'archived'} />
+			</div>
 		{/key}
 		<!-- 강좌 전체 출석부 CSV(003 AC24). 회차와 상관없이 강좌 설정 옆에 둔다 -->
 		<AttendanceDownload classroomId={data.classroom.id} />

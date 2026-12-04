@@ -41,7 +41,10 @@ import { beforeEach } from 'vitest';
 import { load } from './+page';
 import AdminPage from './+page.svelte';
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals(); // fetch 스텁이 실패한 테스트에서 다음 테스트로 남지 않게 한다(리뷰)
+});
 
 const reply = (status: number, body: unknown) => () =>
 	Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -393,7 +396,6 @@ describe('출석 받는 시간 (003 AC1, T023)', () => {
 		await waitFor(() =>
 			expect(fetch).toHaveBeenCalledWith('/api/classrooms/7/attendance-settings', expect.objectContaining({ method: 'PUT' }))
 		);
-		vi.unstubAllGlobals();
 	});
 
 	it('관리 페이지에 강좌의 출석 받는 시간 선택이 있다', () => {
@@ -401,6 +403,45 @@ describe('출석 받는 시간 (003 AC1, T023)', () => {
 		const group = screen.getByRole('radiogroup', { name: '출석 받는 시간' });
 		expect((screen.getByRole('radio', { name: '15분' }) as HTMLInputElement).checked).toBe(true);
 		expect(group.closest('section')).not.toBeNull();
+	});
+});
+
+describe('채팅 시작 모드 (004 AC11, T023)', () => {
+	const page = (classroom: Omit<typeof MINE, 'status'> & { status: 'active' | 'archived'; chat_start_read_only?: boolean }) => ({
+		params: { id: '7' },
+		data: { me: null, classroom, roster: ROSTER, invite: INVITE, sessions: SESSIONS, notice: null }
+	});
+	const section = (name: string) => screen.getByRole('radiogroup', { name }).closest('section');
+
+	it('출석 받는 시간 옆에 있고, 값이 없으면 자유다', () => {
+		render(AdminPage, page(MINE));
+		expect((screen.getByRole('radio', { name: '자유' }) as HTMLInputElement).checked).toBe(true);
+		expect(section('채팅 시작 모드')?.previousElementSibling).toBe(section('출석 받는 시간'));
+		const wrap = section('채팅 시작 모드')?.parentElement;
+		expect(wrap?.className).toContain('grid'); // 넓은 화면에서는 두 카드가 나란히, 좁으면 한 열로
+		expect(wrap?.className).toContain('lg:grid-cols-2');
+	});
+
+	it('강좌의 값을 보이고, 고르면 이 강좌로 저장한다', async () => {
+		const fetch = vi.fn(async () => new Response(JSON.stringify({ chat_start_read_only: false }), { status: 200 }));
+		vi.stubGlobal('fetch', fetch);
+		render(AdminPage, page({ ...MINE, chat_start_read_only: true }));
+		expect((screen.getByRole('radio', { name: '읽기 전용' }) as HTMLInputElement).checked).toBe(true);
+		await fireEvent.click(screen.getByRole('radio', { name: '자유' }));
+		await waitFor(() =>
+			expect(fetch).toHaveBeenCalledWith(
+				'/api/classrooms/7/chat-start-mode',
+				expect.objectContaining({ method: 'PUT', body: JSON.stringify({ read_only: false }) })
+			)
+		);
+		expect(await screen.findByText('저장했습니다.')).toBeTruthy();
+	});
+
+	it('보관된 강좌도 고를 수 있다', () => {
+		render(AdminPage, page({ ...MINE, status: 'archived' }));
+		const radio = screen.getByRole('radio', { name: '읽기 전용' }) as HTMLInputElement;
+		expect(radio.disabled).toBe(false);
+		expect(section('채팅 시작 모드')?.textContent).toContain('새 학기로 복제하면 이 값을 가져갑니다.');
 	});
 });
 
