@@ -268,7 +268,7 @@ describe('슬라이드, 다음 슬라이드, 노트 (AC13, AC16)', () => {
 
 	it('묶음이 없으면 슬라이드 대신 안내가 보이고 넘기기 버튼이 없다', async () => {
 		await open(snapshot({ state: { ...STATE, deck: null } }));
-		expect(screen.getByText('올린 슬라이드가 없습니다. 메시지·자료 보내기만 쓸 수 있습니다.')).toBeTruthy();
+		expect(screen.getByText('올린 슬라이드가 없습니다. 채팅과 메시지·자료 보내기만 쓸 수 있습니다.')).toBeTruthy();
 		expect(screen.queryByTitle('현재 슬라이드')).toBeNull();
 		expect(screen.queryByRole('button', { name: '다음' })).toBeNull();
 	});

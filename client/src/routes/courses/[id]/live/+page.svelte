@@ -368,7 +368,7 @@
 			<section class="flex flex-col gap-4" aria-label="슬라이드">
 				{#if !deck}
 					<p class="rounded-md bg-foreground p-6 text-background">
-						올린 슬라이드가 없습니다. 메시지·자료 보내기만 쓸 수 있습니다.
+						올린 슬라이드가 없습니다. 채팅과 메시지·자료 보내기만 쓸 수 있습니다.
 					</p>
 					{@render presenceLine()}
 				{:else if !deck.available}
