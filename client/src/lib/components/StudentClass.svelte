@@ -718,7 +718,7 @@
 						sessionId={chatSession}
 						{offline}
 						offlineNotice="class-offline"
-						onPosted={(message) => classLive?.putChat(chatSession, message)}
+						onPosted={(message, sent) => classLive?.putChat(sent, message)}
 						onRefused={() => classLive?.reload()}
 						clockSync={chatClock}
 					/>

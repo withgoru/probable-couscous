@@ -25,7 +25,8 @@
 		offline?: boolean;
 		/** 입력과 보내기가 막힌 이유(읽기 전용·연결 끊김 안내)의 id들. 화면 낭독기가 이어 읽는다 */
 		describedBy?: string;
-		onPosted?: (message: ChatMessage) => void;
+		/** 보낸 글(응답)과 보낸 회차. 회차는 누를 때 잡는다(응답이 회차가 바뀐 뒤에 와도 보낸 회차의 목록에 넣게) */
+		onPosted?: (message: ChatMessage, sessionId: number) => void;
 		/** 서버의 거절(4xx)을 부모가 따로 다루면 true를 돌려준다. 그러면 입력 줄 아래에 안내를 보이지 않는다 */
 		onRefused?: (error: ApiError) => boolean;
 	} = $props();
@@ -78,14 +79,15 @@
 			return;
 		}
 		const body = text;
+		const sentSession = sessionId;
 		clientKey ||= newKey();
 		sending = true;
+		let message: ChatMessage;
 		try {
-			const message = await postChat(classroomId, sessionId, { body, client_key: clientKey });
+			message = await postChat(classroomId, sentSession, { body, client_key: clientKey });
 			clientKey = '';
 			if (text === body) text = '';
 			error = '';
-			onPosted(message);
 		} catch (e) {
 			// 연결이 끊겼거나 프록시가 5xx로 답했으면 서버가 글을 기록했는지 모른다. 같은 번호로 다시 보내게 둔다(오류 표)
 			if (!(e instanceof ApiError) || e.status >= 500) {
@@ -99,9 +101,12 @@
 				invalid = e.status === 422;
 				await showError(e.message);
 			}
+			return;
 		} finally {
 			sending = false;
 		}
+		// 보낸 뒤의 일(목록에 넣기)은 try 밖이다. 여기서 난 오류가 "보내지 못했습니다"로 보이지 않게(리뷰)
+		onPosted(message, sentSession);
 	}
 </script>
 
@@ -132,7 +137,7 @@
 		</button>
 	</div>
 	<div class="flex items-start justify-between gap-3 text-xs">
-		<p id="{uid}-error" role="alert" class="font-medium text-destructive-strong">{error}</p>
+		<p id="{uid}-error" data-chat-error role="alert" class="font-medium text-destructive-strong">{error}</p>
 		<!-- 쓴 글자 수/최대(사용자 결정 2026-12-03). 넘치면 파괴색. "12/200"은 낭독이 어색해 말로 된 글을 따로 둔다 -->
 		<p id="{uid}-count" data-count class="shrink-0 tabular-nums {left < 0 ? 'font-medium text-destructive-strong' : 'text-muted-foreground'}">
 			<span aria-hidden="true">{length}/{CHAT_MAX}</span><span class="sr-only">{CHAT_MAX}자 중 {length}자</span>

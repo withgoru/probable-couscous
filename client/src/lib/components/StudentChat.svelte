@@ -34,7 +34,7 @@
 		/** 끝난 회차 다시 보기: 읽기만 하는 목록(AC8). */
 		replay?: boolean;
 		offline?: boolean;
-		onPosted?: (message: ChatMessage) => void;
+		onPosted?: (message: ChatMessage, sessionId: number) => void;
 		/** 읽기 전용으로 거절됐다. 부모가 수업 상태를 다시 받는다(바뀜 알림이 응답보다 먼저 와 엇갈렸을 수 있다) */
 		onRefused?: () => void;
 		/** 서버 시각과의 차이. 출석 창 등으로 이 컴포넌트가 다시 그려져도 처음 잰 값을 쓰도록 부모가 들고 있다 */

@@ -544,17 +544,17 @@ describe('입력 줄 (AC14)', () => {
 		await press();
 		expect(api.postChat).toHaveBeenCalledWith(7, 3, { body: '5분 쉬겠습니다', client_key: expect.any(String) });
 		expect(keyOf(0).length).toBeGreaterThan(0);
-		expect(onPosted).toHaveBeenCalledWith(message);
+		expect(onPosted).toHaveBeenCalledWith(message, 3);
 		expect(input().value).toBe('');
 		expect(alert()).toEqual([]);
 	});
 
-	it('보낸 글은 "교수"로 바로 붙고 공개 대기 표시가 없다', async () => {
+	it('보낸 글이 목록에 들어오면 "교수"로 그리고 공개 대기 표시가 없다(공개 시각 값이 와도)', async () => {
 		api.postChat.mockResolvedValue(mine(9, '공지'));
 		const { rerender } = setup(chat([student(1, '질문')]));
 		await type('공지');
 		await press();
-		await rerender(chat([student(1, '질문'), mine(9, '공지')]));
+		await rerender(chat([student(1, '질문'), { ...mine(9, '공지'), pending_until: iso(NOW + 5_000) }]));
 		const row = rows()[1];
 		expect(row.getAttribute('data-kind')).toBe('professor');
 		expect(row.textContent).toContain('교수');
@@ -601,7 +601,7 @@ describe('입력 줄 (AC14)', () => {
 		expect(api.postChat).toHaveBeenCalledTimes(1);
 	});
 
-	it('속도 제한이 없다: 바로 이어 보내도 막지 않고 기다리라는 안내가 없다', async () => {
+	it('바로 이어 보내도 입력 줄이 막지 않는다(속도 제한은 서버가 교수에게 걸지 않는다, test_chat_post)', async () => {
 		api.postChat.mockResolvedValueOnce(mine(9, '하나')).mockResolvedValueOnce(mine(10, '둘'));
 		setup(chat([]));
 		await type('하나');
@@ -646,6 +646,7 @@ describe('입력 줄 (AC14)', () => {
 		expect(onPosted).not.toHaveBeenCalled();
 		await press();
 		expect(keyOf(1)).toBe(keyOf(0));
+		expect(onPosted).toHaveBeenCalledWith(mine(9, '다시'), 3);
 		expect(input().value).toBe('');
 		expect(alert()).toEqual([]);
 	});
@@ -686,4 +687,20 @@ describe('입력 줄 (AC14)', () => {
 		await press();
 		expect(api.postChat).toHaveBeenCalledTimes(1);
 	});
+});
+
+describe('입력 줄: 보낸 회차 (리뷰)', () => {
+	it('응답이 오기 전에 회차가 바뀌어도 보낸 회차로 넘긴다', async () => {
+		let resolve!: (m: ChatMessage) => void;
+		api.postChat.mockImplementation(() => new Promise((r) => (resolve = r)));
+		const onPosted = vi.fn();
+		const props = { chat: chat([]), active: true, classroomId: 7, sessionId: 3, onPosted };
+		const view = render(ProfessorChat, props);
+		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '공지' } });
+		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+		await view.rerender({ ...props, sessionId: 4 });
+		await act(() => resolve({ id: 9, author: 'professor', body: '공지', at: iso(NOW) }));
+		expect(onPosted).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }), 3);
+	});
+
 });

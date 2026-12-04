@@ -33,8 +33,8 @@
 		offline?: boolean;
 		/** 연결 끊김 안내(수업 화면 맨 위)의 id. 막힌 보내기가 그 안내를 설명으로 가리킨다 */
 		offlineNotice?: string;
-		/** 보낸 글(응답). 목록에 넣는 일은 부모가 classLive.putChat으로 한다 */
-		onPosted?: (message: ChatMessage) => void;
+		/** 보낸 글(응답)과 보낸 회차. 목록에 넣는 일은 부모가 classLive.putChat으로 한다 */
+		onPosted?: (message: ChatMessage, sessionId: number) => void;
 		/** 서버 시각과의 차이. 다시 그려져도 처음 잰 값을 쓰도록 부모가 들고 있다(StudentChat과 같다). */
 		clockSync?: { serverNow: string | null; offset: number };
 	} = $props();
