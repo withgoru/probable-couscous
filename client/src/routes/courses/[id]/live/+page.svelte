@@ -64,6 +64,7 @@
 	let sideTab = $state<'chat' | 'send'>('chat');
 	// 공개 대기 남은 초가 쓰는 서버 시각 차이. 화면이 다시 그려져도 처음 잰 값을 쓴다
 	const chatClock: { serverNow: string | null; offset: number } = { serverNow: null, offset: 0 };
+	let switchProblem = $state<{ title: string; hint?: string } | null>(null);
 	// 기다리는 동안은 흐리게만 하고(초점을 잃지 않게) 처음과 끝에서만 누를 수 없게 한다
 	const busy = $derived(moving || !settled || offline);
 	const atStart = $derived(settled && !prev);
@@ -316,7 +317,15 @@
 			{#if liveState?.session.status === 'live'}
 				<!-- 채팅 읽기 전용(AC9)·프로젝터에 채팅 표시(AC20). 회차가 바뀌면 바꾸던 값과 안내를 새로 시작한다 -->
 				{#key liveState.session.id}
-					<ChatSwitches classroomId={data.classroom.id} sessionId={liveState.session.id} {chat} {offline} offlineNotice="offline-notice" />
+					<ChatSwitches
+						classroomId={data.classroom.id}
+						sessionId={liveState.session.id}
+						{chat}
+						version={liveState.session.version}
+						{offline}
+						offlineNotice="offline-notice"
+						onProblem={(p) => (switchProblem = p)}
+					/>
 				{/key}
 			{/if}
 			<button type="button" class="btn btn-outline" onclick={openProjector}>
@@ -359,6 +368,8 @@
 					</div>
 				{/if}
 			</div>
+			<!-- 채팅 스위치를 바꾸지 못한 이유(T021). 위쪽 줄 안에 두면 버튼들이 밀리므로 여기에 보인다 -->
+			{#if switchProblem}<ErrorNotice title={switchProblem.title} hint={switchProblem.hint} />{/if}
 			{#if liveState.attendance}
 				<!-- 수기 출석 요청 N과 승인·거절(003 AC18, AC19). 회차가 바뀌면 펼친 목록을 새로 시작한다 -->
 				{#key liveState.session.id}

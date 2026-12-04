@@ -1107,6 +1107,21 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		expect((document.querySelector('[data-chat-mode]') as HTMLElement).textContent).toContain('읽기 전용');
 	});
 
+	it('스위치를 바꾸지 못하면 위쪽 줄 밖에 이유를 보이고, 회차가 바뀌면 안내와 바꾸던 값을 새로 시작한다', async () => {
+		api.saveChatSettings.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockReturnValue(new Promise(() => {}));
+		await open(snapshot({ state: CHAT }));
+		await fireEvent.click(screen.getByRole('switch', { name: '채팅 읽기 전용' }));
+		await act(() => Promise.resolve());
+		const notice = await pageAlert();
+		expect(notice.textContent).toContain('읽기 전용을 바꾸지 못했습니다.');
+		expect(screen.getByRole('banner').contains(notice)).toBe(false);
+		await fireEvent.click(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' })); // 응답이 오지 않는다
+		expect(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' }).getAttribute('aria-checked')).toBe('true');
+		await server(snapshot({ liveSessionId: 6, state: { ...CHAT, session: { ...CHAT.session, id: 6 } } }));
+		expect(pageAlerts()).toEqual([]);
+		expect(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' }).getAttribute('aria-checked')).toBe('false');
+	});
+
 	it('끝난 수업에는 채팅 스위치가 없다', async () => {
 		await open(snapshot({ state: { ...CHAT, session: { ...CHAT.session, status: 'ended' } }, liveSessionId: null }));
 		expect(screen.queryByRole('switch', { name: '채팅 읽기 전용' })).toBeNull();
