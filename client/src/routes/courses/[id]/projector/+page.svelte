@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import ProjectorChat from '#lib/components/ProjectorChat.svelte';
 	import ProjectorCodeCard from '#lib/components/ProjectorCodeCard.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { connectDeck } from '#lib/deckBridge.js';
@@ -10,7 +11,9 @@
 	// 프로젝터 화면(002 AC19~AC22). 학생 모두가 보는 화면이라 슬라이드만 16:9로 화면 가득 보인다.
 	// 교수의 위치를 따라오기만 하고 직접 넘길 수 없다. 메뉴바는 레이아웃이 그리지 않는다.
 	// 슬라이드 왼쪽 위에는 아무것도 얹지 않는다(슬라이드의 중요한 정보가 있다, screens.md). 오른쪽 사이드바(400px)는
-	// 출석을 받는 동안만 있고 출석코드 카드가 있다(003 AC8, AC9). 그동안 슬라이드는 남은 자리에 16:9로 맞춘다(T014 결정)
+	// 출석을 받는 동안 출석코드 카드가 있다(003 AC8, AC9). 교수가 "프로젝터에 채팅 표시"를 켜면 그 아래(카드가 없으면 전체)에
+	// 채팅이 있다(004 AC20~AC22). 둘 다 없으면 사이드바가 없다. 그동안 슬라이드는 남은 자리에 16:9로 맞춘다(T014 결정).
+	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(AC22)
 	let { data }: PageProps = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
@@ -35,6 +38,7 @@
 	const heading = $derived(liveState ? `${liveState.session.title} · 프로젝터` : '프로젝터');
 	const ended = $derived(liveState ? liveState.session.status !== 'live' : hadClass);
 	const showButton = $derived(!fullscreen && (!idle || buttonFocused));
+	const chat = $derived(liveState?.chat?.on_projector ? liveState.chat : null);
 
 	$effect(() => {
 		if (liveState?.session.status === 'live') hadClass = true;
@@ -111,7 +115,7 @@
 		<a href="/courses" class="btn btn-outline self-start">내 강좌로 돌아가기</a>
 	</main>
 {:else}
-	<!-- 어두운 면 위에 16:9 상자를 남은 자리에 맞춰 놓는다(남는 곳은 검은 띠). 출석을 받는 동안 오른쪽에 사이드바 -->
+	<!-- 어두운 면 위에 16:9 상자를 남은 자리에 맞춰 놓는다(남는 곳은 검은 띠). 출석을 받거나 채팅을 보이는 동안 오른쪽에 사이드바 -->
 	<main class="relative flex h-dvh w-full overflow-hidden bg-foreground text-background">
 		<div data-stage class="flex min-w-0 flex-1 items-center justify-center [container-type:size]">
 			<!-- 화면 낭독기용 제목. 슬라이드 위에 아무것도 얹지 않도록 보이지 않게 둔다 -->
@@ -145,9 +149,9 @@
 		{#if liveState && !ended && data.classroom}
 			<aside
 				data-attendance-sidebar
-				aria-label="출석"
+				aria-label={cardVisible && chat ? '출석과 채팅' : chat ? '채팅' : '출석'}
 				class="flex w-[400px] flex-none flex-col gap-4 border-l border-white/10 p-6"
-				hidden={!cardVisible}
+				hidden={!cardVisible && !chat}
 			>
 				<ProjectorCodeCard
 					classroomId={data.classroom.id}
@@ -157,6 +161,7 @@
 					onClosed={() => classLive?.reload()}
 					onVisibleChange={(v) => (cardVisible = v)}
 				/>
+				{#if chat}<ProjectorChat {chat} />{/if}
 			</aside>
 		{/if}
 
