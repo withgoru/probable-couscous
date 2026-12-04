@@ -9,7 +9,10 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import ProfessorChat from '#lib/components/ProfessorChat.svelte';
 	import SendPanel from '#lib/components/SendPanel.svelte';
+	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import type { LiveChat } from '#lib/chat.js';
 	import { connectDeck, type DeckBridge, type DeckSnapshot, type Position } from '#lib/deckBridge.js';
 	import { nextPosition, prevPosition } from '#lib/slides.js';
 	import type { PageProps } from './$types';
@@ -52,6 +55,14 @@
 	const prev = $derived(current ? prevPosition(current, seenClicks) : null);
 	// 연결이 끊기면 넘겨도 반영되지 않으니 흐린다(누른 척하지 않는다, 오류 동작 "교수 연결이 끊김")
 	const offline = $derived(snapshot?.status === 'reconnecting');
+	// 오른쪽 카드의 탭(004 AC12). 채팅 정보가 없는 상태(이전 서버)면 빈 목록이다
+	const NO_CHAT: LiveChat = { read_only: false, on_projector: false, messages: [] };
+	const chat = $derived(liveState?.chat ?? NO_CHAT);
+	// 탭 이름의 N: 이 회차의 글 수(공개 대기와 숨긴 글을 포함, 채팅 탭 목록과 같은 기준)
+	const chatCount = $derived(chat.messages.filter((m) => typeof m.body === 'string').length);
+	let sideTab = $state<'chat' | 'send'>('chat');
+	// 공개 대기 남은 초가 쓰는 서버 시각 차이. 화면이 다시 그려져도 처음 잰 값을 쓴다
+	const chatClock: { serverNow: string | null; offset: number } = { serverNow: null, offset: 0 };
 	// 기다리는 동안은 흐리게만 하고(초점을 잃지 않게) 처음과 끝에서만 누를 수 없게 한다
 	const busy = $derived(moving || !settled || offline);
 	const atStart = $derived(settled && !prev);
@@ -102,7 +113,45 @@
 		return !!el?.closest?.('button, a[href], summary, [role="button"], [role="link"]');
 	}
 
+	/** ←·→를 제 동작으로 쓰는 요소(탭, 라디오, 슬라이더, 메뉴 등). 여기서 화살표는 그 요소 안에서 옮기는 것이다(004 AC12 탭). */
+	function arrowWidget(target: EventTarget | null): boolean {
+		const el = target as HTMLElement | null;
+		return !!el?.closest?.(
+			'[role="tablist"], [role="tab"], [role="radiogroup"], [role="radio"], [role="slider"], [role="listbox"], [role="menu"], [role="menubar"], [role="tree"], [role="grid"]'
+		);
+	}
+
+	// 마우스(포인터)로 누른 탭. 초점은 남지만 키보드로 온 것이 아니므로 여기서 오는 ←·→는 발표용 리모컨으로 본다.
+	// (:focus-visible은 키를 누르는 순간 참이 되어 쓸 수 없다.) Tab으로 초점을 옮기면 잊는다
+	let pointerTab: Element | null = null;
+	function onPointerCapture(event: PointerEvent) {
+		pointerTab = (event.target as Element | null)?.closest?.('[role="tab"]') ?? null;
+	}
+	// 탭은 화살표를 버튼 자체에서 받으므로(bits-ui) 창에 닿기 전, 잡는 단계에서 가로챈다: 마우스로 누른 탭에 초점이 남은 채
+	// 리모컨이 →를 보내면 탭을 바꾸지 않고 슬라이드를 넘긴다(리뷰). 키보드로 탭에 온 경우는 탭 안에서 옮긴다
+	function onKeyCapture(event: KeyboardEvent) {
+		if (event.key === 'Tab') pointerTab = null;
+		const onTab = (event.target as Element | null)?.closest?.('[role="tab"]');
+		if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && onTab && onTab === pointerTab) {
+			event.stopPropagation();
+			slideKey(event);
+		}
+	}
+	$effect(() => {
+		window.addEventListener('pointerdown', onPointerCapture, true);
+		window.addEventListener('keydown', onKeyCapture, true);
+		return () => {
+			window.removeEventListener('pointerdown', onPointerCapture, true);
+			window.removeEventListener('keydown', onKeyCapture, true);
+		};
+	});
+
 	function onKey(event: KeyboardEvent) {
+		if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && arrowWidget(event.target)) return;
+		slideKey(event);
+	}
+
+	function slideKey(event: KeyboardEvent) {
 		// 확인 창이 열린 동안에는 넘기지 않는다(발표용 리모컨은 화살표 키를 보낸다)
 		if (endingSessionId !== null || attendanceDialog) return;
 		if (!showSlides || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
@@ -314,12 +363,12 @@
 					/>
 				{/key}
 			{/if}
-			<!-- 왼쪽은 슬라이드, 오른쪽은 메시지·자료 보내기(AC13, AC31, 목업 Main) -->
+			<!-- 왼쪽은 슬라이드, 오른쪽은 '채팅 N / 메시지·자료 보내기' 탭 카드(002 AC13, AC31, 004 AC12, 목업 Main) -->
 			<div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
 			<section class="flex flex-col gap-4" aria-label="슬라이드">
 				{#if !deck}
 					<p class="rounded-md bg-foreground p-6 text-background">
-						올린 슬라이드가 없습니다. 메시지·자료 보내기만 쓸 수 있습니다.
+						올린 슬라이드가 없습니다. 채팅과 메시지·자료 보내기만 쓸 수 있습니다.
 					</p>
 					{@render presenceLine()}
 				{:else if !deck.available}
@@ -393,16 +442,36 @@
 					</div>
 				{/if}
 			</section>
-			<!-- 회차가 바뀌면 보내기 칸(쓰던 글, 열쇠, 방금 보낸 항목)을 새로 시작한다 -->
-			{#key liveState.session.id}
-				<SendPanel
-					classroomId={data.classroom.id}
-					sessionId={liveState.session.id}
-					items={liveState.items}
-					{offline}
-					onChanged={() => classLive?.reload()}
-				/>
-			{/key}
+			<!-- 밑줄 탭(처음은 채팅). 두 패널 모두 그려 둔다(bits-ui는 닫힌 패널을 hidden으로 둔다): 보내기 칸에 쓰던 글이
+			     탭을 오가도 남는다. 회차가 바뀌면 탭과 두 패널(채팅 스크롤, 보내기 칸의 쓰던 글·열쇠·방금 보낸 항목)을 새로 시작한다
+			     (학생 화면과 같다) -->
+			<section class="card pt-2" aria-label="채팅과 보내기">
+				{#key liveState.session.id}
+					<Tabs.Root bind:value={sideTab} class="card-content gap-3">
+						<Tabs.List class="w-full">
+							<Tabs.Trigger value="chat" class="flex-1">
+								<Icon name="chat-bubble" class="size-4" />채팅 <span class="tabular-nums">{chatCount}</span>
+							</Tabs.Trigger>
+							<Tabs.Trigger value="send" class="flex-1"><Icon name="send" class="size-4" />메시지·자료 보내기</Tabs.Trigger>
+						</Tabs.List>
+						<!-- 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(학생 화면과 같다) -->
+						<Tabs.Content value="chat" tabindex={-1}>
+							<ProfessorChat {chat} active={sideTab === 'chat'} clockSync={chatClock} />
+						</Tabs.Content>
+						<!-- 보내기 칸의 첫 칸(글)이 Tab으로 닿으므로 이 패널도 Tab 정지점이 아니다 -->
+						<Tabs.Content value="send" tabindex={-1}>
+							<SendPanel
+								classroomId={data.classroom.id}
+								sessionId={liveState.session.id}
+								items={liveState.items}
+								{offline}
+								onChanged={() => classLive?.reload()}
+								embedded
+							/>
+						</Tabs.Content>
+					</Tabs.Root>
+				{/key}
+			</section>
 			</div>
 		{/if}
 	</main>

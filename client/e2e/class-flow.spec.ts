@@ -7,6 +7,7 @@ import {
   classroomWith,
   lastCode,
   openMaterials,
+  openSendTab,
   requestCode,
   skipAttendance,
   student,
@@ -219,7 +220,8 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
     ).toBeVisible();
 
     // 보내기와 거두기(AC31, AC33, AC35)
-    const panel = teacher.getByRole("region", { name: "메시지·자료 보내기" });
+    await openSendTab(teacher);
+    const panel = teacher.getByRole("tabpanel", { name: "메시지·자료 보내기" });
     await panel.getByLabel("글").fill("실습 1 안내");
     await panel.getByRole("button", { name: "학생에게 보내기" }).click();
     await panel.getByLabel("글").fill("잘못 보낸 글");

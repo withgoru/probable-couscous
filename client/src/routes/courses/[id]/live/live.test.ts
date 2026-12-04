@@ -130,6 +130,13 @@ async function open(s: ClassSnapshot = snapshot()) {
 	if (s.state?.deck && main()) await slides(main(), { position: { ...s.state.current }, clicksTotal: 3 });
 }
 
+// 오른쪽 카드는 '채팅 N / 메시지·자료 보내기' 탭이고 처음은 채팅이다(004 AC12). 보내기 칸을 쓰려면 탭을 연다
+const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
+async function openSend() {
+	await fireEvent.mouseDown(tab('메시지·자료 보내기'));
+	await fireEvent.click(tab('메시지·자료 보내기'));
+}
+
 beforeEach(() => {
 	decks.all = [];
 	live.listener = null;
@@ -261,7 +268,7 @@ describe('슬라이드, 다음 슬라이드, 노트 (AC13, AC16)', () => {
 
 	it('묶음이 없으면 슬라이드 대신 안내가 보이고 넘기기 버튼이 없다', async () => {
 		await open(snapshot({ state: { ...STATE, deck: null } }));
-		expect(screen.getByText('올린 슬라이드가 없습니다. 메시지·자료 보내기만 쓸 수 있습니다.')).toBeTruthy();
+		expect(screen.getByText('올린 슬라이드가 없습니다. 채팅과 메시지·자료 보내기만 쓸 수 있습니다.')).toBeTruthy();
 		expect(screen.queryByTitle('현재 슬라이드')).toBeNull();
 		expect(screen.queryByRole('button', { name: '다음' })).toBeNull();
 	});
@@ -467,6 +474,7 @@ describe('넘기기 (AC13, AC14, AC17)', () => {
 describe('메시지·자료 보내기 탭 (AC31, C12)', () => {
 	it('회차가 바뀌면 보내기 칸을 새로 시작한다', async () => {
 		await open();
+		await openSend();
 		await fireEvent.input(screen.getByLabelText('글'), { target: { value: '1회차에 쓰던 글' } });
 		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, id: 6 } } }));
 		expect((screen.getByLabelText('글') as HTMLTextAreaElement).value).toBe('');
@@ -474,21 +482,25 @@ describe('메시지·자료 보내기 탭 (AC31, C12)', () => {
 
 	it('오른쪽에 보내기 칸과 이 회차의 보낸 항목이 있다', async () => {
 		await open(snapshot({ state: { ...STATE, items: [{ id: 1, body: '과제', url: null, created_at: '2026-03-04T05:01:00+00:00', retracted_at: null }] } }));
-		const panel = screen.getByRole('region', { name: '메시지·자료 보내기' });
+		await openSend();
+		const panel = screen.getByRole('tabpanel', { name: '메시지·자료 보내기' });
 		expect(panel.textContent).toContain('과제');
 		expect(screen.getByRole('button', { name: '학생에게 보내기' })).toBeTruthy();
 	});
 
 	it('슬라이드가 없거나 열리지 않아도 보내기는 쓸 수 있다', async () => {
 		await open(snapshot({ state: { ...STATE, deck: null } }));
-		expect(screen.getByRole('region', { name: '메시지·자료 보내기' })).toBeTruthy();
+		await openSend();
+		expect(screen.getByRole('tabpanel', { name: '메시지·자료 보내기' })).toBeTruthy();
 		cleanup();
 		await open(snapshot({ state: { ...STATE, deck: { id: 9, slide_count: 4, available: false, public: false } } }));
-		expect(screen.getByRole('region', { name: '메시지·자료 보내기' })).toBeTruthy();
+		await openSend();
+		expect(screen.getByRole('tabpanel', { name: '메시지·자료 보내기' })).toBeTruthy();
 	});
 
 	it('연결이 끊기면 보낼 글이 있어도 보내기가 흐려진다', async () => {
 		await open();
+		await openSend();
 		await fireEvent.input(screen.getByLabelText('글'), { target: { value: '보낼 글' } });
 		await server(snapshot({ status: 'reconnecting' }));
 		expect((screen.getByRole('button', { name: '학생에게 보내기' }) as HTMLButtonElement).disabled).toBe(false);
@@ -498,6 +510,7 @@ describe('메시지·자료 보내기 탭 (AC31, C12)', () => {
 	it('이 회차에 보내고, 보낸 뒤 상태를 다시 받는다', async () => {
 		api.sendItem.mockResolvedValue({ id: 9, body: '공지', url: null, created_at: '2026-03-04T05:13:00+00:00', retracted_at: null });
 		await open();
+		await openSend();
 		await fireEvent.input(screen.getByLabelText('글'), { target: { value: '공지' } });
 		await fireEvent.click(screen.getByRole('button', { name: '학생에게 보내기' }));
 		await waitFor(() => expect(live.reload).toHaveBeenCalled());
@@ -948,5 +961,118 @@ describe('수기 출석 요청 (003 AC18, AC19, T018)', () => {
 	it('출석 정보가 없으면 요청 자리가 없다', async () => {
 		await open();
 		expect(screen.queryByRole('button', { name: /수기 출석 요청/ })).toBeNull();
+	});
+});
+
+// --- 004 T018: 교수 채팅 탭(AC12, AC13, AC19) --------------------------------------------------------
+
+describe('채팅 탭 (004 AC12, AC19)', () => {
+	const CHAT: LiveState = {
+		...STATE,
+		chat: {
+			read_only: false,
+			on_projector: false,
+			server_now: '2026-03-04T05:10:00+00:00',
+			messages: [
+				{ id: 1, author: 'student', nickname: '조용한 구름', body: '첫 질문', at: '2026-03-04T05:03:00+00:00', hidden: false },
+				{ id: 2, author: 'professor', body: '교수 답', at: '2026-03-04T05:04:00+00:00' },
+				{ id: 3, author: 'student', nickname: '느긋한 고래', body: '숨긴 글', at: '2026-03-04T05:05:00+00:00', hidden: true }
+			]
+		}
+	};
+
+	it('오른쪽 카드에 채팅 N / 메시지·자료 보내기 탭이 있고 처음은 채팅이다. N은 이 회차의 글 수다', async () => {
+		await open(snapshot({ state: CHAT }));
+		const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
+		expect(tabs.map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['채팅 3', '메시지·자료 보내기']);
+		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByRole('log', { name: '채팅' }).textContent).toContain('첫 질문');
+		expect(screen.queryByRole('tabpanel', { name: '메시지·자료 보내기' })).toBeNull(); // 탭을 눌러야 보인다
+	});
+
+	it('글 수는 새 글이 오면 늘어난다', async () => {
+		await open(snapshot({ state: CHAT }));
+		const more = { ...CHAT, chat: { ...CHAT.chat!, messages: [...CHAT.chat!.messages, { id: 4, author: 'professor' as const, body: '추가', at: '2026-03-04T05:06:00+00:00' }] } };
+		await server(snapshot({ state: more }));
+		expect(tab('채팅').textContent?.replace(/\s+/g, ' ').trim()).toBe('채팅 4');
+	});
+
+	it('메시지·자료 보내기 탭을 누르면 보내기 칸이 보이고, 채팅 목록은 새 글을 읽지 않는다', async () => {
+		await open(snapshot({ state: CHAT }));
+		await openSend();
+		expect(screen.getByRole('tabpanel', { name: '메시지·자료 보내기' })).toBeTruthy();
+		const log = document.querySelector('[role="log"][aria-label="채팅"]') as HTMLElement;
+		expect(log.getAttribute('aria-live')).toBe('off');
+	});
+
+	it('탭에서 ←·→는 탭을 옮길 뿐 슬라이드를 넘기지 않는다(화살표를 제 동작으로 쓰는 요소)', async () => {
+		await open(snapshot({ state: CHAT }));
+		tab('채팅').focus(); // 키보드로 탭에 왔다
+		await fireEvent.keyDown(tab('채팅'), { key: 'ArrowRight' });
+		expect(tab('메시지·자료 보내기').getAttribute('aria-selected')).toBe('true');
+		await fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
+		const radio = document.createElement('div');
+		radio.setAttribute('role', 'radiogroup');
+		radio.append(Object.assign(document.createElement('span'), { tabIndex: 0 }));
+		document.body.append(radio);
+		(radio.firstElementChild as HTMLElement).focus();
+		await fireEvent.keyDown(radio.firstElementChild!, { key: 'ArrowRight' });
+		radio.remove();
+		expect(live.goto).not.toHaveBeenCalled();
+	});
+
+	it('모드 줄과 AC19 안내가 있다', async () => {
+		await open(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, read_only: true } } }));
+		expect((document.querySelector('[data-chat-mode]') as HTMLElement).textContent).toContain('읽기 전용');
+		expect(screen.getByText('학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.')).toBeTruthy();
+	});
+
+	it('채팅 정보가 없는 상태(이전 서버)에서도 탭은 보이고 채팅은 빈 목록이다', async () => {
+		await open();
+		expect(tab('채팅').textContent?.replace(/\s+/g, ' ').trim()).toBe('채팅 0');
+		expect(screen.getByText('아직 글이 없습니다.')).toBeTruthy();
+	});
+
+	it('교수 수업 화면 어디에도 학생의 이메일·학번·이름이 보이지 않는다(받은 값에 섞여 있어도, AC19)', async () => {
+		const leaky = { id: 9, author: 'student', nickname: '조용한 구름', body: '질문', at: '2026-03-04T05:07:00+00:00', hidden: false, email: 'kim@example.com', student_no: '20261234', name: '김학생' };
+		const state = { ...CHAT, chat: { ...CHAT.chat!, messages: [...CHAT.chat!.messages, leaky as never] } };
+		const { container } = render(LivePage, { params: { id: '7' }, data: { me: { github_id: 1, login: 'prof' }, classroom: CLASSROOM, notice: null } });
+		await server(snapshot({ state }));
+		expect(container.textContent).toContain('조용한 구름');
+		expect(container.textContent).not.toMatch(/@[a-z0-9.-]+\.[a-z]{2,}/i);
+		expect(container.textContent).not.toContain('20261234');
+		expect(container.textContent).not.toContain('김학생');
+	});
+
+	it('보내기 칸은 탭 패널 안에서 카드와 구역을 겹쳐 두지 않는다(제목은 문서 구조에 남는다)', async () => {
+		await open(snapshot({ state: CHAT }));
+		await openSend();
+		const panel = screen.getByRole('tabpanel', { name: '메시지·자료 보내기' });
+		expect(within(panel).queryByRole('region')).toBeNull();
+		expect(panel.querySelector('.card')).toBeNull();
+		expect(within(panel).getByRole('heading', { level: 2, name: '메시지·자료 보내기' })).toBeTruthy();
+	});
+
+	it('마우스로 누른 탭에 초점이 남아 있어도 리모컨의 →·←는 탭을 바꾸지 않고 슬라이드를 넘긴다', async () => {
+		live.goto.mockResolvedValue(4);
+		await open(snapshot({ state: CHAT }));
+		const chatTab = tab('채팅');
+		await fireEvent.pointerDown(chatTab); // 마우스로 눌렀다
+		chatTab.focus();
+		await fireEvent.keyDown(chatTab, { key: 'ArrowRight' });
+		expect(live.goto).toHaveBeenCalledWith({ slide: 2, click: 1 });
+		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
+	});
+
+	it('마우스로 누른 뒤라도 Tab으로 다시 탭에 오면 →는 탭을 옮긴다', async () => {
+		await open(snapshot({ state: CHAT }));
+		const chatTab = tab('채팅');
+		await fireEvent.pointerDown(chatTab);
+		await fireEvent.keyDown(window, { key: 'Tab' });
+		chatTab.focus();
+		await fireEvent.keyDown(chatTab, { key: 'ArrowRight' });
+		expect(tab('메시지·자료 보내기').getAttribute('aria-selected')).toBe('true');
+		expect(live.goto).not.toHaveBeenCalled();
 	});
 });
