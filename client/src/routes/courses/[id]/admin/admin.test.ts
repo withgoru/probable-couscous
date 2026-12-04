@@ -461,10 +461,13 @@ describe('작성자 확인 카드 (004 AC23~AC27, T024)', () => {
 		api.lookupAuthor.mockReset();
 	});
 
-	it('페이지 위에서 고른 회차의 학생 글을 받는다', async () => {
+	it('페이지 위에서 고른 회차의 학생 글을 받고, 카드에 그 회차 이름이 보인다', async () => {
+		api.fetchSessionChat.mockImplementation(async () => [ROW]);
 		render(AdminPage, page());
 		expect(screen.getByRole('region', { name: '작성자 확인' })).toBeTruthy();
 		await waitFor(() => expect(api.fetchSessionChat).toHaveBeenCalledWith(7, 2)); // 진행 중인 회차가 처음 선택된다
+		expect(await screen.findByRole('radiogroup', { name: '1. 대상 글 (2회차)' })).toBeTruthy();
+		api.fetchSessionChat.mockImplementation(async () => []);
 	});
 
 	it('끝난 회차를 고르면 그 회차의 글을 받고, 보이던 결과는 사라진다', async () => {

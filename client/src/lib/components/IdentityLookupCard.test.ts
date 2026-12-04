@@ -92,6 +92,8 @@ describe('회차의 학생 글 (AC24)', () => {
 		expect(radio.closest('label')?.className).toContain('min-h-11');
 		expect(radio.className).toContain('focus-visible:outline-2');
 		expect(radio.className).toContain('focus-visible:outline-offset-2');
+		expect(radio.className).toContain('focus-visible:outline-solid');
+		expect(radio.className).toContain('focus-visible:outline-ring');
 	});
 
 	it('글이 없으면 안내가 보이고 고를 것이 없다', async () => {
@@ -117,6 +119,44 @@ describe('회차의 학생 글 (AC24)', () => {
 		expect(await screen.findByText('질문 있어요')).toBeTruthy();
 		expect(api.fetchSessionChat).toHaveBeenCalledTimes(2);
 		expect(screen.queryByText('글 목록을 불러오지 못했습니다.')).toBeNull();
+	});
+
+	it('받은 뒤에도 다시 불러오기로 새 글을 받는다(진행 중인 회차), 고른 글은 그대로다', async () => {
+		await ready();
+		await fireEvent.click(message('문제의 글'));
+		api.fetchSessionChat.mockResolvedValueOnce([
+			...ROWS,
+			{ id: 14, nickname: '노란새', at: '2026-12-05T05:09:00Z', body: '새로 온 글', hidden: false }
+		]);
+		await fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+		expect(await screen.findByText('새로 온 글')).toBeTruthy();
+		expect(api.fetchSessionChat).toHaveBeenLastCalledWith(7, 3);
+		expect(message('문제의 글').checked).toBe(true);
+	});
+
+	it('받는 동안에는 다시 불러오기가 없다(첫 받기)', async () => {
+		api.fetchSessionChat.mockReturnValue(new Promise(() => {}));
+		setup();
+		expect(screen.queryByRole('button', { name: '다시 불러오기' })).toBeNull();
+	});
+
+	it('서버 오류(500)에는 서버의 문구 대신 다시 불러오라는 안내를 보인다', async () => {
+		api.fetchSessionChat.mockRejectedValueOnce(new ApiError(500, '서버 내부 메시지'));
+		setup();
+		expect(await screen.findByText('글 목록을 불러오지 못했습니다.')).toBeTruthy();
+		expect(screen.queryByText('서버 내부 메시지')).toBeNull();
+	});
+
+	it('다시 받는 동안에는 다시 불러오기를 누를 수 없다', async () => {
+		await ready();
+		api.fetchSessionChat.mockReturnValueOnce(new Promise(() => {}));
+		const reload = screen.getByRole('button', { name: '다시 불러오기' }) as HTMLButtonElement;
+		expect(reload.disabled).toBe(false);
+		await fireEvent.click(reload);
+		expect((screen.getByRole('button', { name: '다시 불러오기' }) as HTMLButtonElement).disabled).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+		expect(api.fetchSessionChat).toHaveBeenCalledTimes(2);
+		expect(screen.getByText('질문 있어요')).toBeTruthy(); // 받는 동안에도 지난 목록은 그대로 보인다
 	});
 
 	it('서버가 거절하면(4xx) 서버의 안내를 보인다', async () => {
@@ -179,6 +219,7 @@ describe('작성자 확인 (AC26)', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 		expect(api.lookupAuthor).not.toHaveBeenCalled();
 		expect(result()).toBeNull();
+		expect(document.activeElement).toBe(button()); // 취소해도 초점이 확인 버튼으로 돌아온다
 	});
 
 	it('확인하면 고른 글과 사유로 확인하고 학번·이름이 보인다. 이메일은 없다', async () => {
@@ -214,6 +255,51 @@ describe('작성자 확인 (AC26)', () => {
 		expect(await screen.findByText(FAILED)).toBeTruthy();
 		expect(result()).toBeNull();
 		expect(document.body.textContent).not.toContain('20231234');
+	});
+
+	it('같은 글로 다시 확인하다 실패하면 예전 결과도 남지 않는다(리뷰)', async () => {
+		await ready();
+		await choose('문제의 글');
+		await confirmLookup();
+		await waitFor(() => expect(result()).not.toBeNull());
+		api.lookupAuthor.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		await confirmLookup();
+		expect(await screen.findByText(FAILED)).toBeTruthy();
+		expect(result()).toBeNull();
+		expect(card().textContent).not.toContain('20231234');
+	});
+
+	it('확인 창을 열었다 취소해도 예전 결과는 지워진다', async () => {
+		await ready();
+		await choose('문제의 글');
+		await confirmLookup();
+		await waitFor(() => expect(result()).not.toBeNull());
+		await fireEvent.click(button());
+		expect(result()).toBeNull();
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(result()).toBeNull();
+		expect(api.lookupAuthor).toHaveBeenCalledTimes(1);
+	});
+
+	it('결과는 창이 닫힌 뒤에 보인다(초점이 돌아온 다음 읽히게)', async () => {
+		await ready();
+		await choose('문제의 글');
+		await fireEvent.click(button());
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '작성자 확인' }));
+		await waitFor(() => expect(result()).not.toBeNull());
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(document.activeElement).toBe(button());
+	});
+
+	it('서버 오류(500)에는 서버의 문구를 보이지 않는다', async () => {
+		api.lookupAuthor.mockRejectedValue(new ApiError(500, '서버 내부 메시지'));
+		await ready();
+		await choose('질문 있어요');
+		await confirmLookup();
+		expect(await screen.findByText(FAILED)).toBeTruthy();
+		expect(screen.queryByText('서버 내부 메시지')).toBeNull();
 	});
 
 	it('서버가 거절하면(4xx) 서버의 안내를 함께 보인다', async () => {

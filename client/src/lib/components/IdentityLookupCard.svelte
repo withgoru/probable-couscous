@@ -35,11 +35,14 @@
 	let confirming = $state(false);
 	let result = $state<(LookupResult & { nickname: string }) | null>(null);
 	let lookupButton = $state<HTMLButtonElement | null>(null);
+	// 받은 결과는 창이 닫히고 초점이 돌아온 뒤에 보인다(낭독이 초점 이동과 겹쳐 끊기지 않게, 리뷰)
+	let incoming: (LookupResult & { nickname: string }) | null = null;
 
 	const target = $derived(rows?.find((r) => r.id === messageId) ?? null);
 	const ready = $derived(target !== null && reason !== '');
 
 	async function load() {
+		if (loading) return; // 받는 중에 다시 누르면 겹쳐 받지 않는다
 		loading = true;
 		loadError = null;
 		try {
@@ -65,11 +68,20 @@
 		result = null;
 	}
 
-	// 확인 창이 닫히면 초점을 확인 버튼으로 돌려놓는다(결과는 바로 아래의 상태 자리에서 읽힌다)
+	// 확인 창을 열면 지난 결과를 지운다. 다시 확인하다 실패하거나 취소해도 예전 결과가 남지 않는다(리뷰, AC27)
+	function open() {
+		result = null;
+		incoming = null;
+		confirming = true;
+	}
+
+	// 확인 창이 닫히면 초점을 확인 버튼으로 돌려놓고, 받은 결과를 바로 아래의 상태 자리에 넣는다
 	async function close() {
 		confirming = false;
 		await tick(); // 창이 사라진 뒤에(그동안 바깥은 막혀 있다) 옮긴다
 		lookupButton?.focus();
+		result = incoming;
+		incoming = null;
 	}
 
 	async function lookup() {
@@ -77,7 +89,7 @@
 		const picked = target;
 		try {
 			const found = await lookupAuthor(classroomId, { message_id: picked.id, reason });
-			result = { student_no: found.student_no, name: found.name, removed: found.removed, nickname: picked.nickname };
+			incoming = { student_no: found.student_no, name: found.name, removed: found.removed, nickname: picked.nickname };
 			return null;
 		} catch (e) {
 			return { title: FAILED, hint: e instanceof ApiError && e.status < 500 ? e.message : undefined };
@@ -92,12 +104,17 @@
 	</div>
 	<div class="card-content flex flex-col gap-5">
 		<div class="flex flex-col gap-2">
-			<span id="{uid}-messages" class="label">1. 대상 글 ({session.title})</span>
+			<!-- 진행 중인 회차는 글이 계속 늘어난다. 실시간으로 받지 않으니 다시 불러오기를 늘 둔다(리뷰) -->
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<span id="{uid}-messages" class="label">1. 대상 글 ({session.title})</span>
+				{#if rows !== null || loadError}
+					<button type="button" class="btn btn-outline" disabled={loading} onclick={load}>
+						<Icon name="refresh" />다시 불러오기
+					</button>
+				{/if}
+			</div>
 			{#if loadError}
 				<ErrorNotice title={loadError.title} hint={loadError.hint} />
-				<button type="button" class="btn btn-outline self-start" disabled={loading} onclick={load}>
-					<Icon name="refresh" />다시 불러오기
-				</button>
 			{:else if rows === null}
 				<p class="text-sm text-muted-foreground">글 목록을 불러오는 중…</p>
 			{:else if rows.length === 0}
@@ -157,7 +174,7 @@
 			type="button"
 			class="btn btn-outline h-12 border-destructive text-destructive-strong hover:bg-destructive/10 hover:text-destructive-strong"
 			disabled={!ready}
-			onclick={() => (confirming = true)}
+			onclick={open}
 		>
 			<Icon name="shield-check" />작성자 확인 (기록됩니다)
 		</button>
