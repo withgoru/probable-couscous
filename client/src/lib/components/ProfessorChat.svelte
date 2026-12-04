@@ -1,25 +1,33 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { ApiError, hideChat, restoreChat } from '#lib/api.js';
 	import type { ChatMessage, LiveChat } from '#lib/chat.js';
 	import { clockTime } from '#lib/time.js';
+	import ErrorNotice from './ErrorNotice.svelte';
 	import Icon from './Icon.svelte';
 
 	// 교수 수업 화면 오른쪽 카드의 '채팅' 탭(004 AC12, AC13, AC19). 학생 화면과 같은 글 목록이다(오래된 것부터, 새 글은 아래).
 	// 교수 화면에는 공개 전 글과 숨긴 글도 온다(classLive, 교수 보기). 학생 글은 저장되는 순간 나타나고(chat.created)
 	// 공개 시각까지 "N초 뒤 공개"를 단다. 남은 초는 1초마다 바뀌므로 낭독 자리 밖에 두고, 대기 중이라는 것만 글로 한 번 읽힌다(AC33).
 	// 글에는 닉네임만 그린다. 학번·이름·이메일은 받지도 그리지도 않는다(AC19, C7).
-	// 숨김·복원은 T019, 입력 줄은 T020, 스위치는 T021.
+	// 학생 글마다 숨김, 숨긴 글에는 숨김 표시와 복원·원문 펼치기(T019, AC15, AC16, AC18). 입력 줄은 T020, 스위치는 T021.
 	let {
 		chat,
 		active,
+		classroomId,
+		sessionId,
 		clockSync = { serverNow: null, offset: 0 }
 	}: {
 		chat: LiveChat;
 		active: boolean;
+		classroomId: number;
+		sessionId: number;
 		/** 서버 시각과의 차이. 다시 그려져도 처음 잰 값을 쓰도록 부모가 들고 있다(StudentChat과 같다). */
 		clockSync?: { serverNow: string | null; offset: number };
 	} = $props();
 
+	const uid = $props.id();
 	const NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.';
 	const STICK_PX = 48;
 	const BUBBLE = {
@@ -27,7 +35,76 @@
 		student: 'bg-muted text-foreground'
 	} as const;
 
-	const messages = $derived(chat.messages.filter((m) => typeof m.body === 'string'));
+	// ── 숨김·복원(AC15, AC18) ── 누르면 확인 없이 바로 바꿔 보이고(서버 알림을 기다리지 않는다) 요청을 보낸다.
+	// 바꿔 보인 값(wanted)은 그 글의 서버 상태가 같아지거나 그 글이 새로 오면(다른 창의 숨김·복원, 다시 받기) 지운다.
+	// 이미 그 상태여서 서버가 알리지 않는 경우에도 다음에 오는 서버 상태를 덮지 않는다. 실패하면 지우고 이유를 보인다
+	const wanted = new SvelteMap<number, { hidden: boolean; base: ChatMessage | undefined }>();
+	const busy = new SvelteMap<number, true>();
+	const failed = new SvelteMap<number, { title: string; hint?: string }>();
+	const opened = new SvelteMap<number, true>(); // 원문을 펼친 숨긴 글
+
+	const messages = $derived(
+		chat.messages
+			.filter((m) => typeof m.body === 'string')
+			.map((m) => {
+				const want = wanted.get(m.id);
+				return want ? { ...m, hidden: want.hidden } : m;
+			})
+	);
+	$effect.pre(() => {
+		for (const m of chat.messages) {
+			const want = wanted.get(m.id);
+			if (want && (m !== want.base || want.hidden === (m.hidden === true))) wanted.delete(m.id);
+		}
+	});
+
+	const rows = new Map<number, HTMLElement>();
+	function trackRow(el: HTMLElement, id: number) {
+		rows.set(id, el);
+		return { destroy: () => rows.get(id) === el && rows.delete(id) };
+	}
+	/**
+	 * 그 글 줄에서 지금 보이는 숨김·복원 버튼으로 초점을 옮긴다(바뀐 뒤 초점을 잃지 않게, C14).
+	 * `onlyIfLost`면 초점이 그 줄 안에 있었거나 사라졌을 때만 옮긴다(늦게 온 실패가 다른 곳에 간 초점을 빼앗지 않게).
+	 */
+	async function focusAction(id: number, onlyIfLost = false) {
+		const row = rows.get(id);
+		const at = document.activeElement;
+		const lost = !at || at === document.body || !!row?.contains(at);
+		await tick();
+		if (onlyIfLost && !lost && document.activeElement !== document.body) return;
+		rows.get(id)?.querySelector<HTMLElement>('[data-moderate]')?.focus();
+	}
+
+	async function moderate(m: ChatMessage, hide: boolean) {
+		if (busy.has(m.id)) return;
+		busy.set(m.id, true);
+		failed.delete(m.id);
+		wanted.set(m.id, { hidden: hide, base: chat.messages.find((x) => x.id === m.id) });
+		opened.delete(m.id);
+		void focusAction(m.id);
+		try {
+			await (hide ? hideChat : restoreChat)(classroomId, sessionId, m.id);
+		} catch (e) {
+			wanted.delete(m.id);
+			failed.set(
+				m.id,
+				e instanceof ApiError && e.status < 500
+					? { title: e.message }
+					: { title: hide ? '숨기지 못했습니다.' : '복원하지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' }
+			);
+			void focusAction(m.id, true);
+		} finally {
+			busy.delete(m.id);
+		}
+	}
+
+	// 숨김·복원 버튼의 읽는 이름. 글 전체(최대 200자)를 읽지 않게 앞부분만 쓴다(보내기 칸의 거두기와 같다)
+	const LABEL_MAX = 40;
+	const label = (m: ChatMessage) => {
+		const text = (m.body ?? '').trim();
+		return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX)}…` : text;
+	};
 
 	// ── 스크롤: 맨 아래를 보던 교수는 새 글을 따라 내려간다(StudentChat과 같다) ──
 	let box = $state<HTMLElement | null>(null);
@@ -56,7 +133,8 @@
 		void chat.messages;
 		clock = Date.now();
 	});
-	const pendingAt = (m: ChatMessage) => (m.author === 'student' && m.pending_until ? Date.parse(m.pending_until) : NaN);
+	// 숨긴 글은 공개되지 않으므로 남은 초를 세지 않는다(AC16). 공개 전에 복원하면 그때 공개된다(AC18)
+	const pendingAt = (m: ChatMessage) => (m.author === 'student' && !m.hidden && m.pending_until ? Date.parse(m.pending_until) : NaN);
 	/** 공개까지 남은 초(올림). 대기 중이 아니면 0. */
 	const secondsLeft = (m: ChatMessage) => {
 		const left = pendingAt(m) - (clock + clockSync.offset);
@@ -107,6 +185,7 @@
 		role="log"
 		aria-label="채팅"
 		aria-live={active ? 'polite' : 'off'}
+		aria-relevant="additions"
 		tabindex="0"
 		class="flex max-h-[min(55vh,32rem)] min-h-32 flex-col overflow-y-auto rounded-md border border-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 	>
@@ -117,26 +196,76 @@
 				{#each messages as m (m.id)}
 					{@const kind = m.author === 'professor' ? 'professor' : 'student'}
 					{@const left = secondsLeft(m)}
-					<li data-kind={kind} class="flex gap-2.5">
-						<span
-							aria-hidden="true"
-							class="flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold {kind === 'professor'
-								? 'bg-info-tint text-info-text'
-								: 'bg-muted text-muted-foreground'}">{initial(m)}</span
-						>
-						<div class="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-							<span class="flex flex-wrap items-center gap-1 text-xs font-medium {kind === 'professor' ? 'text-info-text' : 'text-muted-foreground'}">
-								<span>{kind === 'professor' ? '교수' : m.nickname}</span>
-								{#if m.at}<span aria-hidden="true">·</span><time datetime={m.at}>{clockTime(m.at)}</time>{/if}
-							</span>
-							<p data-body class="max-w-full rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap {BUBBLE[kind]}">{m.body}</p>
-							{#if left > 0}
-								<span data-pending class="flex items-center gap-1 text-xs text-muted-foreground">
-									<span class="sr-only">공개 대기</span>
-									<span aria-hidden="true" class="flex items-center gap-1"><Icon name="clock" class="size-3.5" />{left}초 뒤 공개</span>
-								</span>
-							{/if}
-						</div>
+					{@const error = failed.get(m.id)}
+					<li data-kind={kind} class="flex flex-col gap-1.5" use:trackRow={m.id}>
+						{#if kind === 'student' && m.hidden}
+							<!-- 숨김 표시(AC15): 같은 항목 안에서 바꾼다. 색만이 아니라 아이콘과 글로(AC33). 원문은 펼쳐 볼 수 있다 -->
+							<div data-hidden class="flex flex-wrap items-start gap-2 rounded-md border border-dashed border-input p-2.5">
+								<Icon name="eye-closed" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+								<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+									<span id="{uid}-hidden-{m.id}" class="text-sm font-semibold break-keep text-muted-foreground">숨김 처리됨 · {m.nickname}</span>
+									<span class="text-xs break-keep text-muted-foreground">학생에게 보이지 않습니다. 원문은 보존됩니다.</span>
+								</div>
+								<button
+									type="button"
+									data-moderate
+									class="btn btn-outline shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+									aria-label={`복원: ${label(m)}`}
+									aria-disabled={busy.has(m.id) || undefined}
+									onclick={() => moderate(m, false)}><Icon name="undo" />복원</button
+								>
+								<div class="flex w-full flex-col items-start gap-1.5">
+									<button
+										type="button"
+										class="btn btn-ghost h-11 px-2 text-sm"
+										aria-expanded={opened.has(m.id)}
+										aria-controls="{uid}-original-{m.id}"
+										aria-describedby="{uid}-hidden-{m.id}"
+										onclick={() => (opened.has(m.id) ? opened.delete(m.id) : opened.set(m.id, true))}
+										><Icon name="nav-arrow-down" class="size-4 transition-transform {opened.has(m.id) ? 'rotate-180' : ''}" />원문 보기</button
+									>
+									<div id="{uid}-original-{m.id}" class="w-full">
+										{#if opened.has(m.id)}
+											<p class="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-foreground">{m.body}</p>
+										{/if}
+									</div>
+								</div>
+							</div>
+						{:else}
+							<div class="flex gap-2.5">
+								<span
+									aria-hidden="true"
+									class="flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold {kind === 'professor'
+										? 'bg-info-tint text-info-text'
+										: 'bg-muted text-muted-foreground'}">{initial(m)}</span
+								>
+								<div class="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+									<span class="flex flex-wrap items-center gap-1 text-xs font-medium {kind === 'professor' ? 'text-info-text' : 'text-muted-foreground'}">
+										<span>{kind === 'professor' ? '교수' : m.nickname}</span>
+										{#if m.at}<span aria-hidden="true">·</span><time datetime={m.at}>{clockTime(m.at)}</time>{/if}
+									</span>
+									<p data-body class="max-w-full rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap {BUBBLE[kind]}">{m.body}</p>
+									{#if left > 0}
+										<span data-pending class="flex items-center gap-1 text-xs text-muted-foreground">
+											<span class="sr-only">공개 대기</span>
+											<span aria-hidden="true" class="flex items-center gap-1"><Icon name="clock" class="size-3.5" />{left}초 뒤 공개</span>
+										</span>
+									{/if}
+								</div>
+								{#if kind === 'student'}
+									<!-- 숨김(AC15): 확인 없이 바로. 교수 글에는 없다 -->
+									<button
+										type="button"
+										data-moderate
+										class="btn btn-ghost shrink-0 px-2.5 text-muted-foreground hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+										aria-label={`숨김: ${label(m)}`}
+										aria-disabled={busy.has(m.id) || undefined}
+										onclick={() => moderate(m, true)}><Icon name="eye-closed" class="size-4" />숨김</button
+									>
+								{/if}
+							</div>
+						{/if}
+						{#if error}<ErrorNotice title={error.title} hint={error.hint} />{/if}
 					</li>
 				{/each}
 			</ol>

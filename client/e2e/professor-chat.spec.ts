@@ -8,6 +8,7 @@ import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode
 // 학생 글은 저장되는 순간 나타나고 "N초 뒤 공개"가 줄어들다 사라진다(AC13). 탭 이름의 N, 모드 줄, AC19 안내(AC12, AC19)
 const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.zip', import.meta.url));
 const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T018/', import.meta.url));
+const SHOTS_T019 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T019/', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 const NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.';
 
@@ -96,4 +97,107 @@ test('학생 글이 저장되는 순간 교수 채팅 탭에 나타나고 공개
 	await teacher.keyboard.press('ArrowRight');
 	await expect.poll(async () => (await live()).current).not.toEqual(before);
 	await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+});
+
+// 004 T019: 교수가 글을 숨기고 복원한다(키보드로). 다른 학생 화면에서 1초 안에 사라지고, 공개 대기 중에 숨긴 글은 한 번도
+// 나타나지 않으며, 복원하면 원래 자리(시각 순서)로 돌아온다(AC15, AC16, AC18). 쓴 학생에게는 숨김 안내(AC17)
+test('교수가 숨기면 다른 학생 화면에서 바로 사라지고, 대기 중에 숨긴 글은 한 번도 나오지 않으며, 복원하면 제자리로 돌아온다 (004 AC15, AC16, AC18)', async ({ browser }) => {
+	test.setTimeout(120_000);
+	const han = student('hide-author');
+	const lee = student('hide-viewer', '이영희', '20240002');
+	const room = await classroomWith([han, lee], `교수 숨김 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '16주차' } })).json();
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id);
+	const chatUrl = `/api/class/${room.id}/sessions/${session.id}/chat`;
+
+	const teacher = await (await browser.newContext({ viewport: LAPTOP })).newPage();
+	await openLive(teacher, room.id);
+	const tlog = teacher.getByRole('log', { name: '채팅' });
+
+	const enter = async (who: ReturnType<typeof student>) => {
+		const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+		await requestCode(page, room.token, who.email);
+		await typeCode(page, await lastCode(who.email));
+		await page.getByRole('button', { name: '확인하고 입장' }).click();
+		await expect(page.getByRole('log', { name: '채팅' })).toBeVisible();
+		return page;
+	};
+	const author = await enter(han);
+	const viewer = await enter(lee);
+	const vlog = viewer.getByRole('log', { name: '채팅' });
+	const alog = author.getByRole('log', { name: '채팅' });
+	// 다른 학생 화면에 한 번이라도 나타난 글을 기록한다(공개 대기 중에 숨긴 글이 한 번도 나오지 않는지 본다)
+	await viewer.evaluate(() => {
+		const seen = new Set<string>();
+		(window as unknown as { __seen: Set<string> }).__seen = seen;
+		new MutationObserver(() => {
+			for (const p of document.querySelectorAll('[role="log"] li')) seen.add(p.textContent ?? '');
+		}).observe(document.body, { subtree: true, childList: true, characterData: true });
+	});
+	const seenOnViewer = (text: string) =>
+		viewer.evaluate((t) => [...(window as unknown as { __seen: Set<string> }).__seen].some((s) => s.includes(t)), text);
+
+	// 쓴 학생 화면에서 보낸다(그래야 본인 화면이 제 글로 안다, AC17)
+	const post = async (body: string) => {
+		const box = author.getByRole('textbox', { name: '채팅 입력' });
+		const sent = author.waitForResponse((r) => r.url().endsWith(chatUrl) && r.request().method() === 'POST');
+		await box.fill(body);
+		await box.press('Enter');
+		const r = await sent;
+		expect(r.status(), await r.text()).toBe(201);
+		return (await r.json()).message as { id: number; nickname: string };
+	};
+
+	// 1) 공개된 글을 키보드로 숨긴다: 확인 없이 바로, 초점은 복원으로
+	const first = await post('먼저 쓴 글');
+	await expect(vlog).toContainText('먼저 쓴 글', { timeout: 8_000 });
+	await post('나중 쓴 글');
+	await expect(vlog).toContainText('나중 쓴 글', { timeout: 8_000 });
+	await teacher.getByRole('button', { name: '숨김: 먼저 쓴 글' }).focus();
+	await teacher.keyboard.press('Enter');
+	await expect(teacher.getByRole('button', { name: '복원: 먼저 쓴 글' })).toBeFocused();
+	await expect(tlog).toContainText(`숨김 처리됨 · ${first.nickname}`);
+	await expect(tlog).toContainText('학생에게 보이지 않습니다. 원문은 보존됩니다.');
+	await expect(vlog).not.toContainText('먼저 쓴 글', { timeout: 1_000 }); // 1초 안에 사라진다(AC16)
+	await expect(alog).toContainText('교수님이 이 글을 숨겼습니다.', { timeout: 1_000 }); // 쓴 학생에게는 안내(AC17)
+
+	// 2) 공개 대기 중에 숨긴 글은 다른 학생에게 한 번도 나타나지 않는다(AC16)
+	await post('대기 중 숨길 글');
+	const pendingRow = tlog.locator('li', { hasText: '대기 중 숨길 글' });
+	await expect(pendingRow).toContainText(/초 뒤 공개/);
+	await teacher.getByRole('button', { name: '숨김: 대기 중 숨길 글' }).click();
+	await expect(teacher.getByRole('button', { name: '복원: 대기 중 숨길 글' })).toBeVisible();
+	await expect(tlog).not.toContainText(/초 뒤 공개/); // 숨긴 글은 남은 초를 세지 않는다
+	await viewer.waitForTimeout(6_500); // 공개 시각이 지난다
+	expect(await seenOnViewer('대기 중 숨길 글')).toBe(false);
+
+	// 원문 펼치기(AC15), 스크린숏, axe
+	const opener = tlog.getByRole('button', { name: '원문 보기' }).first();
+	await opener.click();
+	await expect(opener).toHaveAttribute('aria-expanded', 'true');
+	await expect(tlog).toContainText('먼저 쓴 글');
+	await teacher.screenshot({ path: `${SHOTS_T019}professor-1280x800-hidden.png` });
+	await expectNoAxeViolations(teacher, '교수 채팅 탭(숨긴 글)');
+
+	// 3) 복원: 공개된 뒤 숨긴 글은 원래 자리(시각 순서)로, 대기 중 숨긴 글은 그때 처음 공개된다(AC18)
+	await teacher.getByRole('button', { name: '복원: 먼저 쓴 글' }).click();
+	await expect(teacher.getByRole('button', { name: '숨김: 먼저 쓴 글' })).toBeFocused();
+	await expect(vlog).toContainText('먼저 쓴 글', { timeout: 1_000 });
+	await expect(alog).toContainText('먼저 쓴 글', { timeout: 1_000 });
+	const ORDER = ['먼저 쓴 글', '나중 쓴 글', '대기 중 숨길 글', '곧 복원할 글'];
+	const order = async () =>
+		(await vlog.locator('li').allInnerTexts()).map((t) => ORDER.findIndex((o) => t.includes(o))).filter((i) => i >= 0);
+	await expect.poll(order).toEqual([0, 1]); // 원래 자리(시각 순서)
+	await teacher.getByRole('button', { name: '복원: 대기 중 숨길 글' }).click();
+	await expect(vlog).toContainText('대기 중 숨길 글', { timeout: 1_000 }); // 공개 시각이 지났으니 그때 처음 공개된다
+	await expect.poll(order).toEqual([0, 1, 2]);
+
+	// 4) 공개 전에 숨겼다 공개 전에 복원하면, 다시 남은 초를 세고 원래 공개 시각에 처음 나타난다(AC18)
+	await post('곧 복원할 글');
+	await teacher.getByRole('button', { name: '숨김: 곧 복원할 글' }).click();
+	await teacher.getByRole('button', { name: '복원: 곧 복원할 글' }).click();
+	await expect(tlog.locator('li', { hasText: '곧 복원할 글' })).toContainText(/초 뒤 공개/);
+	await expect(vlog).toContainText('곧 복원할 글', { timeout: 8_000 });
+	await expect.poll(order).toEqual([0, 1, 2, 3]);
 });

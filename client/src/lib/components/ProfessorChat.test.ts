@@ -2,9 +2,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api.js';
 import type { ChatMessage, LiveChat } from '#lib/chat.js';
 import { clockTime } from '#lib/time.js';
 import ProfessorChat from './ProfessorChat.svelte';
+
+const api = vi.hoisted(() => ({ hideChat: vi.fn(), restoreChat: vi.fn() }));
+vi.mock('#lib/api.js', async (original) => ({
+	...(await original<object>()),
+	hideChat: api.hideChat,
+	restoreChat: api.restoreChat
+}));
 
 // 004 T018: 교수 수업 화면의 채팅 탭. 글 목록(AC12), 공개 대기 남은 초(AC13), 모드 줄(AC12), 안내(AC19)
 const NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.';
@@ -29,13 +37,15 @@ const chat = (messages: ChatMessage[], over: Partial<LiveChat> = {}): LiveChat =
 });
 
 function setup(c: LiveChat, active = true) {
-	const view = render(ProfessorChat, { chat: c, active });
+	const view = render(ProfessorChat, { chat: c, active, classroomId: 7, sessionId: 3 });
 	return { rerender: (next: LiveChat, nextActive = active) => view.rerender({ chat: next, active: nextActive }) };
 }
 const log = () => screen.getByRole('log', { name: '채팅' });
 const rows = () => within(log()).getAllByRole('listitem');
 
 beforeEach(() => {
+	api.hideChat.mockReset();
+	api.restoreChat.mockReset();
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 	vi.setSystemTime(NOW);
 });
@@ -252,9 +262,233 @@ describe('안내 (AC19, C7)', () => {
 
 	it('닉네임만 보이고 학번·이름·이메일 칸이 없다(받은 값에 있어도 그리지 않는다)', () => {
 		const leaky = { ...student(1, '질문'), email: 'kim@example.com', student_no: '20261234', name: '김학생' } as ChatMessage;
-		const { container } = render(ProfessorChat, { chat: chat([leaky]), active: true });
+		const { container } = render(ProfessorChat, { chat: chat([leaky]), active: true, classroomId: 7, sessionId: 3 });
 		expect(container.textContent).not.toContain('kim@example.com');
 		expect(container.textContent).not.toContain('20261234');
 		expect(container.textContent).not.toContain('김학생');
+	});
+});
+
+describe('숨김·복원 (AC15, AC16, AC18, C14)', () => {
+	const HIDDEN_TITLE = '숨김 처리됨 · 조용한 구름';
+	const HIDDEN_HINT = '학생에게 보이지 않습니다. 원문은 보존됩니다.';
+	const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+	it('학생 글마다 숨김 버튼(아이콘과 이름)이 있고, 교수 글에는 없다', () => {
+		setup(chat([student(1, '첫 질문'), professor(2, '공지')]));
+		const hide = within(rows()[0]).getByRole('button', { name: /^숨김/ });
+		expect(hide.textContent).toContain('숨김');
+		expect(hide.querySelector('svg')).toBeTruthy();
+		expect(hide.getAttribute('aria-label')).toBe('숨김: 첫 질문');
+		expect(within(rows()[1]).queryByRole('button')).toBeNull();
+	});
+
+	it('숨김을 누르면 확인 없이 바로 숨겨지고, 그 자리에 AC15 문구와 복원이 보이며 초점이 복원으로 간다', async () => {
+		api.hideChat.mockReturnValue(new Promise(() => {})); // 응답을 기다리는 동안에도 바로 바뀐다
+		setup(chat([student(1, '첫 질문'), student(2, '둘째')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await tick();
+		expect(api.hideChat).toHaveBeenCalledWith(7, 3, 1);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		const first = rows()[0];
+		expect(first.textContent).toContain(HIDDEN_TITLE);
+		expect(first.textContent).toContain(HIDDEN_HINT);
+		expect(first.querySelector('[data-body]')).toBeNull(); // 원문은 접혀 있다
+		const restore = within(first).getByRole('button', { name: '복원: 첫 질문' });
+		expect(document.activeElement).toBe(restore);
+		expect(rows()).toHaveLength(2); // 같은 자리
+	});
+
+	it('숨김 표시는 색만이 아니라 아이콘과 글로 보인다', () => {
+		setup(chat([student(1, '숨긴 글', { hidden: true })]));
+		const hidden = rows()[0].querySelector('[data-hidden]') as HTMLElement;
+		expect(hidden.textContent).toContain(HIDDEN_TITLE);
+		expect(hidden.querySelector('svg')).toBeTruthy();
+	});
+
+	it('숨긴 글의 원문은 펼쳐 볼 수 있다', async () => {
+		setup(chat([student(1, '숨긴 원문', { hidden: true })]));
+		const toggle = within(rows()[0]).getByRole('button', { name: '원문 보기' });
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		await fireEvent.click(toggle);
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
+		const body = document.getElementById(toggle.getAttribute('aria-controls')!) as HTMLElement;
+		expect(body.textContent).toContain('숨긴 원문');
+		await fireEvent.click(toggle);
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(rows()[0].textContent).not.toContain('숨긴 원문');
+	});
+
+	it('서버가 숨김을 알려 오면(다른 창에서 숨김) 숨김 표시가 되고, 내가 누른 숨김은 알림이 와도 그대로다', async () => {
+		api.hideChat.mockResolvedValue({ ...student(1, '첫 질문'), hidden: true });
+		const { rerender } = setup(chat([student(1, '첫 질문'), student(2, '둘째')]));
+		await rerender(chat([student(1, '첫 질문'), student(2, '둘째', { hidden: true })]));
+		expect(rows()[1].textContent).toContain('숨김 처리됨');
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await rerender(chat([student(1, '첫 질문', { hidden: true }), student(2, '둘째', { hidden: true })]));
+		expect(rows()[0].textContent).toContain(HIDDEN_TITLE);
+	});
+
+	it('숨긴 뒤 다른 창에서 복원하면(알림) 원래 글로 돌아온다(내가 바꿔 보인 값이 서버 상태를 덮지 않는다)', async () => {
+		api.hideChat.mockResolvedValue({ ...student(1, '첫 질문'), hidden: true });
+		const { rerender } = setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await act(async () => {});
+		await rerender(chat([student(1, '첫 질문', { hidden: true })])); // chat.hidden
+		await rerender(chat([student(1, '첫 질문', { hidden: false })])); // 다른 창의 복원(chat.message)
+		expect(rows()[0].textContent).not.toContain('숨김 처리됨');
+		expect(rows()[0].querySelector('[data-body]')?.textContent).toBe('첫 질문');
+	});
+
+	it('이미 숨겨져 알림이 오지 않아도, 그 뒤 서버 상태가 바뀌면 그것을 따른다', async () => {
+		api.hideChat.mockResolvedValue({ ...student(1, '첫 질문'), hidden: true }); // 다른 창이 먼저 숨겨 바뀐 것이 없다
+		const { rerender } = setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await act(async () => {});
+		expect(rows()[0].textContent).toContain('숨김 처리됨');
+		await rerender(chat([student(1, '첫 질문', { hidden: false })])); // 그 글이 새로 왔다(다른 창의 복원)
+		expect(rows()[0].textContent).not.toContain('숨김 처리됨');
+	});
+
+	it('처음부터 숨긴 상태로 온 글은 원문을 접어 둔다', () => {
+		setup(chat([student(1, '숨긴 원문', { hidden: true })]));
+		expect(rows()[0].querySelector('[data-body]')).toBeNull();
+		expect(rows()[0].textContent).not.toContain('숨긴 원문');
+	});
+
+	it('원문을 펼친 채 복원했다 다시 숨기면 원문은 접혀 있다', async () => {
+		api.restoreChat.mockResolvedValue({ ...student(1, '원문'), hidden: false });
+		api.hideChat.mockResolvedValue({ ...student(1, '원문'), hidden: true });
+		setup(chat([student(1, '원문', { hidden: true })]));
+		await fireEvent.click(within(rows()[0]).getByRole('button', { name: '원문 보기' }));
+		await fireEvent.click(button('복원: 원문'));
+		await act(async () => {});
+		await fireEvent.click(button('숨김: 원문'));
+		await act(async () => {});
+		expect(within(rows()[0]).getByRole('button', { name: '원문 보기' }).getAttribute('aria-expanded')).toBe('false');
+	});
+
+	it('목록은 새 글만 읽는다(숨김·복원으로 바뀐 줄을 다시 읽지 않는다. 바뀐 뒤 초점이 간 버튼이 알린다)', () => {
+		setup(chat([student(1)]));
+		expect(log().getAttribute('aria-relevant')).toBe('additions');
+	});
+
+	it('요청 중인 버튼은 누를 수 없어 보인다', async () => {
+		api.hideChat.mockReturnValue(new Promise(() => {}));
+		setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await tick();
+		expect(button('복원: 첫 질문').className).toContain('aria-disabled:opacity-60');
+	});
+
+	it('복원하면 원래 자리의 글로 돌아오고 초점이 숨김으로 간다', async () => {
+		api.restoreChat.mockReturnValue(new Promise(() => {}));
+		setup(chat([student(1, '첫 질문', { hidden: true }), student(2, '둘째')]));
+		await fireEvent.click(button('복원: 첫 질문'));
+		await tick();
+		expect(api.restoreChat).toHaveBeenCalledWith(7, 3, 1);
+		const first = rows()[0];
+		expect(first.textContent).not.toContain('숨김 처리됨');
+		expect(first.querySelector('[data-body]')?.textContent).toBe('첫 질문');
+		expect(document.activeElement).toBe(within(first).getByRole('button', { name: '숨김: 첫 질문' }));
+	});
+
+	it('숨기지 못하면 이유를 보이고 원래대로 되돌리며 초점은 숨김에 둔다', async () => {
+		api.hideChat.mockRejectedValue(new ApiError(404, '찾을 수 없는 글입니다.'));
+		setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await act(async () => {});
+		const first = rows()[0];
+		expect(first.textContent).not.toContain('숨김 처리됨');
+		expect(within(first).getByRole('alert').textContent).toContain('찾을 수 없는 글입니다.');
+		expect(document.activeElement).toBe(within(first).getByRole('button', { name: '숨김: 첫 질문' }));
+	});
+
+	it('실패가 늦게 와 그사이 다른 곳으로 초점을 옮겼으면 초점을 가져오지 않는다', async () => {
+		let fail: (e: unknown) => void = () => {};
+		api.hideChat.mockReturnValue(new Promise((_, r) => (fail = r)));
+		setup(chat([student(1, '첫 질문')]));
+		const elsewhere = document.body.appendChild(document.createElement('button'));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await tick();
+		elsewhere.focus();
+		await act(async () => fail(new ApiError(404, '찾을 수 없는 글입니다.')));
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(elsewhere);
+		expect(within(rows()[0]).getByRole('alert')).toBeTruthy();
+		elsewhere.remove();
+	});
+
+	it('원문 보기는 어느 글의 것인지 숨김 표시 줄로 설명한다', () => {
+		setup(chat([student(1, '가', { hidden: true }), student(2, '나', { hidden: true, nickname: '느긋한 고래' })]));
+		const toggle = within(rows()[1]).getByRole('button', { name: '원문 보기' });
+		const desc = document.getElementById(toggle.getAttribute('aria-describedby')!) as HTMLElement;
+		expect(desc.textContent).toBe('숨김 처리됨 · 느긋한 고래');
+	});
+
+	it('연결 문제로 복원하지 못하면 어떻게 할지 알리고 숨김 표시로 되돌린다', async () => {
+		api.restoreChat.mockRejectedValue(new TypeError('Failed to fetch'));
+		setup(chat([student(1, '첫 질문', { hidden: true })]));
+		await fireEvent.click(button('복원: 첫 질문'));
+		await act(async () => {});
+		const first = rows()[0];
+		expect(first.textContent).toContain('숨김 처리됨');
+		const alert = within(first).getByRole('alert');
+		expect(alert.textContent).toContain('복원하지 못했습니다.');
+		expect(alert.textContent).toContain('네트워크 연결을 확인하고 다시 시도해 주세요.');
+		expect(document.activeElement).toBe(within(first).getByRole('button', { name: '복원: 첫 질문' }));
+	});
+
+	it('서버 오류(5xx)도 연결 문제처럼 안내한다', async () => {
+		api.hideChat.mockRejectedValue(new ApiError(503, 'Service Unavailable'));
+		setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await act(async () => {});
+		expect(within(rows()[0]).getByRole('alert').textContent).toContain('숨기지 못했습니다.');
+	});
+
+	it('다시 누르면 지난 오류 안내를 지운다', async () => {
+		api.hideChat.mockRejectedValueOnce(new ApiError(404, '찾을 수 없는 글입니다.')).mockReturnValueOnce(new Promise(() => {}));
+		setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await act(async () => {});
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await tick();
+		expect(within(rows()[0]).queryByRole('alert')).toBeNull();
+	});
+
+	it('요청이 끝나기 전에는 같은 글을 다시 보내지 않는다(누름이 겹치지 않는다)', async () => {
+		let done: (m: ChatMessage) => void = () => {};
+		api.hideChat.mockReturnValue(new Promise((r) => (done = r)));
+		setup(chat([student(1, '첫 질문')]));
+		await fireEvent.click(button('숨김: 첫 질문'));
+		await tick();
+		const restore = button('복원: 첫 질문');
+		expect(restore.getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(restore);
+		expect(api.restoreChat).not.toHaveBeenCalled();
+		await act(async () => done({ ...student(1, '첫 질문'), hidden: true }));
+		expect(button('복원: 첫 질문').getAttribute('aria-disabled')).toBeNull();
+	});
+
+	it('공개 대기 중에 숨긴 글에는 남은 초를 보이지 않는다(공개되지 않는다, AC16)', () => {
+		setup(chat([student(1, '대기 글', { pending_until: iso(NOW + 4_000), hidden: true })]));
+		expect(screen.queryByText(/초 뒤 공개/)).toBeNull();
+		expect(rows()[0].textContent).not.toContain('공개 대기');
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('대기 중에 숨겼다 복원하면 남은 초가 다시 보인다(그때 공개된다)', async () => {
+		api.restoreChat.mockReturnValue(new Promise(() => {}));
+		setup(chat([student(1, '대기 글', { pending_until: iso(NOW + 4_000), hidden: true })]));
+		await fireEvent.click(button('복원: 대기 글'));
+		await tick();
+		expect(screen.getByText('4초 뒤 공개')).toBeTruthy();
+	});
+
+	it('숨김 버튼의 읽는 이름은 글 앞부분만 쓴다', () => {
+		setup(chat([student(1, '가'.repeat(60))]));
+		expect(within(rows()[0]).getByRole('button', { name: /^숨김/ }).getAttribute('aria-label')).toBe(`숨김: ${'가'.repeat(40)}…`);
 	});
 });

@@ -71,7 +71,8 @@ const api = vi.hoisted(() => ({
 	endSession: vi.fn(),
 	controlAttendance: vi.fn(),
 	fetchAttendanceRequests: vi.fn(),
-	decideAttendanceRequest: vi.fn()
+	decideAttendanceRequest: vi.fn(),
+	hideChat: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -79,6 +80,7 @@ vi.mock('#lib/api.js', async (original) => ({
 	sendItem: api.sendItem,
 	endSession: api.endSession,
 	controlAttendance: api.controlAttendance,
+	hideChat: api.hideChat,
 	fetchAttendanceRequests: api.fetchAttendanceRequests,
 	decideAttendanceRequest: api.decideAttendanceRequest
 }));
@@ -1020,6 +1022,13 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		await fireEvent.keyDown(radio.firstElementChild!, { key: 'ArrowRight' });
 		radio.remove();
 		expect(live.goto).not.toHaveBeenCalled();
+	});
+
+	it('학생 글을 숨기면 이 강좌·이 회차의 글로 숨긴다(AC15)', async () => {
+		api.hideChat.mockReturnValue(new Promise(() => {}));
+		await open(snapshot({ state: CHAT }));
+		await fireEvent.click(screen.getByRole('button', { name: '숨김: 첫 질문' }));
+		expect(api.hideChat).toHaveBeenCalledWith(7, 5, 1);
 	});
 
 	it('모드 줄과 AC19 안내가 있다', async () => {
