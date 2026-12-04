@@ -10,7 +10,9 @@ const api = vi.hoisted(() => ({
 	fetchPendingAuth: vi.fn(),
 	approveJoinRequest: vi.fn(),
 	fetchAttendanceTable: vi.fn(async () => ({ started: false })),
-	downloadAttendanceCsv: vi.fn(() => new Promise(() => {}))
+	downloadAttendanceCsv: vi.fn(() => new Promise(() => {})),
+	fetchSessionChat: vi.fn(async (): Promise<unknown[]> => []),
+	lookupAuthor: vi.fn()
 }));
 // 실시간 연결은 흉내 낸다: 화면이 넘긴 처리기를 잡아 두고 테스트가 서버 이벤트를 일으킨다
 type Handlers = { onReady: () => void; onEvent: (e: { type: string; id?: number }) => void; onStatus: (s: string) => void };
@@ -24,7 +26,9 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchPendingAuth: api.fetchPendingAuth,
 	approveJoinRequest: api.approveJoinRequest,
 	fetchAttendanceTable: api.fetchAttendanceTable,
-	downloadAttendanceCsv: api.downloadAttendanceCsv
+	downloadAttendanceCsv: api.downloadAttendanceCsv,
+	fetchSessionChat: api.fetchSessionChat,
+	lookupAuthor: api.lookupAuthor
 }));
 vi.mock('#lib/adminLive.js', () => ({
 	connectAdmin: (id: number, handlers: unknown) => {
@@ -36,7 +40,7 @@ vi.mock('#lib/adminLive.js', () => ({
 }));
 const server = () => live.handlers as Handlers;
 
-import { act, fireEvent, waitFor } from '@testing-library/svelte';
+import { act, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { beforeEach } from 'vitest';
 import { load } from './+page';
 import AdminPage from './+page.svelte';
@@ -442,6 +446,51 @@ describe('채팅 시작 모드 (004 AC11, T023)', () => {
 		const radio = screen.getByRole('radio', { name: '읽기 전용' }) as HTMLInputElement;
 		expect(radio.disabled).toBe(false);
 		expect(section('채팅 시작 모드')?.textContent).toContain('새 학기로 복제하면 이 값을 가져갑니다.');
+	});
+});
+
+describe('작성자 확인 카드 (004 AC23~AC27, T024)', () => {
+	const page = (classroom: Omit<typeof MINE, 'status'> & { status: 'active' | 'archived' } = MINE) => ({
+		params: { id: '7' },
+		data: { me: null, classroom, roster: ROSTER, invite: INVITE, sessions: SESSIONS, notice: null }
+	});
+	const trigger = () => screen.getByRole('button', { name: /회차 선택/ });
+	const ROW = { id: 21, nickname: '파란고래', at: '2026-12-05T05:01:00Z', body: '1회차의 글', hidden: false };
+	beforeEach(() => {
+		api.fetchSessionChat.mockClear();
+		api.lookupAuthor.mockReset();
+	});
+
+	it('페이지 위에서 고른 회차의 학생 글을 받고, 카드에 그 회차 이름이 보인다', async () => {
+		api.fetchSessionChat.mockImplementation(async () => [ROW]);
+		render(AdminPage, page());
+		expect(screen.getByRole('region', { name: '작성자 확인' })).toBeTruthy();
+		await waitFor(() => expect(api.fetchSessionChat).toHaveBeenCalledWith(7, 2)); // 진행 중인 회차가 처음 선택된다
+		expect(await screen.findByRole('radiogroup', { name: '1. 대상 글 (2회차)' })).toBeTruthy();
+		api.fetchSessionChat.mockImplementation(async () => []);
+	});
+
+	it('끝난 회차를 고르면 그 회차의 글을 받고, 보이던 결과는 사라진다', async () => {
+		api.fetchSessionChat.mockImplementation(async () => [ROW]);
+		api.lookupAuthor.mockResolvedValue({ student_no: '20231234', name: '김민준', removed: false });
+		render(AdminPage, page());
+		await fireEvent.click(await screen.findByRole('radio', { name: /1회차의 글/ }));
+		await fireEvent.change(screen.getByRole('combobox', { name: /사유/ }), { target: { value: 'threat' } });
+		await fireEvent.click(screen.getByRole('button', { name: '작성자 확인 (기록됩니다)' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '작성자 확인' }));
+		expect(await screen.findByText('20231234', { exact: false })).toBeTruthy();
+		await fireEvent.keyDown(trigger(), { key: 'Enter' });
+		await fireEvent.click(await screen.findByRole('menuitemradio', { name: /1회차/ }));
+		await waitFor(() => expect(api.fetchSessionChat).toHaveBeenLastCalledWith(7, 1));
+		expect(screen.queryByText('20231234', { exact: false })).toBeNull();
+		api.fetchSessionChat.mockImplementation(async () => []);
+	});
+
+	it('보관된 강좌에서도 있다', async () => {
+		render(AdminPage, page({ ...MINE, status: 'archived' }));
+		expect(screen.getByRole('region', { name: '작성자 확인' })).toBeTruthy();
+		await waitFor(() => expect(api.fetchSessionChat).toHaveBeenCalled());
 	});
 });
 
