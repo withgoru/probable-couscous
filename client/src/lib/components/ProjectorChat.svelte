@@ -10,7 +10,9 @@
 	let { chat }: { chat: LiveChat } = $props();
 	const uid = $props.id();
 
-	const shown = $derived(chat.messages.filter((m) => typeof m.body === 'string' && !m.hidden));
+	// 1080p에서도 한 번에 보이는 글은 열 개 남짓이다. 수백 개를 다 그리지 않고 최근 것만 그린다(리뷰)
+	const LIMIT = 50;
+	const shown = $derived(chat.messages.filter((m) => typeof m.body === 'string' && !m.hidden).slice(-LIMIT));
 </script>
 
 <section

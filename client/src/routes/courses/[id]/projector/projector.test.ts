@@ -536,11 +536,20 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		const [first, second, third] = rows();
 		expect(first.textContent).toContain('단단한 바위');
 		expect(first.textContent).toContain('상태 코드 404는 서버 쪽 오류인가요?');
+		expect(first.getAttribute('data-kind')).toBe('student');
 		expect(second.getAttribute('data-kind')).toBe('professor');
 		expect(second.textContent).toContain('교수');
+		expect(second.querySelector('span')!.className).toContain('text-info-text');
+		expect(first.querySelector('span')!.className).not.toContain('text-info-text');
 		expect(second.className).toContain('bg-info-tint');
 		expect(first.className).not.toContain('bg-info-tint');
 		expect(third.textContent).toContain('수줍은 여우');
+	});
+
+	it('교수 글은 다른 값이 섞여 와도 "교수"로 보인다', async () => {
+		await open(state(chat({ messages: [{ id: 1, author: 'professor', nickname: '이상한 값', body: '공지', at: 'x' }] })));
+		expect(rows()[0].textContent).toContain('교수');
+		expect(rows()[0].textContent).not.toContain('이상한 값');
 	});
 
 	it('글은 쓴 그대로 보인다(HTML이나 링크가 되지 않는다)', async () => {
@@ -561,7 +570,8 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 					messages: [
 						...MESSAGES,
 						{ id: 4, author: 'student', nickname: '숨은 별', body: '숨긴 글', at: '2026-03-04T05:04:00+00:00', hidden: true },
-						{ id: 5, hidden: true }
+						{ id: 5, hidden: true },
+						{ id: 7, author: 'student', nickname: '빈 글', at: '2026-03-04T05:06:00+00:00' }
 					] as ChatMessage[]
 				})
 			)
@@ -587,7 +597,43 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		expect(viewport.className).toContain('overflow-hidden');
 		expect(viewport.className).toContain('justify-end');
 		expect(viewport.className).toContain('min-h-0');
+		expect(viewport.className).toContain('flex-1'); // 제목과 안내 사이를 채운다
+		expect(chatBox()!.className).toContain('min-h-0'); // 사이드바 높이 안에서 줄어든다
 		expect(viewport.getAttribute('tabindex')).toBeNull();
+	});
+
+	it('최근 글 50개만 그린다(넘친 옛 글은 어차피 보이지 않는다)', async () => {
+		const many: ChatMessage[] = Array.from({ length: 60 }, (_, i) => ({
+			id: i + 1,
+			author: 'student',
+			nickname: `별${i + 1}`,
+			body: `글 ${i + 1}`,
+			at: '2026-03-04T05:01:00+00:00'
+		}));
+		await open(state(chat({ messages: [...many, { id: 99, author: 'student', nickname: '숨은 별', body: '숨긴 글', at: 'x', hidden: true }] })));
+		expect(rows()).toHaveLength(50);
+		expect(rows()[0].textContent).toContain('글 11');
+		expect(rows().at(-1)!.textContent).toContain('글 60');
+	});
+
+	it('전체 화면 버튼과 끊김 표시는 슬라이드 자리 구석에 있어 채팅 안내를 가리지 않는다', async () => {
+		await open({ ...state(chat()), status: 'reconnecting' });
+		const corner = document.querySelector('[data-corner="bottom-right"]') as HTMLElement;
+		expect(corner.textContent).toContain('연결 끊김');
+		expect(corner.closest('[data-stage]')).not.toBeNull();
+		expect(corner.closest('aside')).toBeNull();
+		expect((corner.closest('[data-stage]') as HTMLElement).className).toContain('relative');
+	});
+
+	it('채팅만 있으면 사이드바에 따로 이름을 붙이지 않는다(안의 채팅 구역 이름과 겹치지 않게). 출석이 있으면 "출석과 채팅"이다', async () => {
+		await open(state(chat()));
+		expect(sidebar()!.getAttribute('aria-label')).toBeNull();
+		cleanup();
+		await open(state(chat(), WINDOW));
+		await code();
+		expect(sidebar()!.getAttribute('aria-label')).toBe('출석과 채팅');
+		await server(state(chat({ on_projector: false }), WINDOW));
+		expect(sidebar()!.getAttribute('aria-label')).toBe('출석');
 	});
 
 	it('아래에 AC21 안내가 보인다', async () => {

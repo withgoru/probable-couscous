@@ -125,9 +125,11 @@ test('프로젝터에는 공개된 글만 보이고, 최근 글이 아래이며 
 	const sentAt = Date.now();
 	await box.press('Enter');
 	const row = items.filter({ hasText: '404는 클라이언트 오류인가요?' });
-	await expect(row).toHaveCount(0);
-	await projector.waitForTimeout(Math.max(0, sentAt + 4_000 - Date.now()));
-	await expect(row).toHaveCount(0); // 4초가 지나도 아직 없다
+	// 공개 대기 동안(보낸 뒤 4.5초까지) 한 번도 나타나지 않는다: 그동안 계속 지켜본다(리뷰)
+	while (Date.now() < sentAt + 4_500) {
+		expect(await row.count()).toBe(0);
+		await projector.waitForTimeout(100);
+	}
 	await expect(row).toBeVisible({ timeout: 3_000 });
 	await expect(items.last()).toContainText('404는 클라이언트 오류인가요?');
 	const nickname = (await row.locator('span').first().textContent())!.trim();

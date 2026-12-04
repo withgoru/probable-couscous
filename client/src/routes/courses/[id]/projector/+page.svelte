@@ -117,7 +117,7 @@
 {:else}
 	<!-- 어두운 면 위에 16:9 상자를 남은 자리에 맞춰 놓는다(남는 곳은 검은 띠). 출석을 받거나 채팅을 보이는 동안 오른쪽에 사이드바 -->
 	<main class="relative flex h-dvh w-full overflow-hidden bg-foreground text-background">
-		<div data-stage class="flex min-w-0 flex-1 items-center justify-center [container-type:size]">
+		<div data-stage class="relative flex min-w-0 flex-1 items-center justify-center [container-type:size]">
 			<!-- 화면 낭독기용 제목. 슬라이드 위에 아무것도 얹지 않도록 보이지 않게 둔다 -->
 			<h1 class="sr-only">{liveState?.session.title ?? '프로젝터'} · 프로젝터 화면</h1>
 			{#if snapshot?.loadError && !liveState}
@@ -145,11 +145,39 @@
 				{/key}
 			{/if}
 
+			<!-- 슬라이드 자리(stage)의 오른쪽 아래 구석: 전체 화면 버튼(전체 화면이면 숨김)과, 끊겼을 때만 작은 표시(AC21).
+			     사이드바 위에 두지 않는다(채팅 아래 안내를 가리지 않게, T022 리뷰) -->
+			<div data-corner="bottom-right" class="absolute right-3 bottom-3 flex items-center gap-2 text-sm">
+				<div role="status" data-connection-notice>
+					<!-- 출석코드 카드가 있으면 카드가 끊김을 보인다(학생 모두가 보는 화면에 같은 표시를 두 번 두지 않는다) -->
+					{#if offline && !cardVisible}
+						<span class="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-foreground">
+							<Icon name="warning-circle" class="size-4" />연결 끊김
+						</span>
+					{/if}
+				</div>
+				{#if fullscreenError}
+					<p class="rounded bg-background/90 px-2 py-1 text-foreground">
+						전체 화면을 켤 수 없습니다. 브라우저의 전체 화면(F11)을 써 주세요.
+					</p>
+				{/if}
+				{#if showButton}
+					<button
+						type="button"
+						class="btn btn-outline bg-background/90 text-foreground"
+						onclick={toggleFullscreen}
+						onfocus={() => (buttonFocused = true)}
+						onblur={() => (buttonFocused = false)}
+					>
+						전체 화면
+					</button>
+				{/if}
+			</div>
 		</div>
 		{#if liveState && !ended && data.classroom}
 			<aside
 				data-attendance-sidebar
-				aria-label={cardVisible && chat ? '출석과 채팅' : chat ? '채팅' : '출석'}
+				aria-label={cardVisible ? (chat ? '출석과 채팅' : '출석') : undefined}
 				class="flex w-[400px] flex-none flex-col gap-4 border-l border-white/10 p-6"
 				hidden={!cardVisible && !chat}
 			>
@@ -165,32 +193,5 @@
 			</aside>
 		{/if}
 
-		<!-- 오른쪽 아래 구석: 전체 화면 버튼(전체 화면이면 숨김)과, 끊겼을 때만 작은 표시(AC21) -->
-		<div data-corner="bottom-right" class="absolute right-3 bottom-3 flex items-center gap-2 text-sm">
-			<div role="status" data-connection-notice>
-				<!-- 출석코드 카드가 있으면 카드가 끊김을 보인다(학생 모두가 보는 화면에 같은 표시를 두 번 두지 않는다) -->
-				{#if offline && !cardVisible}
-					<span class="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-foreground">
-						<Icon name="warning-circle" class="size-4" />연결 끊김
-					</span>
-				{/if}
-			</div>
-			{#if fullscreenError}
-				<p class="rounded bg-background/90 px-2 py-1 text-foreground">
-					전체 화면을 켤 수 없습니다. 브라우저의 전체 화면(F11)을 써 주세요.
-				</p>
-			{/if}
-			{#if showButton}
-				<button
-					type="button"
-					class="btn btn-outline bg-background/90 text-foreground"
-					onclick={toggleFullscreen}
-					onfocus={() => (buttonFocused = true)}
-					onblur={() => (buttonFocused = false)}
-				>
-					전체 화면
-				</button>
-			{/if}
-		</div>
 	</main>
 {/if}
