@@ -99,11 +99,12 @@
 		}
 	}
 
-	// 숨김·복원 버튼의 읽는 이름. 글 전체(최대 200자)를 읽지 않게 앞부분만 쓴다(보내기 칸의 거두기와 같다)
+	// 숨김·복원 버튼의 읽는 이름: "닉네임, 글 앞부분". 짧은 같은 글이 여럿이어도 겹치지 않게 닉네임을 넣고(사용자 결정),
+	// 글 전체(최대 200자)를 읽지 않게 앞부분만 쓴다(보내기 칸의 거두기와 같다)
 	const LABEL_MAX = 40;
 	const label = (m: ChatMessage) => {
 		const text = (m.body ?? '').trim();
-		return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX)}…` : text;
+		return `${m.nickname}, ${text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX)}…` : text}`;
 	};
 
 	// ── 스크롤: 맨 아래를 보던 교수는 새 글을 따라 내려간다(StudentChat과 같다) ──

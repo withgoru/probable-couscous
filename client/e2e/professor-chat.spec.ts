@@ -154,9 +154,9 @@ test('교수가 숨기면 다른 학생 화면에서 바로 사라지고, 대기
 	await expect(vlog).toContainText('먼저 쓴 글', { timeout: 8_000 });
 	await post('나중 쓴 글');
 	await expect(vlog).toContainText('나중 쓴 글', { timeout: 8_000 });
-	await teacher.getByRole('button', { name: '숨김: 먼저 쓴 글' }).focus();
+	await teacher.getByRole('button', { name: `숨김: ${first.nickname}, 먼저 쓴 글` }).focus();
 	await teacher.keyboard.press('Enter');
-	await expect(teacher.getByRole('button', { name: '복원: 먼저 쓴 글' })).toBeFocused();
+	await expect(teacher.getByRole('button', { name: `복원: ${first.nickname}, 먼저 쓴 글` })).toBeFocused();
 	await expect(tlog).toContainText(`숨김 처리됨 · ${first.nickname}`);
 	await expect(tlog).toContainText('학생에게 보이지 않습니다. 원문은 보존됩니다.');
 	await expect(vlog).not.toContainText('먼저 쓴 글', { timeout: 1_000 }); // 1초 안에 사라진다(AC16)
@@ -166,8 +166,8 @@ test('교수가 숨기면 다른 학생 화면에서 바로 사라지고, 대기
 	await post('대기 중 숨길 글');
 	const pendingRow = tlog.locator('li', { hasText: '대기 중 숨길 글' });
 	await expect(pendingRow).toContainText(/초 뒤 공개/);
-	await teacher.getByRole('button', { name: '숨김: 대기 중 숨길 글' }).click();
-	await expect(teacher.getByRole('button', { name: '복원: 대기 중 숨길 글' })).toBeVisible();
+	await teacher.getByRole('button', { name: `숨김: ${first.nickname}, 대기 중 숨길 글` }).click();
+	await expect(teacher.getByRole('button', { name: `복원: ${first.nickname}, 대기 중 숨길 글` })).toBeVisible();
 	await expect(tlog).not.toContainText(/초 뒤 공개/); // 숨긴 글은 남은 초를 세지 않는다
 	await viewer.waitForTimeout(6_500); // 공개 시각이 지난다
 	expect(await seenOnViewer('대기 중 숨길 글')).toBe(false);
@@ -181,22 +181,22 @@ test('교수가 숨기면 다른 학생 화면에서 바로 사라지고, 대기
 	await expectNoAxeViolations(teacher, '교수 채팅 탭(숨긴 글)');
 
 	// 3) 복원: 공개된 뒤 숨긴 글은 원래 자리(시각 순서)로, 대기 중 숨긴 글은 그때 처음 공개된다(AC18)
-	await teacher.getByRole('button', { name: '복원: 먼저 쓴 글' }).click();
-	await expect(teacher.getByRole('button', { name: '숨김: 먼저 쓴 글' })).toBeFocused();
+	await teacher.getByRole('button', { name: `복원: ${first.nickname}, 먼저 쓴 글` }).click();
+	await expect(teacher.getByRole('button', { name: `숨김: ${first.nickname}, 먼저 쓴 글` })).toBeFocused();
 	await expect(vlog).toContainText('먼저 쓴 글', { timeout: 1_000 });
 	await expect(alog).toContainText('먼저 쓴 글', { timeout: 1_000 });
 	const ORDER = ['먼저 쓴 글', '나중 쓴 글', '대기 중 숨길 글', '곧 복원할 글'];
 	const order = async () =>
 		(await vlog.locator('li').allInnerTexts()).map((t) => ORDER.findIndex((o) => t.includes(o))).filter((i) => i >= 0);
 	await expect.poll(order).toEqual([0, 1]); // 원래 자리(시각 순서)
-	await teacher.getByRole('button', { name: '복원: 대기 중 숨길 글' }).click();
+	await teacher.getByRole('button', { name: `복원: ${first.nickname}, 대기 중 숨길 글` }).click();
 	await expect(vlog).toContainText('대기 중 숨길 글', { timeout: 1_000 }); // 공개 시각이 지났으니 그때 처음 공개된다
 	await expect.poll(order).toEqual([0, 1, 2]);
 
 	// 4) 공개 전에 숨겼다 공개 전에 복원하면, 다시 남은 초를 세고 원래 공개 시각에 처음 나타난다(AC18)
 	await post('곧 복원할 글');
-	await teacher.getByRole('button', { name: '숨김: 곧 복원할 글' }).click();
-	await teacher.getByRole('button', { name: '복원: 곧 복원할 글' }).click();
+	await teacher.getByRole('button', { name: `숨김: ${first.nickname}, 곧 복원할 글` }).click();
+	await teacher.getByRole('button', { name: `복원: ${first.nickname}, 곧 복원할 글` }).click();
 	await expect(tlog.locator('li', { hasText: '곧 복원할 글' })).toContainText(/초 뒤 공개/);
 	await expect(vlog).toContainText('곧 복원할 글', { timeout: 8_000 });
 	await expect.poll(order).toEqual([0, 1, 2, 3]);

@@ -1027,7 +1027,7 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 	it('학생 글을 숨기면 이 강좌·이 회차의 글로 숨긴다(AC15)', async () => {
 		api.hideChat.mockReturnValue(new Promise(() => {}));
 		await open(snapshot({ state: CHAT }));
-		await fireEvent.click(screen.getByRole('button', { name: '숨김: 첫 질문' }));
+		await fireEvent.click(screen.getByRole('button', { name: '숨김: 조용한 구름, 첫 질문' }));
 		expect(api.hideChat).toHaveBeenCalledWith(7, 5, 1);
 	});
 
