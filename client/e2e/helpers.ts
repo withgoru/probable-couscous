@@ -85,6 +85,12 @@ export async function skipAttendance(api: APIRequestContext, classroomId: number
 	expect(res.status(), await res.text()).toBe(200);
 }
 
+/** 교수 수업 화면 오른쪽 카드는 '채팅 N / 메시지·자료 보내기' 탭이고 처음은 채팅이다(004 AC12). 보내기 칸을 쓰기 전에 연다. */
+export async function openSendTab(page: Page) {
+	await page.getByRole('tab', { name: '메시지·자료 보내기' }).click();
+	await expect(page.getByRole('tab', { name: '메시지·자료 보내기' })).toHaveAttribute('aria-selected', 'true');
+}
+
 /** 학생 수업 화면에서 자료 탭을 연다(004 T015부터 처음 탭은 채팅이다). */
 export async function openMaterials(page: Page) {
 	await page.getByRole('tab', { name: /^자료/ }).click();

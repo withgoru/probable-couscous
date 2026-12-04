@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, openSendTab } from './helpers';
 
 // 002 T018: 실제 서버와 실제 슬라이드 묶음(템플릿으로 빌드한 4장, 단계 0/3/0/1)으로 교수 수업 화면을 연다.
 // 한 탭에서 넘기면 서버가 기록하고 발행해 다른 탭의 같은 화면이 따라오는지 본다(AC13, AC14, AC16, AC17).
@@ -97,7 +97,8 @@ test('처음에는 이전이 흐려지고, 끝까지 넘기면 다음이 흐려�
 test('메시지·자료를 보내고 거둔다 (AC31, AC32, AC35, AC36)', async ({ page }) => {
 	const room = await liveClass();
 	await openLive(page, room.id);
-	const panel = page.getByRole('region', { name: '메시지·자료 보내기' });
+	await openSendTab(page);
+	const panel = page.getByRole('tabpanel', { name: '메시지·자료 보내기' });
 	await expect(panel.getByText('아직 보낸 항목이 없습니다.')).toBeVisible();
 
 	// 링크 형식이 틀리면 보내지 않는다

@@ -14,13 +14,16 @@
 		sessionId,
 		items,
 		offline,
-		onChanged
+		onChanged,
+		embedded = false
 	}: {
 		classroomId: number;
 		sessionId: number;
 		items: LiveItem[];
 		offline: boolean;
 		onChanged: () => void;
+		/** 교수 수업 화면의 탭 안에 들어간다(004 AC12): 카드 테두리와 구역을 빼고(탭 패널이 구역이다), 제목은 탭 이름과 같아 보이지 않게만 둔다. */
+		embedded?: boolean;
 	} = $props();
 
 	const TEXT_MAX = 2000; // 서버와 같다
@@ -132,11 +135,12 @@
 	};
 </script>
 
-<section class="card" aria-labelledby="send-heading">
-	<div class="card-header">
+<!-- 탭 안에서는 탭 패널이 이미 같은 이름의 구역이라 구역(section)을 하나 더 두지 않는다. 제목은 문서 구조에 남긴다 -->
+<svelte:element this={embedded ? 'div' : 'section'} class={embedded ? '' : 'card'} aria-labelledby={embedded ? undefined : 'send-heading'}>
+	<div class={embedded ? 'sr-only' : 'card-header'}>
 		<h2 id="send-heading" class="card-title text-xl">메시지·자료 보내기</h2>
 	</div>
-	<div class="card-content flex flex-col gap-4">
+	<div class="{embedded ? '' : 'card-content'} flex flex-col gap-4">
 		<form class="flex flex-col gap-3" onsubmit={submit} novalidate>
 			<div class="flex flex-col gap-2">
 				<label for="send-body" class="label">글</label>
@@ -214,7 +218,7 @@
 			<p class="text-sm text-muted-foreground">보낸 항목은 수업이 끝난 뒤 공개할 목록으로 정리됩니다.</p>
 		</div>
 	</div>
-</section>
+</svelte:element>
 
 {#if retracting}
 	<ConfirmDialog

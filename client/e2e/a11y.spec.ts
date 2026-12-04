@@ -311,6 +311,10 @@ test.describe('002 수업 화면 (AC45)', () => {
 		await prof.keyboard.press('ArrowRight');
 		await expect.poll(async () => (await room.state()).current).toEqual({ slide: 2, click: 2 });
 
+		// 오른쪽 카드의 탭(004 AC12): 채팅 탭에 닿고 →로 메시지·자료 보내기 탭을 연다
+		await tabTo(prof, prof.getByRole('tab', { name: /^채팅/ }), issues);
+		await prof.keyboard.press('ArrowRight');
+		await expect(prof.getByRole('tab', { name: '메시지·자료 보내기' })).toHaveAttribute('aria-selected', 'true');
 		// 보내기와 거두기(AC31, AC35). 글 칸에서는 →가 넘기기가 아니다
 		await tabTo(prof, prof.getByLabel('글'), issues);
 		await prof.keyboard.type('키보드로 보낸 안내');

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions } from './a11y-helpers';
 import { controlSockets } from './class-helpers';
-import { classroomWith, lastCode, openMaterials, requestCode, skipAttendance, student, typeCode } from './helpers';
+import { classroomWith, lastCode, openMaterials, openSendTab, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 002 T023: 입장한 학생의 수업 화면. 수업이 없으면 대기, 교수가 시작하면 새로 고치지 않고 수업 화면이 되고
 // 교수가 넘기면 따라간다(AC23~AC25, AC29, AC30). 학생 화면은 390px(AC24).
@@ -194,7 +194,8 @@ test('교수가 보낸 자료가 바로 나타나고 알림이 뜨며, 복사할
 	await teacher.goto('/api/auth/github/login');
 	await teacher.waitForURL('**/courses');
 	await teacher.goto(`/courses/${room.id}/live`);
-	const panel = teacher.getByRole('region', { name: '메시지·자료 보내기' });
+	await openSendTab(teacher);
+	const panel = teacher.getByRole('tabpanel', { name: '메시지·자료 보내기' });
 	await panel.getByLabel('글').fill('과제는 금요일까지');
 	await panel.getByRole('button', { name: '학생에게 보내기' }).click();
 	await panel.getByLabel('글').fill('실습 코드 예시');
