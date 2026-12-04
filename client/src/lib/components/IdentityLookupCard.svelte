@@ -120,7 +120,7 @@
 							<span class="flex min-w-0 flex-col gap-0.5">
 								<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
 									<span>{row.nickname} · <time datetime={row.at}>{clockTime(row.at)}</time></span>
-									{#if row.hidden}<span class="badge badge-secondary">숨김</span>{/if}
+									{#if row.hidden}<span class="badge badge-outline">숨김</span>{/if}
 								</span>
 								<span class="text-sm break-words whitespace-pre-wrap">{row.body}</span>
 							</span>
