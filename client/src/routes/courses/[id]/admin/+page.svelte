@@ -21,6 +21,7 @@
 	import AttendanceTable from '#lib/components/AttendanceTable.svelte';
 	import AttendanceDownload from '#lib/components/AttendanceDownload.svelte';
 	import DeckSection from '#lib/components/DeckSection.svelte';
+	import IdentityLookupCard from '#lib/components/IdentityLookupCard.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import type { PageProps } from './$types';
 
@@ -150,6 +151,8 @@
 				<DeckSection classroomId={data.classroom.id} session={selected} onChanged={reloadSessions} />
 				<!-- 이 회차의 출석 현황(003 AC20~AC23). 회차를 바꾸면 그 회차의 현황을 새로 받는다 -->
 				<AttendanceTable classroomId={data.classroom.id} sessionId={selected.id} status={selected.status} />
+				<!-- 이 회차의 학생 글에서 작성자 확인(004 AC23~AC27). 회차를 바꾸면 고른 글과 결과를 새로 시작한다 -->
+				<IdentityLookupCard classroomId={data.classroom.id} session={selected} />
 			{/key}
 		{/if}
 		{#if live === 'reconnecting' || live === 'never-connected'}
