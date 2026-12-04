@@ -8,6 +8,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	saveChatStartMode: api.saveChatStartMode
 }));
 
+import check from 'iconoir/icons/regular/check.svg?raw';
+import warningCircle from 'iconoir/icons/regular/warning-circle.svg?raw';
 import { ApiError } from '#lib/api.js';
 import ChatStartModeSettings from './ChatStartModeSettings.svelte';
 
@@ -17,6 +19,11 @@ function setup(readOnly: boolean | undefined = false, archived = false) {
 const group = () => screen.getByRole('radiogroup', { name: '채팅 시작 모드' });
 const free = () => screen.getByRole('radio', { name: '자유' }) as HTMLInputElement;
 const readOnly = () => screen.getByRole('radio', { name: '읽기 전용' }) as HTMLInputElement;
+// 안내 앞의 아이콘이 어느 Iconoir 그림인지(그림의 선 모양으로 비교)
+const shape = (svg: string | Element | null | undefined) => {
+	const el = typeof svg === 'string' ? new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement : svg;
+	return [...(el?.querySelectorAll('path, circle') ?? [])].map((n) => n.getAttribute('d') ?? n.outerHTML);
+};
 
 beforeEach(() => {
 	api.saveChatStartMode.mockReset();
@@ -30,7 +37,7 @@ describe('채팅 시작 모드 (004 AC11)', () => {
 		expect(group().closest('section')).not.toBeNull();
 		expect(screen.getByRole('heading', { name: '채팅 시작 모드' })).toBeTruthy();
 		expect([free().checked, readOnly().checked]).toEqual([false, true]);
-		expect(document.body.textContent).toContain('다음에 시작하는 수업부터 쓰입니다.');
+		expect(document.body.textContent).toContain('읽기 전용으로 시작하면 학생은 글을 읽기만 합니다. 다음에 시작하는 수업부터 쓰입니다.');
 	});
 
 	it('값이 없으면(처음) 자유다', () => {
@@ -45,6 +52,8 @@ describe('채팅 시작 모드 (004 AC11)', () => {
 		const done = await screen.findByText('저장했습니다.');
 		expect(done.closest('[role="status"]')).not.toBeNull();
 		expect(readOnly().checked).toBe(true);
+		expect(done.className).toContain('text-success-text');
+		expect(shape(done.querySelector('svg'))).toEqual(shape(check));
 	});
 
 	it('자유로 되돌려도 저장한다', async () => {
@@ -89,6 +98,8 @@ describe('채팅 시작 모드 (004 AC11)', () => {
 		await fireEvent.click(readOnly());
 		const error = await screen.findByText('이 강좌에 대한 권한이 없습니다.');
 		expect(error.closest('[role="status"]')).not.toBeNull();
+		expect(error.className).toContain('text-destructive-strong');
+		expect(shape(error.querySelector('svg'))).toEqual(shape(warningCircle));
 		expect(free().checked).toBe(true);
 		expect(readOnly().checked).toBe(false);
 		expect(screen.queryByText('저장했습니다.')).toBeNull();
@@ -114,6 +125,20 @@ describe('채팅 시작 모드 (004 AC11)', () => {
 		await fireEvent.click(readOnly());
 		await fireEvent.change(free());
 		expect(api.saveChatStartMode).toHaveBeenCalledTimes(1);
+	});
+
+	it('저장하는 동안 고른 값이 다시 바뀜으로 와도 다시 보내지 않는다(변형 검사)', async () => {
+		api.saveChatStartMode.mockReturnValueOnce(new Promise(() => {}));
+		setup(false);
+		await fireEvent.click(readOnly());
+		await fireEvent.change(readOnly());
+		expect(api.saveChatStartMode).toHaveBeenCalledTimes(1);
+	});
+
+	it('라디오 묶음 이름에 강좌 번호가 들어간다(다른 강좌·다른 설정과 섞이지 않는다)', () => {
+		setup(false);
+		expect(free().name).toBe('chat-start-mode-7');
+		expect(readOnly().name).toBe('chat-start-mode-7');
 	});
 
 	it('서버가 돌려준 값을 저장된 값으로 쓴다', async () => {
@@ -169,6 +194,17 @@ describe('강좌 정보가 다시 올 때', () => {
 	it('저장 중이 아닐 때 다른 값이 오면(다른 탭에서 바꿈) 그 값을 따른다', async () => {
 		const view = setup(false);
 		await view.rerender({ classroomId: 7, readOnly: true });
+		expect(readOnly().checked).toBe(true);
+		await view.rerender({ classroomId: 7, readOnly: false }); // 다시 되돌려도 따른다(변형 검사)
+		expect(free().checked).toBe(true);
+	});
+
+	it('저장하는 동안 처음 값과 다른 값이 마지막으로 와도 덮지 않는다(변형 검사)', async () => {
+		api.saveChatStartMode.mockReturnValueOnce(new Promise(() => {}));
+		const view = setup(false);
+		await fireEvent.click(readOnly());
+		await view.rerender({ classroomId: 7, readOnly: true });
+		await view.rerender({ classroomId: 7, readOnly: false });
 		expect(readOnly().checked).toBe(true);
 	});
 });

@@ -64,7 +64,7 @@
 		<p class="text-sm text-muted-foreground">
 			{archived
 				? '보관된 강좌라 수업을 시작할 수 없습니다. 새 학기로 복제하면 이 값을 가져갑니다.'
-				: '수업을 시작하면 채팅을 이 모드로 엽니다. 다음에 시작하는 수업부터 쓰입니다.'}
+				: '읽기 전용으로 시작하면 학생은 글을 읽기만 합니다. 다음에 시작하는 수업부터 쓰입니다.'}
 		</p>
 	</div>
 	<div class="card-content flex flex-col gap-3">
