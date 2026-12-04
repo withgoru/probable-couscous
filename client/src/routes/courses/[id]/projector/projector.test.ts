@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
+import type { ChatMessage, LiveChat } from '#lib/chat.js';
 
 // 수업 연결과 슬라이드 다리는 흉내 낸다(교수 수업 화면 테스트와 같은 방식)
 const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, goto: vi.fn(), stop: vi.fn(), reload: vi.fn(), options: null as unknown }));
@@ -445,5 +446,219 @@ describe('출석코드 카드: 검증에서 더한 경우', () => {
 		const stage = box.closest('[data-stage]') as HTMLElement;
 		expect(stage.className).toContain('[container-type:size]');
 		expect(stage.className).toContain('flex-1');
+	});
+});
+
+// 004 T022: 프로젝터의 채팅(AC20~AC22). 교수가 "프로젝터에 채팅 표시"를 켜면 오른쪽 사이드바에 보인다.
+// 출석 카드가 있으면 그 아래, 없으면 사이드바 전체. 공개된 글만, 최근 글이 아래(넘치는 옛 글은 위로 밀림). 프로젝터에는 켜고 끄는 조작이 없다
+describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
+	const NOTICE = '닉네임으로만 표시됩니다. 교수님이 숨긴 글은 나오지 않습니다.';
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const MESSAGES: ChatMessage[] = [
+		{ id: 1, author: 'student', nickname: '단단한 바위', body: '상태 코드 404는 서버 쪽 오류인가요?', at: '2026-03-04T05:01:00+00:00' },
+		{ id: 2, author: 'professor', body: '아래 요청에 서버가 어떤 응답을 돌려줄지 적어 보세요.', at: '2026-03-04T05:02:00+00:00' },
+		{ id: 3, author: 'student', nickname: '수줍은 여우', body: '<b>굵게</b> https://example.com', at: '2026-03-04T05:03:00+00:00' }
+	];
+	const chat = (over: Partial<LiveChat> = {}): LiveChat => ({ read_only: false, on_projector: true, messages: MESSAGES, ...over });
+	const state = (c: LiveChat | undefined, window: AttendanceWindow | null = null): ClassSnapshot =>
+		snapshot({ state: { ...STATE, attendance: { window }, ...(c ? { chat: c } : {}) } });
+	async function code() {
+		await act(() =>
+			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null })
+		);
+	}
+	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])') as HTMLElement | null;
+	const chatBox = () => screen.queryByRole('region', { name: '채팅' });
+	const rows = () => within(chatBox()!).getAllByRole('listitem');
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.listener = null;
+	});
+
+	it('출석도 없고 채팅도 꺼져 있으면 사이드바가 없고 슬라이드가 화면 가득이다', async () => {
+		await open(state(chat({ on_projector: false })));
+		expect(sidebar()).toBeNull();
+		expect(chatBox()).toBeNull();
+	});
+
+	it('채팅을 켜면 출석이 없을 때 사이드바 전체에 채팅이 보이고, 슬라이드는 남은 자리에 맞는다', async () => {
+		await open(state(chat()));
+		const aside = sidebar()!;
+		expect(aside).not.toBeNull();
+		expect(aside.className).toContain('w-[400px]');
+		const box = chatBox()!;
+		expect(aside.contains(box)).toBe(true);
+		expect(box.className).toContain('flex-1');
+		expect(within(aside).queryByRole('region', { name: '출석코드' })).toBeNull();
+		const slide = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
+		expect(aside.contains(slide)).toBe(false);
+		expect(slide.closest('[data-stage]')).not.toBeNull();
+	});
+
+	it('출석을 받는 동안에는 출석코드 카드 아래에 채팅이 보인다', async () => {
+		await open(state(chat(), WINDOW));
+		await code();
+		const aside = sidebar()!;
+		const card = within(aside).getByRole('region', { name: '출석코드' });
+		const box = within(aside).getByRole('region', { name: '채팅' });
+		expect(card.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('출석을 받는 동안 채팅이 꺼져 있으면 출석코드 카드만 있다', async () => {
+		await open(state(chat({ on_projector: false }), WINDOW));
+		await code();
+		expect(sidebar()).not.toBeNull();
+		expect(chatBox()).toBeNull();
+	});
+
+	it('끄면 채팅이 사라지고, 출석도 없으면 사이드바가 사라진다. 다시 켜면 나온다(AC22)', async () => {
+		await open(state(chat()));
+		expect(chatBox()).not.toBeNull();
+		await server(state(chat({ on_projector: false })));
+		expect(chatBox()).toBeNull();
+		expect(sidebar()).toBeNull();
+		await server(state(chat()));
+		expect(chatBox()).not.toBeNull();
+		expect(sidebar()).not.toBeNull();
+	});
+
+	it('출석을 받는 동안 채팅을 끄면 출석코드 카드는 남는다', async () => {
+		await open(state(chat(), WINDOW));
+		await code();
+		await server(state(chat({ on_projector: false }), WINDOW));
+		expect(chatBox()).toBeNull();
+		expect(within(sidebar()!).getByRole('region', { name: '출석코드' })).toBeTruthy();
+	});
+
+	it('글은 오래된 것부터 위에서 아래로, 닉네임과 내용이 보인다. 교수 글은 "교수" 이름과 정보색이다', async () => {
+		await open(state(chat()));
+		const [first, second, third] = rows();
+		expect(first.textContent).toContain('단단한 바위');
+		expect(first.textContent).toContain('상태 코드 404는 서버 쪽 오류인가요?');
+		expect(first.getAttribute('data-kind')).toBe('student');
+		expect(second.getAttribute('data-kind')).toBe('professor');
+		expect(second.textContent).toContain('교수');
+		expect(second.querySelector('span')!.className).toContain('text-info-text');
+		expect(first.querySelector('span')!.className).not.toContain('text-info-text');
+		expect(second.className).toContain('bg-info-tint');
+		expect(first.className).not.toContain('bg-info-tint');
+		expect(third.textContent).toContain('수줍은 여우');
+	});
+
+	it('교수 글은 다른 값이 섞여 와도 "교수"로 보인다', async () => {
+		await open(state(chat({ messages: [{ id: 1, author: 'professor', nickname: '이상한 값', body: '공지', at: 'x' }] })));
+		expect(rows()[0].textContent).toContain('교수');
+		expect(rows()[0].textContent).not.toContain('이상한 값');
+	});
+
+	it('글은 쓴 그대로 보인다(HTML이나 링크가 되지 않는다)', async () => {
+		await open(state(chat()));
+		const row = rows()[2];
+		expect(row.textContent).toContain('<b>굵게</b> https://example.com');
+		expect(row.querySelector('b, a')).toBeNull();
+		// 멀리서 읽으므로 낱말 단위로 줄을 바꾸되, 띄어쓰기 없는 긴 글도 카드 밖으로 넘치지 않는다
+		const body = row.querySelector('[data-body]') as HTMLElement;
+		expect(body.className).toContain('break-keep');
+		expect(body.className).toContain('break-words');
+	});
+
+	it('공개된 글만 보인다: 숨긴 글과 내용 없는 항목은 없다', async () => {
+		await open(
+			state(
+				chat({
+					messages: [
+						...MESSAGES,
+						{ id: 4, author: 'student', nickname: '숨은 별', body: '숨긴 글', at: '2026-03-04T05:04:00+00:00', hidden: true },
+						{ id: 5, hidden: true },
+						{ id: 7, author: 'student', nickname: '빈 글', at: '2026-03-04T05:06:00+00:00' }
+					] as ChatMessage[]
+				})
+			)
+		);
+		expect(rows()).toHaveLength(3);
+		expect(rows().map((r) => r.textContent).join()).not.toContain('숨은 별');
+	});
+
+	it('새 글은 아래에 붙고, 숨기면(목록에서 빠져 오면) 사라진다', async () => {
+		await open(state(chat()));
+		const added: ChatMessage = { id: 6, author: 'student', nickname: '느긋한 고래', body: '방금 온 글', at: '2026-03-04T05:05:00+00:00' };
+		await server(state(chat({ messages: [...MESSAGES, added] })));
+		expect(rows().at(-1)!.textContent).toContain('방금 온 글');
+		await server(state(chat({ messages: [MESSAGES[0], MESSAGES[1], added] })));
+		expect(chatBox()!.textContent).not.toContain('굵게');
+		expect(rows()).toHaveLength(3);
+	});
+
+	it('넘치면 오래된 글이 위로 밀려난다: 목록은 아래에 붙고 위가 잘린다(스크롤하지 않는다)', async () => {
+		await open(state(chat()));
+		const list = within(chatBox()!).getByRole('list');
+		const viewport = list.parentElement as HTMLElement;
+		expect(viewport.className).toContain('overflow-hidden');
+		expect(viewport.className).toContain('justify-end');
+		expect(viewport.className).toContain('min-h-0');
+		expect(viewport.className).toContain('flex-1'); // 제목과 안내 사이를 채운다
+		expect(chatBox()!.className).toContain('min-h-0'); // 사이드바 높이 안에서 줄어든다
+		expect(viewport.getAttribute('tabindex')).toBeNull();
+	});
+
+	it('최근 글 50개만 그린다(넘친 옛 글은 어차피 보이지 않는다)', async () => {
+		const many: ChatMessage[] = Array.from({ length: 60 }, (_, i) => ({
+			id: i + 1,
+			author: 'student',
+			nickname: `별${i + 1}`,
+			body: `글 ${i + 1}`,
+			at: '2026-03-04T05:01:00+00:00'
+		}));
+		await open(state(chat({ messages: [...many, { id: 99, author: 'student', nickname: '숨은 별', body: '숨긴 글', at: 'x', hidden: true }] })));
+		expect(rows()).toHaveLength(50);
+		expect(rows()[0].textContent).toContain('글 11');
+		expect(rows().at(-1)!.textContent).toContain('글 60');
+	});
+
+	it('전체 화면 버튼과 끊김 표시는 슬라이드 자리 구석에 있어 채팅 안내를 가리지 않는다', async () => {
+		await open({ ...state(chat()), status: 'reconnecting' });
+		const corner = document.querySelector('[data-corner="bottom-right"]') as HTMLElement;
+		expect(corner.textContent).toContain('연결 끊김');
+		expect(corner.closest('[data-stage]')).not.toBeNull();
+		expect(corner.closest('aside')).toBeNull();
+		expect((corner.closest('[data-stage]') as HTMLElement).className).toContain('relative');
+	});
+
+	it('채팅만 있으면 사이드바에 따로 이름을 붙이지 않는다(안의 채팅 구역 이름과 겹치지 않게). 출석이 있으면 "출석과 채팅"이다', async () => {
+		await open(state(chat()));
+		expect(sidebar()!.getAttribute('aria-label')).toBeNull();
+		cleanup();
+		await open(state(chat(), WINDOW));
+		await code();
+		expect(sidebar()!.getAttribute('aria-label')).toBe('출석과 채팅');
+		await server(state(chat({ on_projector: false }), WINDOW));
+		expect(sidebar()!.getAttribute('aria-label')).toBe('출석');
+	});
+
+	it('아래에 AC21 안내가 보인다', async () => {
+		await open(state(chat({ messages: [] })));
+		expect(within(chatBox()!).getByText(NOTICE)).toBeTruthy();
+	});
+
+	it('프로젝터 화면에는 채팅을 켜고 끄는 조작이 없다(AC22)', async () => {
+		await open(state(chat(), WINDOW));
+		await code();
+		expect(screen.queryAllByRole('switch')).toEqual([]);
+		expect(screen.queryAllByRole('checkbox')).toEqual([]);
+		expect(screen.getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['전체 화면']);
+	});
+
+	it('학생 모두가 보는 화면이라 채팅은 낭독 알림 자리가 아니다', async () => {
+		await open(state(chat()));
+		expect(chatBox()!.querySelector('[aria-live], [role="log"], [role="alert"], [role="status"]')).toBeNull();
+	});
+
+	it('채팅 정보가 없는 상태(이전 서버)와 끝난 수업에는 채팅이 없다', async () => {
+		await open(state(undefined));
+		expect(chatBox()).toBeNull();
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, chat: chat() } }));
+		expect(chatBox()).toBeNull();
+		expect(sidebar()).toBeNull();
 	});
 });
