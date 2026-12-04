@@ -21,6 +21,7 @@
 	import refresh from 'iconoir/icons/regular/refresh.svg?raw';
 	import send from 'iconoir/icons/regular/send.svg?raw';
 	import shieldCheck from 'iconoir/icons/regular/shield-check.svg?raw';
+	import undo from 'iconoir/icons/regular/undo.svg?raw';
 	import user from 'iconoir/icons/regular/user.svg?raw';
 	import warningCircle from 'iconoir/icons/regular/warning-circle.svg?raw';
 	import xmark from 'iconoir/icons/regular/xmark.svg?raw';
@@ -47,6 +48,7 @@
 		refresh,
 		send,
 		'shield-check': shieldCheck,
+		undo,
 		user,
 		'warning-circle': warningCircle,
 		xmark
