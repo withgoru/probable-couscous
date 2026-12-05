@@ -9,7 +9,7 @@ vi.mock('#lib/api.js', async (original) => ({
 }));
 
 import { ApiError, type LookupRecord } from '#lib/api.js';
-import { dateTime } from '#lib/time.js';
+import { fullDateTime } from '#lib/time.js';
 import LookupHistory from './LookupHistory.svelte';
 
 const record = (id: number, over: Partial<LookupRecord> = {}): LookupRecord => ({
@@ -53,7 +53,8 @@ describe('조회 기록 (004 AC28)', () => {
 		await screen.findByText('자해·위기 신호');
 		const [row] = rows();
 		expect(row.querySelector('time')?.getAttribute('datetime')).toBe('2026-12-05T02:10:00Z');
-		expect(row.textContent).toContain(dateTime('2026-12-05T02:10:00Z'));
+		expect(row.textContent).toContain(fullDateTime('2026-12-05T02:10:00Z'));
+		expect(row.textContent).toContain('2026년'); // 보관한 강좌의 기록은 해를 넘길 수 있다
 		expect(row.textContent).toContain('자해·위기 신호');
 		expect(row.textContent).toContain('7주차');
 		expect(row.textContent).toContain('파란고래');
@@ -94,6 +95,7 @@ describe('조회 기록 (004 AC28)', () => {
 		setup();
 		await screen.findByText('협박·위해 예고');
 		expect(rows()[0].textContent).toContain('조회자: —');
+		expect(rows()[0].textContent).toContain('7주차 · — ·');
 		expect(rows()[0].textContent).not.toContain('null');
 	});
 
@@ -121,10 +123,32 @@ describe('조회 기록 (004 AC28)', () => {
 		expect(api.fetchLookups).toHaveBeenCalledTimes(2);
 	});
 
+	it('다시 받다 실패해도 지난 기록은 그대로 두고 이유를 보인다', async () => {
+		api.fetchLookups.mockResolvedValueOnce([record(1)]);
+		setup();
+		await screen.findByText('협박·위해 예고');
+		api.fetchLookups.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		await fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+		expect(await screen.findByText('조회 기록을 불러오지 못했습니다.')).toBeTruthy();
+		expect(rows()).toHaveLength(1);
+		expect(screen.queryByText('조회 기록을 불러오는 중…')).toBeNull();
+	});
+
+	it('받는 중에 카드가 사라지면 한 번 더 받지 않는다', async () => {
+		let first: (v: LookupRecord[]) => void = () => {};
+		api.fetchLookups.mockReturnValueOnce(new Promise((r) => (first = r)));
+		const view = setup(0);
+		await view.rerender({ classroomId: 7, version: 1 });
+		view.unmount();
+		first([]);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(api.fetchLookups).toHaveBeenCalledTimes(1);
+	});
+
 	it('받는 동안에는 받는 중이라고 보인다', () => {
 		api.fetchLookups.mockReturnValue(new Promise(() => {}));
 		setup();
-		expect(screen.getByText('조회 기록을 불러오는 중…')).toBeTruthy();
+		expect(screen.getByText('조회 기록을 불러오는 중…').getAttribute('role')).toBe('status');
 		expect(screen.queryByRole('button', { name: '다시 불러오기' })).toBeNull();
 	});
 

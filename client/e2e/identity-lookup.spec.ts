@@ -109,7 +109,7 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	await expect(entries).toHaveCount(1);
 	await expect(entries.first()).toContainText('심한 괴롭힘·혐오 표현');
 	await expect(entries.first()).toContainText(`대상 글: 7주차 · ${bad.nickname}`);
-	await expect(entries.first()).toContainText('조회자: ');
+	await expect(entries.first()).toContainText(/조회자: [^—\s]+/); // 교수의 GitHub 로그인
 	await expect(history).not.toContainText('20241234');
 	await expect(history).not.toContainText('한지민');
 	await expect(history.getByRole('button')).toHaveText(['다시 불러오기']);
@@ -128,4 +128,9 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	expect(await narrow.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	await narrowCard.scrollIntoViewIfNeeded();
 	await narrow.screenshot({ path: `${SHOTS}admin-390-card.png` });
+	const narrowHistory = narrow.getByRole('region', { name: '조회 기록' });
+	await expect(narrowHistory.getByRole('listitem')).toHaveCount(1);
+	expect(await narrow.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await narrowHistory.scrollIntoViewIfNeeded();
+	await narrow.screenshot({ path: `${SHOTS_T025}admin-390-history.png` });
 });

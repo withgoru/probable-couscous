@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { ApiError, fetchLookups, LOOKUP_REASONS, type LookupRecord } from '#lib/api.js';
-	import { dateTime } from '#lib/time.js';
+	import { fullDateTime } from '#lib/time.js';
 	import ErrorNotice from './ErrorNotice.svelte';
 	import Icon from './Icon.svelte';
 
@@ -17,6 +17,8 @@
 	let loadError = $state<{ title: string; hint?: string } | null>(null);
 	let loading = $state(false);
 	let again = false; // 받는 중에 새로 확인했으면 끝난 뒤 한 번 더 받는다(그 사이 생긴 줄을 놓치지 않게)
+	let gone = false; // 카드가 사라지면(강좌를 바꾸거나 페이지를 떠남) 한 번 더 받지 않는다(리뷰)
+	onDestroy(() => (gone = true));
 
 	async function load() {
 		if (loading) {
@@ -35,7 +37,7 @@
 		} finally {
 			loading = false;
 		}
-		if (again) {
+		if (again && !gone) {
 			again = false;
 			load();
 		}
@@ -57,20 +59,23 @@
 			</button>
 		{/if}
 	</div>
-	<div class="card-content flex flex-col">
+	<div class="card-content flex flex-col gap-3">
+		<!-- 다시 받다 실패해도 지난 기록은 그대로 두고 그 위에 이유를 보인다(지우지 않는 기록이다, 리뷰) -->
 		{#if loadError}
 			<ErrorNotice title={loadError.title} hint={loadError.hint} />
-		{:else if records === null}
-			<p class="text-sm text-muted-foreground">조회 기록을 불러오는 중…</p>
+		{/if}
+		{#if records === null}
+			{#if !loadError}<p role="status" class="text-sm text-muted-foreground">조회 기록을 불러오는 중…</p>{/if}
 		{:else if records.length === 0}
 			<p class="text-sm text-muted-foreground">이 강의실에서 작성자를 확인한 기록이 없습니다.</p>
 		{:else}
 			<ol class="flex flex-col">
 				{#each records as record (record.id)}
-					<li class="flex flex-wrap gap-x-3 gap-y-1 border-t py-3 text-sm first:border-t-0">
-						<time class="text-muted-foreground tabular-nums" datetime={record.at}>{dateTime(record.at)}</time>
+					<!-- 긴 회차 이름·닉네임·로그인도 좁은 화면에서 줄을 바꾼다(리뷰) -->
+					<li class="flex min-w-0 flex-wrap gap-x-3 gap-y-1 border-t py-3 text-sm break-words first:border-t-0 [&>*]:min-w-0">
+						<time class="text-muted-foreground tabular-nums" datetime={record.at}>{fullDateTime(record.at)}</time>
 						<span class="font-medium">{REASON[record.reason] ?? record.reason}</span>
-						<span class="min-w-0 break-words text-muted-foreground">
+						<span class="text-muted-foreground">
 							대상 글: {record.session_title} · {record.nickname ?? '—'} · “{record.excerpt}”
 						</span>
 						<span class="text-muted-foreground">조회자: {record.viewer ?? '—'}</span>

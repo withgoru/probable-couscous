@@ -542,7 +542,45 @@ describe('조회 기록 (004 AC28, T025)', () => {
 		expect(api.fetchLookups).toHaveBeenCalledTimes(2);
 		expect(history.textContent).toContain('협박·위해 예고');
 		expect(history.textContent).not.toContain('20231234'); // 결과는 작성자 확인 카드에만
+		// 다시 확인할 때마다 다시 받는다(두 번째부터도)
+		await fireEvent.click(screen.getByRole('button', { name: '작성자 확인 (기록됩니다)' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '작성자 확인' }));
+		await waitFor(() => expect(api.fetchLookups).toHaveBeenCalledTimes(3));
 		api.fetchSessionChat.mockImplementation(async () => []);
+	});
+
+	it('확인이 실패해도 조회 기록을 다시 받는다(서버가 기록을 남긴 뒤 응답만 잃었을 수 있다)', async () => {
+		api.fetchSessionChat.mockImplementation(async () => [ROW]);
+		api.lookupAuthor.mockRejectedValue(new TypeError('Failed to fetch'));
+		render(AdminPage, page());
+		await waitFor(() => expect(api.fetchLookups).toHaveBeenCalledTimes(1));
+		await fireEvent.click(await screen.findByRole('radio', { name: /문제의 글/ }));
+		await fireEvent.change(screen.getByRole('combobox', { name: /사유/ }), { target: { value: 'threat' } });
+		await fireEvent.click(screen.getByRole('button', { name: '작성자 확인 (기록됩니다)' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '작성자 확인' }));
+		await screen.findByText('작성자를 확인하지 못했습니다. 다시 시도해 주세요.');
+		await waitFor(() => expect(api.fetchLookups).toHaveBeenCalledTimes(2));
+		api.fetchSessionChat.mockImplementation(async () => []);
+	});
+
+	it('회차와 상관없다: 회차가 없어도 있고, 회차를 바꿔도 다시 받지 않는다', async () => {
+		render(AdminPage, { params: { id: '7' }, data: { me: null, classroom: MINE, roster: ROSTER, invite: INVITE, sessions: [], notice: null } });
+		expect(screen.getByRole('region', { name: '조회 기록' })).toBeTruthy();
+		cleanup();
+		api.fetchLookups.mockClear();
+		render(AdminPage, page());
+		await waitFor(() => expect(api.fetchLookups).toHaveBeenCalledTimes(1));
+		await fireEvent.keyDown(screen.getByRole('button', { name: /회차 선택/ }), { key: 'Enter' });
+		await fireEvent.click(await screen.findByRole('menuitemradio', { name: /1회차/ }));
+		await waitFor(() => expect(api.fetchSessionChat).toHaveBeenLastCalledWith(7, 1));
+		expect(api.fetchLookups).toHaveBeenCalledTimes(1);
+	});
+
+	it('강좌가 바뀌면 그 강좌의 기록을 받는다', async () => {
+		const view = render(AdminPage, page());
+		await waitFor(() => expect(api.fetchLookups).toHaveBeenLastCalledWith(7));
+		await view.rerender(page({ ...MINE, id: 8 } as unknown as typeof MINE));
+		await waitFor(() => expect(api.fetchLookups).toHaveBeenLastCalledWith(8));
 	});
 
 	it('보관된 강좌에서도 있다', async () => {
