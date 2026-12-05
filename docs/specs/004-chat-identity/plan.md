@@ -1,6 +1,6 @@
 ---
 spec: 004-chat-identity
-status: draft           # draft | approved | stale
+status: approved           # draft | approved | stale
 updated: 2026-12-05
 ---
 
