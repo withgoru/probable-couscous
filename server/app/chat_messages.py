@@ -165,11 +165,16 @@ _LATEST_ACTION = (
 )
 
 
-def recent_query() -> str:
-    """회차의 글을 번호 역순으로, 마지막 관리 기록과 함께 읽는 질의(`chat_messages_session_order` 색인)."""
+def recent_query(before: bool = False) -> str:
+    """회차의 글을 번호 역순으로, 마지막 관리 기록과 함께 읽는 질의(`chat_messages_session_order` 색인).
+
+    `before`면 세 번째 인자보다 번호가 작은 글만 읽는다(이전 글 더 보기, T030).
+    """
     return (
         _SELECT.replace(" FROM chat_messages m", ", " + _LATEST_ACTION + " FROM chat_messages m", 1)
-        + " WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY m.id DESC"
+        + " WHERE m.classroom_id = ? AND m.session_id = ?"
+        + (" AND m.id < ?" if before else "")
+        + " ORDER BY m.id DESC"
     )
 
 
@@ -177,18 +182,22 @@ def recent_messages(
     db: sqlite3.Connection,
     classroom_id: int,
     session_id: int,
-    viewer: Literal["student", "projector"],
+    viewer: ListViewer,
     now: datetime,
     membership_id: int | None = None,
+    before: int | None = None,
 ) -> tuple[list[dict], bool]:
     """보는 사람에게 보이는 글 가운데 번호가 큰 `RECENT_LIMIT`개(번호 순)와, 그보다 오래된 보이는 글이 있는지.
 
     번호 역순으로 읽으며 `_shape`로 거르고, 하나 더 보이는 글을 만나면 멈춘다. 보이지 않는 글(남의 대기·숨긴 글)은
     세지 않으므로 화면에는 늘 30개가 보인다. 공개 시각은 목록 전체와 같은 규칙(`_shape`)으로 비교한다.
+    `before`가 있으면 그 번호보다 작은 글에서 같은 일을 한다(이전 글 더 보기, AC34). 번호는 바뀌지 않으므로
+    그사이 새 글·숨김이 생겨도 쪽이 밀리지 않는다.
     """
     picked: list[dict] = []
     has_more = False
-    for row in db.execute(recent_query(), (classroom_id, session_id)):
+    params = (classroom_id, session_id) if before is None else (classroom_id, session_id, before)
+    for row in db.execute(recent_query(before is not None), params):
         hidden_now = is_hidden(() if row["latest_action"] is None else (row["latest_action"],))
         item = _shape(row, viewer, hidden_now, now, membership_id)
         if item is None:

@@ -22,11 +22,12 @@ from app.chat_messages import (
     hidden,
     insert_message,
     load_message,
+    recent_messages,
     session_messages,
     view,
 )
 from app.class_access import guard_class
-from app.class_state import viewable_session
+from app.class_state import NO_STORE, viewable_session
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
 from app.realtime import PROFESSOR_ONLY, publish_class
@@ -209,6 +210,49 @@ def replay_messages(session_id: int, granted: ViewGuard, db: Db, request: Reques
         granted.actor.membership_id if student else None,
     )
     return {"messages": messages}
+
+
+# --- 이전 글 더 보기(AC34, T030) ------------------------------------------------------------
+
+# 화면은 이 응답의 문구를 보이지 않고 스펙의 "이전 글을 불러오지 못했습니다. 다시 눌러 주세요."를 보인다(T032)
+BAD_BEFORE = "이전 글의 기준 번호가 올바르지 않습니다."
+OLDER_NOT_LIVE = "진행 중인 수업에서만 이전 글을 불러올 수 있습니다."
+_MAX_ID = 2**63 - 1  # SQLite 정수 범위
+
+
+def _before(raw: str | None) -> int:
+    if raw is None or not raw.isascii() or not raw.isdigit():
+        raise HTTPException(status_code=422, detail=BAD_BEFORE)
+    number = int(raw)
+    if not 1 <= number <= _MAX_ID:
+        raise HTTPException(status_code=422, detail=BAD_BEFORE)
+    return number
+
+
+@router.get("/api/class/{classroom_id}/sessions/{session_id}/chat/older")
+def older_messages(session_id: int, granted: ViewGuard, db: Db, request: Request, before: str | None = None):
+    """`before`보다 번호가 작은 보이는 글 30개(번호 순)와 그보다 오래된 보이는 글이 있는지(AC34).
+
+    보는 사람의 규칙은 `live`와 같다: 학생은 본인 글 포함, 프로젝터(`?role=projector`)는 공개 보기, 교수는 교수 보기.
+    학생 화면만 부른다(교수 화면은 모든 글을 가졌고 프로젝터에는 더 보기가 없다, AC12·AC21).
+    진행 중인 회차만 된다. 끝난 회차는 다시 보기 목록이 모든 글이다(AC8).
+    """
+    boundary = _before(before)
+    classroom_id = granted.resource.id
+    student = granted.actor.kind == "student"
+    if student:
+        viewer = "student"
+    else:
+        viewer = "projector" if request.query_params.get("role") == "projector" else "professor"
+    now = request.app.state.clock.now()
+    with read_snapshot(db):
+        row = viewable_session(db, classroom_id, session_id, student)
+        if row["status"] != "live":
+            raise HTTPException(status_code=409, detail=OLDER_NOT_LIVE)
+        messages, has_more = recent_messages(
+            db, classroom_id, session_id, viewer, now, granted.actor.membership_id if student else None, boundary
+        )
+    return JSONResponse({"messages": messages, "has_more": has_more}, headers=NO_STORE)
 
 
 # --- 관리 페이지의 회차 글 목록(AC24, T010) ------------------------------------------------------
