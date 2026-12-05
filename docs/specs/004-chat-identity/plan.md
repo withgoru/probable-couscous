@@ -1,7 +1,7 @@
 ---
 spec: 004-chat-identity
-status: approved        # draft | approved | stale
-updated: 2026-12-02
+status: stale           # draft | approved | stale
+updated: 2026-12-05
 ---
 
 # 계획: 채팅 최소형 + 작성자 확인 최소형
