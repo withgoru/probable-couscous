@@ -1,5 +1,5 @@
 import type { AttendanceWindow, LiveState } from './classLive';
-import type { ChatMessage } from './chat';
+import type { ChatMessage, OlderChat } from './chat';
 
 
 export type Me = { github_id: number; login: string };
@@ -817,6 +817,19 @@ export async function saveChatStartMode(classroomId: number, readOnly: boolean, 
 export async function fetchChatReplay(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<ChatMessage[]> {
 	return (await getJson<{ messages: ChatMessage[] }>(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/chat`))
 		.messages;
+}
+
+/**
+ * 이전 글 더 보기(AC34). `before`보다 번호가 작은 보이는 글 30개(번호 순)와 그보다 오래된 글이 남았는지.
+ * 실패는 서버 안내를 담은 ApiError다. 화면은 이 안내 대신 스펙 문구를 보인다(T032).
+ */
+export function fetchOlderChat(
+	classroomId: number,
+	sessionId: number,
+	before: number,
+	fetchFn: FetchFn = fetch
+): Promise<OlderChat> {
+	return getJson<OlderChat>(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/chat/older?before=${before}`);
 }
 
 /** 관리 페이지의 회차 글 한 줄(AC24). 닉네임만 있고 학번·이름은 없다(C7). */

@@ -11,7 +11,8 @@
  * `goodbye`를 받거나 4403으로 닫히면(명단에서 빠짐, 로그인 끊김) 다시 붙지 않는다.
  */
 
-import { hideMessage, putMessage, type ChatMessage, type LiveChat } from './chat';
+import { fetchOlderChat } from './api';
+import { hideMessage, mergeOlder, putInWindow, windowed, type ChatMessage, type LiveChat } from './chat';
 import type { Position } from './deckBridge';
 
 export type Role = 'professor' | 'projector' | 'student';
@@ -90,6 +91,8 @@ class LocalPut {
 }
 
 export const RETRY_DELAYS = [1_000, 2_000, 5_000, 10_000];
+/** 이전 글 더 보기의 결과. none: 더 볼 글이 없음, stale: 그사이 다시 받아 응답을 버림. */
+export type OlderResult = 'loaded' | 'stale' | 'none';
 export const GOODBYE_CODE = 4403;
 const OFFLINE: GotoFailure = { reason: 'offline', message: '연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.' };
 
@@ -159,6 +162,11 @@ export function connectClass(classroomId: number, options: Options) {
 	let queued: (Incoming | LocalPut)[] = [];
 	// 숨김 알림을 받았고 그 뒤 복원 알림이 없는 글 번호. 숨김이 보내기 응답보다 먼저 온 내 글을 숨김 항목으로 넣는다(AC17)
 	const hiddenSeen = new Set<number>();
+	// 004 T031 이전 글 더 보기. 받은 상태가 바뀔 때마다(다시 받기) 세대가 오른다. 늦게 온 이전 글 응답은 세대로 가려 버린다
+	let generation = 0;
+	let older: Promise<OlderResult> | null = null;
+	// 이전 글을 불러오는 동안 온 채팅 알림. 붙인 뒤 다시 적용해 그 사이의 숨김·복원을 붙인 글에도 반영한다
+	let olderEvents: Incoming[] | null = null;
 	let mode: 'follow' | 'browse' = 'follow';
 	let nextReq = 0;
 	const pending = new Map<string, { resolve: (v: number) => void; reject: (f: GotoFailure) => void }>();
@@ -183,6 +191,8 @@ export function connectClass(classroomId: number, options: Options) {
 						// 프로젝터는 교수 로그인으로 열리므로 공개 보기를 고른다(숨긴 글·대기 글 없음, 004 AC21). 연결 주소와 같다
 						`/api/class/${classroomId}/sessions/${focus}/live${role === 'projector' ? '?role=projector' : ''}`
 					);
+		// 학생·프로젝터의 최근 30개: 경계 번호를 정해 둔다(004 T031)
+		if (state?.chat) state.chat = windowed(state.chat);
 		return { liveSessionId: list.live_session_id, state };
 	}
 
@@ -199,6 +209,7 @@ export function connectClass(classroomId: number, options: Options) {
 				const { liveSessionId, state } = await fetchAll();
 				if (stopped) return;
 				loadFailures = 0;
+				generation += 1;
 				update({ liveSessionId, state, loadError: null, loaded: true });
 				const events = queued;
 				queued = [];
@@ -267,6 +278,7 @@ export function connectClass(classroomId: number, options: Options) {
 		const state = snapshot.state;
 		if (!state || event.session_id !== state.session.id) return;
 		if (event.type === 'chat.created' && role !== 'professor') return;
+		olderEvents?.push(event);
 		if (event.type === 'chat.hidden') {
 			const id = event.message_id;
 			if (typeof id !== 'number') return reload();
@@ -280,7 +292,36 @@ export function connectClass(classroomId: number, options: Options) {
 		const message = event.message as ChatMessage | undefined;
 		if (!message || typeof message !== 'object' || typeof message.id !== 'number') return reload();
 		if (message.hidden !== true) hiddenSeen.delete(message.id); // 복원(공개 뒤 chat.message, 공개 전 chat.created)
-		setChat(state, (chat) => ({ ...chat, messages: putMessage(chat.messages, message, role) }));
+		setChat(state, (chat) => putInWindow(chat, message, role));
+	}
+
+	/**
+	 * 이전 글 더 보기(AC34). 지금 목록의 가장 작은 번호를 경계로 30개를 받아 위에 붙인다.
+	 * - 불러오는 중에 다시 부르면 같은 요청을 기다린다(두 번 요청하지 않음).
+	 * - 그사이 다시 받았거나 회차가 바뀌었으면 응답을 버린다('stale'). 다시 받은 목록이 더 새롭다.
+	 * - 그사이 온 채팅 알림은 붙인 뒤 다시 적용한다. 쪽을 읽은 뒤의 숨김·복원도 붙인 글에 반영된다.
+	 * - 실패하면 목록을 그대로 두고 거절한다. 다시 부르면 같은 경계로 요청한다.
+	 */
+	async function fetchOlder(): Promise<OlderResult> {
+		const state = snapshot.state;
+		const chat = state?.chat;
+		if (!state || !chat?.has_more || chat.floor === undefined) return 'none';
+		const startedAt = generation;
+		const sessionId = state.session.id;
+		olderEvents = [];
+		try {
+			const page = await fetchOlderChat(classroomId, sessionId, chat.floor, fetchFn);
+			const now = snapshot.state;
+			// 다시 받는 중이면 곧 받은 목록이 덮으므로 붙이지 않는다(화면이 성공으로 알고 스크롤·초점을 옮기지 않게)
+			if (stopped || loading || generation !== startedAt || !now?.chat || now.session.id !== sessionId) return 'stale';
+			const events = olderEvents;
+			olderEvents = null;
+			setState({ ...now, chat: mergeOlder(now.chat, page) });
+			for (const event of events) applyChat(event);
+			return 'loaded';
+		} finally {
+			olderEvents = null;
+		}
 	}
 
 	/**
@@ -302,7 +343,8 @@ export function connectClass(classroomId: number, options: Options) {
 			role === 'student' && message.mine && hiddenSeen.has(message.id)
 				? { id: message.id, hidden: true, mine: true }
 				: message;
-		setState({ ...state, chat: { ...state.chat, messages: putMessage(state.chat.messages, item, role) } });
+		// 보내는 사이 다시 받아 내 글이 경계 밖이 됐으면 넣지 않는다(더 보기로 내 글 표시와 함께 온다)
+		setState({ ...state, chat: putInWindow(state.chat, item, role) });
 	}
 
 	function apply(event: Incoming) {
@@ -508,6 +550,11 @@ export function connectClass(classroomId: number, options: Options) {
 			// 다시 받는 중이면 받은 상태 위에 넣는다. 지금 넣으면 그 글이 없는 옛 스냅숏이 덮는다
 			if (loading) queued.push(put);
 			else putLocal(put);
+		},
+		/** 이전 글 더 보기(AC34). 학생 화면이 부른다. 실패하면 거절하고 목록은 그대로다. */
+		loadOlder(): Promise<OlderResult> {
+			if (!older) older = fetchOlder().finally(() => (older = null));
+			return older;
 		},
 		reload,
 		stop() {

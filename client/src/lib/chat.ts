@@ -26,9 +26,22 @@ export type LiveChat = {
 	read_only: boolean;
 	on_projector: boolean;
 	messages: ChatMessage[];
+	/**
+	 * 학생·프로젝터: 목록보다 오래된 보이는 글이 더 있는가(004 AC34, AC21). 다시 받을 때는 최근 30개만 온다.
+	 * 교수 화면은 모든 글이라 늘 거짓이다(AC12).
+	 */
+	has_more?: boolean;
+	/**
+	 * 화면 쪽 값(서버는 주지 않는다): 지금까지 받은 가장 오래된 쪽의 경계 번호. '이전 글 더 보기'의 `before`이고,
+	 * 이보다 오래된 모르는 글은 알림으로 와도 넣지 않는다. 숨김 알림으로 맨 위 글이 빠지거나 목록이 비어도 그대로다.
+	 * `has_more`가 참일 때만 뜻이 있다(`windowed`, `mergeOlder`가 정한다).
+	 */
+	floor?: number;
 	/** 서버 시각. 공개까지 남은 초를 셀 때 쓴다. */
 	server_now?: string;
 };
+/** 이전 글 한 쪽(`chat/older`, AC34). */
+export type OlderChat = { messages: ChatMessage[]; has_more: boolean };
 export type ChatRole = 'professor' | 'projector' | 'student';
 
 /** 글 길이 상한(AC3). 서버 `chat_core.MAX_BODY`와 같다. */
@@ -81,4 +94,31 @@ export function hideMessage(list: ChatMessage[], id: number, role: ChatRole): Ch
 	if (role === 'professor') return list.map((m) => (m.id === id ? { ...m, hidden: true } : m));
 	if (role === 'student' && before.mine) return list.map((m) => (m.id === id ? { id, hidden: true, mine: true } : m));
 	return list.filter((m) => m.id !== id);
+}
+
+/**
+ * 알림의 글을 목록에 넣는다(004 T031). 새 글은 30개를 넘어도 쌓인다(AC35).
+ * 더 오래된 글이 남아 있을 때(`has_more`) 목록의 가장 작은 번호보다 작은 모르는 글(복원)은 넣지 않는다. 맨 위에 끼우면
+ * 그 사이의 글이 빠진 채 이어져 보이기 때문이다. 그 글은 '이전 글 더 보기'로 받을 때 그때의 상태로 온다(plan "화면의 목록 상태").
+ */
+export function putInWindow(chat: LiveChat, incoming: ChatMessage, role: ChatRole): LiveChat {
+	const floor = chat.has_more ? chat.floor : undefined;
+	if (floor !== undefined && incoming.id < floor && !chat.messages.some((m) => m.id === incoming.id)) return chat;
+	return { ...chat, messages: putMessage(chat.messages, incoming, role) };
+}
+
+/** 서버에서 통째로 받은 목록에 경계 번호를 정한다(처음 열기, 새로 고침, 다시 연결). 가장 오래된 받은 글의 번호다. */
+export function windowed(chat: LiveChat): LiveChat {
+	const { floor: _old, ...rest } = chat;
+	return chat.has_more && chat.messages.length > 0 ? { ...rest, floor: chat.messages[0].id } : rest;
+}
+
+/** 이전 글 한 쪽을 위에 붙인다(AC34). 이미 있는 번호는 지금 목록 쪽을 지킨다(다시 눌러도 두 번 붙지 않음). */
+export function mergeOlder(chat: LiveChat, page: OlderChat): LiveChat {
+	const known = new Set(chat.messages.map((m) => m.id));
+	const added = page.messages.filter((m) => !known.has(m.id));
+	const messages = [...added, ...chat.messages].sort((a, b) => a.id - b.id);
+	const floor = page.messages.length > 0 ? Math.min(...page.messages.map((m) => m.id)) : chat.floor;
+	const { floor: _old, ...rest } = chat;
+	return page.has_more && floor !== undefined ? { ...rest, messages, has_more: true, floor } : { ...rest, messages, has_more: false };
 }

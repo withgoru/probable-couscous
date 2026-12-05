@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_MAX, chatLength, hideMessage, putMessage, type ChatMessage } from './chat';
+import { CHAT_MAX, chatLength, hideMessage, mergeOlder, putInWindow, putMessage, windowed, type ChatMessage, type LiveChat } from './chat';
 
 describe('chatLength: 서버와 같은 규칙(NFC, 앞뒤 공백 뺌, 코드 포인트, AC3)', () => {
 	it('한글과 영문은 한 글자씩 센다', () => {
@@ -134,5 +134,114 @@ describe('hideMessage: 숨김 알림(AC15~AC17)', () => {
 		const list = [student(1)];
 		expect(hideMessage(list, 9, 'student')).toBe(list);
 		expect(hideMessage(list, 9, 'professor')).toBe(list);
+	});
+});
+
+describe('최근 30개 목록 (004 T031, AC34·AC35·AC21)', () => {
+	const m = (id: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+		id,
+		author: 'student',
+		nickname: `학생${id}`,
+		body: `글${id}`,
+		at: '2026-03-01T09:00:00+00:00',
+		...extra
+	});
+	const chat = (ids: number[], has_more: boolean): LiveChat =>
+		windowed({ read_only: false, on_projector: false, messages: ids.map((id) => m(id)), has_more });
+	const ids = (c: LiveChat) => c.messages.map((x) => x.id);
+
+	describe('putInWindow: 알림 넣기', () => {
+		it('새 글은 30개를 넘어도 아래에 쌓인다(AC35)', () => {
+			let c = chat([11, 12], true);
+			for (let id = 13; id <= 50; id += 1) c = putInWindow(c, m(id), 'student');
+			expect(c.messages).toHaveLength(40);
+			expect(ids(c).at(-1)).toBe(50);
+		});
+
+		it('더 오래된 글이 남아 있으면 목록의 가장 작은 번호보다 작은 새 글(복원)은 넣지 않는다', () => {
+			const c = chat([11, 12], true);
+			expect(putInWindow(c, m(5), 'student')).toBe(c);
+			expect(putInWindow(c, m(5), 'projector')).toBe(c);
+		});
+
+		it('경계 안의 복원은 번호 자리에 넣는다', () => {
+			const c = chat([11, 14], true);
+			expect(ids(putInWindow(c, m(12), 'student'))).toEqual([11, 12, 14]);
+		});
+
+		it('이미 가진 번호는 경계보다 작아도 그 자리에서 바꿔 넣는다', () => {
+			const c = chat([11, 14], true);
+			const hidden = { ...c, messages: [{ id: 11, hidden: true, mine: true } as ChatMessage, m(14)] };
+			expect(putInWindow(hidden, m(11), 'student').messages[0]).toEqual({ ...m(11), mine: true });
+		});
+
+		it('더 오래된 글이 없으면 작은 번호도 자리에 넣는다(교수 화면, 처음부터 다 받은 목록)', () => {
+			expect(ids(putInWindow(chat([11, 12], false), m(5), 'student'))).toEqual([5, 11, 12]);
+			const professor = { ...chat([11, 12], false), has_more: undefined };
+			expect(ids(putInWindow(professor, m(5), 'professor'))).toEqual([5, 11, 12]);
+		});
+
+		it('경계는 맨 위 글이 숨김으로 빠지거나 목록이 비어도 그대로다(리뷰)', () => {
+			const c = chat([11, 12], true);
+			const emptied = { ...c, messages: [] };
+			expect(putInWindow(emptied, m(5), 'student')).toBe(emptied); // 경계 밖 복원은 여전히 넣지 않는다
+			expect(ids(putInWindow(emptied, m(11), 'student'))).toEqual([11]); // 원래 목록 안의 글 복원은 넣는다
+			expect(ids(putInWindow({ ...c, messages: [m(12)] }, m(11), 'student'))).toEqual([11, 12]);
+		});
+
+		it('더 오래된 글이 없는 빈 목록에는 그대로 넣는다', () => {
+			expect(ids(putInWindow(chat([], false), m(5), 'student'))).toEqual([5]);
+		});
+	});
+
+	describe('windowed: 통째로 받은 목록의 경계', () => {
+		it('더 오래된 글이 남았으면 가장 오래된 받은 글의 번호다', () => {
+			expect(chat([41, 42], true).floor).toBe(41);
+		});
+
+		it('남은 글이 없으면 경계가 없다(예전 값도 지운다)', () => {
+			expect(chat([41, 42], false).floor).toBeUndefined();
+			expect(windowed({ ...chat([41], false), floor: 3 }).floor).toBeUndefined();
+		});
+	});
+
+	describe('mergeOlder: 이전 글 붙이기', () => {
+		it('받은 글을 위에 붙이고 남았는지를 바꾼다', () => {
+			const merged = mergeOlder(chat([31, 32], true), { messages: [m(1), m(2)], has_more: false });
+			expect(ids(merged)).toEqual([1, 2, 31, 32]);
+			expect(merged.has_more).toBe(false);
+			expect(merged.floor).toBeUndefined();
+		});
+
+		it('경계는 받은 쪽의 가장 작은 번호로 내려간다', () => {
+			const merged = mergeOlder(chat([31, 32], true), { messages: [m(5), m(9)], has_more: true });
+			expect(merged.floor).toBe(5);
+			expect(putInWindow(merged, m(4), 'student')).toBe(merged);
+			expect(ids(putInWindow(merged, m(6), 'student'))).toEqual([5, 6, 9, 31, 32]);
+		});
+
+		it('쪽에 보일 글이 하나도 없으면 경계를 지킨다', () => {
+			expect(mergeOlder(chat([31], true), { messages: [], has_more: true }).floor).toBe(31);
+		});
+
+		it('이미 있는 번호는 한 번만 남고 지금 목록 쪽을 지킨다(다시 눌러도 두 번 붙지 않음)', () => {
+			const base = chat([2, 31], true);
+			base.messages[0] = { id: 2, hidden: true, mine: true };
+			const merged = mergeOlder(base, { messages: [m(1), m(2)], has_more: true });
+			expect(ids(merged)).toEqual([1, 2, 31]);
+			expect(merged.messages[1]).toEqual({ id: 2, hidden: true, mine: true });
+			expect(merged.has_more).toBe(true);
+		});
+
+		it('순서가 섞여 와도 번호 순이다', () => {
+			const merged = mergeOlder(chat([31], true), { messages: [m(3), m(1)], has_more: false });
+			expect(ids(merged)).toEqual([1, 3, 31]);
+		});
+
+		it('모드·프로젝터 표시는 그대로다', () => {
+			const base = { ...chat([31], true), read_only: true, on_projector: true, server_now: 'x' };
+			const merged = mergeOlder(base, { messages: [m(1)], has_more: false });
+			expect([merged.read_only, merged.on_projector, merged.server_now]).toEqual([true, true, 'x']);
+		});
 	});
 });

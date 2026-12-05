@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS } from './api';
+import { ApiError, archiveClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -770,6 +770,19 @@ describe('채팅 (004 T014)', () => {
 		const fetch = vi.fn(() => json(200, { messages: [MSG] }));
 		expect(await fetchChatReplay(7, 5, fetch)).toEqual([MSG]);
 		expect(call(fetch)[0]).toBe('/api/class/7/sessions/5/chat');
+	});
+
+	it('fetchOlderChat: 경계 번호보다 오래된 글과 남았는지(AC34)', async () => {
+		const fetch = vi.fn(() => json(200, { messages: [MSG], has_more: true }));
+		expect(await fetchOlderChat(7, 5, 41, fetch)).toEqual({ messages: [MSG], has_more: true });
+		expect(call(fetch)[0]).toBe('/api/class/7/sessions/5/chat/older?before=41');
+	});
+
+	it('fetchOlderChat: 실패하면 서버 안내를 담은 ApiError', async () => {
+		const fetch = vi.fn(() => json(409, { detail: '진행 중인 수업에서만 이전 글을 불러올 수 있습니다.' }));
+		const err = await fetchOlderChat(7, 5, 41, fetch).catch((e) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect([err.status, err.message]).toEqual([409, '진행 중인 수업에서만 이전 글을 불러올 수 있습니다.']);
 	});
 
 	it('fetchSessionChat: 관리 페이지의 회차 글 목록(AC24)', async () => {
