@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { flushSync, tick } from 'svelte';
 	import type { ApiError } from '#lib/api.js';
 	import type { ChatMessage, LiveChat } from '#lib/chat.js';
+	import type { OlderResult } from '#lib/classLive.js';
 	import { clockTime } from '#lib/time.js';
 	import ChatInput from './ChatInput.svelte';
 	import Icon from './Icon.svelte';
@@ -12,6 +13,8 @@
 	// 목록은 role="log". 채팅 탭이 열려 있을 때만 새 글을 읽는다(plan 위험 6).
 	// 숨긴 내 글(T017, AC17)은 그 자리에 "교수님이 이 글을 숨겼습니다."로 남는다. 남의 숨긴 글은 목록에서 빠져 온다(chat.ts).
 	// 다시 보기(T017, AC8, `replay`): 끝난 회차라 읽기만 한다. 입력 줄·읽기 전용·공개 대기 안내가 없고, 새 글 낭독 자리도 아니다.
+	// 이전 글 더 보기(T032, AC34): 더 오래된 글이 있을 때(`has_more`) 목록 맨 위의 버튼으로 30개씩 위에 붙인다.
+	// 불러오기는 부모가 준 onLoadOlder(classLive.loadOlder)가 하고, 이 컴포넌트는 스크롤·포커스·낭독만 맞춘다.
 	// 입력 줄(T016): 보내기(AC2), 길이(AC3), 보내기 간격(AC4), 읽기 전용(AC9, AC10), 연결 끊김(C12).
 	// 보낸 글은 응답으로 받은 그대로 onPosted로 넘긴다. 목록에 넣는 일은 classLive.putChat이 한다(T014)
 	let {
@@ -24,7 +27,8 @@
 		onPosted = () => {},
 		onRefused = () => {},
 		clockSync = { serverNow: null, offset: 0 },
-		offlineNotice
+		offlineNotice,
+		onLoadOlder
 	}: {
 		chat: LiveChat;
 		active: boolean;
@@ -41,6 +45,11 @@
 		clockSync?: { serverNow: string | null; offset: number };
 		/** 연결 끊김 안내(수업 화면 맨 위)의 id. 막힌 보내기가 그 안내를 설명으로 가리킨다 */
 		offlineNotice?: string;
+		/**
+		 * 이전 글을 불러와 목록(chat)에 붙인다(classLive.loadOlder). 붙이기 바로 전에 beforeMerge를 부른다.
+		 * 없으면(다시 보기) 버튼이 없다. 실패하면 거절한다
+		 */
+		onLoadOlder?: (beforeMerge: () => void) => Promise<OlderResult>;
 	} = $props();
 	const uid = $props.id();
 
@@ -68,7 +77,7 @@
 	// 스크롤 위치를 잃는다) 맨 아래를 보던 학생은 다시 맨 아래로 간다(리뷰)
 	$effect(() => {
 		void shown.length;
-		if (replay || !active || !box || !atBottom) return; // 다시 보기는 처음부터 읽는다(맨 위에서 연다)
+		if (replay || !active || !box || !atBottom || prepending) return; // 다시 보기는 처음부터 읽는다(맨 위에서 연다)
 		const el = box;
 		void tick().then(() => (el.scrollTop = el.scrollHeight));
 	});
@@ -101,6 +110,67 @@
 		const timer = setTimeout(() => (clock = Date.now()), next - now + 1);
 		return () => clearTimeout(timer);
 	});
+
+	// ── 이전 글 더 보기(T032, AC34) ──
+	const MORE = '이전 글 더 보기';
+	const MORE_FAILED = '이전 글을 불러오지 못했습니다. 다시 눌러 주세요.';
+	const canLoadOlder = $derived(!replay && !!onLoadOlder && !!chat.has_more);
+	let loadingOlder = $state(false);
+	let olderFailed = $state(false);
+	// 글이 붙는 순간에만 목록의 낭독을 끈다. 붙은 글 30개가 새 글로 한꺼번에 읽히지 않게 하고,
+	// 요청하는 동안 온 새 글은 그대로 읽는다(plan 위험 10, 리뷰)
+	let quiet = $state(false);
+	// 붙이는 중에는 맨 아래 따라가기를 하지 않는다. 보던 자리는 아래 보정이 맞춘다(리뷰)
+	let prepending = false;
+	type Mark = { top: number; height: number; anchor: HTMLElement | null; anchorTop: number };
+
+	/** 붙이기 바로 전에 잰다. 요청하는 사이 아래에 붙은 새 글은 보정에 섞이지 않는다(리뷰). */
+	function measure(): Mark | null {
+		if (!box) return null;
+		const anchor = box.querySelector<HTMLElement>('li');
+		return { top: box.scrollTop, height: box.scrollHeight, anchor, anchorTop: anchor?.getBoundingClientRect().top ?? 0 };
+	}
+	/** 보던 글(붙이기 전 맨 위 글)이 내려간 만큼 내려 제자리에 둔다. 그 글이 그사이 빠졌으면 늘어난 높이로 맞춘다. */
+	function keepPlace(mark: Mark | null) {
+		if (!box || !mark) return;
+		if (mark.anchor?.isConnected) box.scrollTop += mark.anchor.getBoundingClientRect().top - mark.anchorTop;
+		else box.scrollTop = mark.top + (box.scrollHeight - mark.height);
+		// atBottom은 scrollTop이 바뀔 때 오는 scroll 이벤트가 다시 잰다
+	}
+	function mute() {
+		quiet = true;
+		flushSync(); // 글·안내가 들어가기 전에 낭독이 꺼져 있게
+	}
+
+	async function loadOlder() {
+		if (loadingOlder || !onLoadOlder) return;
+		loadingOlder = true;
+		olderFailed = false;
+		const marks: { at: Mark | null } = { at: null };
+		try {
+			const result = await onLoadOlder(() => {
+				marks.at = measure();
+				prepending = true;
+				mute();
+			});
+			await tick(); // 붙은 글이 그려진 뒤
+			// 버린 응답(곧 다시 받은 목록이 덮는다)·더 볼 글 없음: 그대로 둔다
+			if (result === 'loaded') keepPlace(marks.at);
+		} catch {
+			mute(); // 목록 안의 안내가 목록 글로 한 번 더 읽히지 않게(알림으로 읽힌다)
+			olderFailed = true; // 목록은 그대로다(붙이지 않았다)
+		} finally {
+			loadingOlder = false;
+			prepending = false;
+			await tick();
+			quiet = false;
+			// 버튼이 사라져 포커스를 잃었으면 화면에 보이는 목록 상자로 옮긴다(사용자 결정 2026-12-05).
+			// 남아 있으면 버튼에, 학생이 다른 곳(입력 줄 등)으로 옮겼으면 그대로 둔다
+			const lost = !document.activeElement || document.activeElement === document.body;
+			// 상자는 누른 버튼을 품고 있어 이미 화면에 있다. 페이지가 상자 쪽으로 스크롤해 보던 글이 움직이지 않게 한다(실제 브라우저에서 확인)
+			if (!canLoadOlder && lost) box?.focus({ preventScroll: true });
+		}
+	}
 
 	// ── 입력 줄(ChatInput) ──
 	// 교수가 읽기 전용으로 바꾼 직후에 보내 거절되면(409), 바뀜 알림이 오기 전이라도 안내를 보인다.
@@ -141,10 +211,24 @@
 		onscroll={onScroll}
 		role={replay ? 'region' : 'log'}
 		aria-label="채팅"
-		aria-live={replay ? undefined : active ? 'polite' : 'off'}
+		aria-live={replay ? undefined : active && !quiet ? 'polite' : 'off'}
 		tabindex="0"
 		class="flex max-h-[60svh] min-h-32 flex-col overflow-y-auto rounded-md border border-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 	>
+		<!-- 목록 맨 위. 실패 안내는 버튼 바로 아래에 둔다(plan: 버튼 옆) -->
+		{#if canLoadOlder}
+			<div class="mb-3 flex flex-col items-center gap-1.5">
+				<button
+					type="button"
+					class="btn btn-outline aria-disabled:opacity-50"
+					aria-disabled={loadingOlder}
+					onclick={loadOlder}
+				><Icon name="nav-arrow-up" />{MORE}</button>
+				{#if olderFailed}
+					<p role="alert" class="flex items-center gap-1.5 text-sm font-medium text-destructive-strong"><Icon name="warning-circle" class="size-4" />{MORE_FAILED}</p>
+				{/if}
+			</div>
+		{/if}
 		{#if shown.length === 0}
 			<p class="m-auto text-sm text-muted-foreground">{replay ? '이 회차에는 채팅 글이 없습니다.' : '아직 글이 없습니다.'}</p>
 		{:else}

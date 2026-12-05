@@ -63,6 +63,11 @@ afterEach(() => {
 });
 
 describe('글 목록 (AC12)', () => {
+	it('교수 화면에는 이전 글 더 보기가 없다(모든 글을 받는다, AC12, T032)', () => {
+		setup(chat([student(1)], { has_more: true }));
+		expect(screen.queryByRole('button', { name: '이전 글 더 보기' })).toBeNull();
+	});
+
 	it('학생 화면과 같은 글 목록이다: 글마다 닉네임, 시각, 내용이 오래된 것부터 보인다', () => {
 		setup(chat([student(1, '첫 질문'), student(2, '둘째 질문')]));
 		const [first, second] = rows();
