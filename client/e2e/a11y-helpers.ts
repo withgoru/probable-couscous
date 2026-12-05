@@ -45,12 +45,16 @@ export async function checkFocused(page: Page): Promise<FocusIssue[]> {
 		// 링: box-shadow 중 링 색이고 퍼짐이 2px 이상인 것, 또는 2px 이상 실선 outline
 		const RING = 'rgb(10, 36, 99)';
 		const shadows = style.boxShadow === 'none' ? [] : style.boxShadow.split(/,(?![^(]*\))/);
-		const ringShadow = shadows.some((s) => {
+		const parsed = shadows.map((s) => {
 			const color = s.match(/rgba?\([^)]*\)/)?.[0] ?? '';
 			const lengths = s.replace(/rgba?\([^)]*\)/, '').trim().split(/\s+/).map((v) => parseFloat(v));
-			const spread = lengths[3] ?? 0;
-			return color.replace(/\s/g, '') === RING.replace(/\s/g, '') && spread >= 2;
+			return { color: color.replace(/\s/g, ''), spread: lengths[3] ?? 0 };
 		});
+		// 앞에 적힌 그림자가 위에 그려진다. 링 색 그림자가 그 위의 그림자(링 간격)보다 2px 이상 넓어야 보인다
+		// (focus-visible:ring-0처럼 링을 줄이면 간격 그림자가 덮어 보이지 않는다, 004 T027 변형 검사)
+		const ringShadow = parsed.some(
+			(p, i) => p.color === RING.replace(/\s/g, '') && p.spread - Math.max(0, ...parsed.slice(0, i).map((q) => q.spread)) >= 2
+		);
 		const outline = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 && !/rgba\([^)]*,\s*0\)/.test(style.outlineColor);
 		if (!ringShadow && !outline) issues.push({ element, problem: `포커스 링이 보이지 않음 (box-shadow: ${style.boxShadow}, outline: ${style.outlineStyle} ${style.outlineWidth})` });
 
