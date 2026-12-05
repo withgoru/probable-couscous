@@ -1,6 +1,6 @@
 ---
 spec: 005-quiz-min
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 updated: 2026-12-05
 ---
 
