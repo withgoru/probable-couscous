@@ -11,16 +11,19 @@
 제한(3초에 한 번)에 걸려 429를 받으면 `retry_after`만큼 기다려 같은 누름(`client_key`)을 다시 보낸다.
 
 다시 연결(plan 위험 1, 000 5번): 학생 `--reconnect`명(기본 N/20)은 쓰는 시간의 35%에 연결을 끊고 65%에 다시 붙는다.
-화면처럼 다시 붙어 `ready`를 받은 뒤 `live`를 다시 받는다. 끝난 뒤 (연결로 받은 글 ∪ 다시 받은 목록)에 없는 글을 놓친
-글로 센다. 이 학생들은 아래 전달 지연·유실 계산에서는 뺀다(끊긴 동안 연결로 받지 못하는 것이 정상이다).
+화면처럼 다시 붙어 `ready`를 받은 뒤 `live`를 다시 받고, 더 볼 글이 있으면 이전 글 더 보기를 끝까지 따라간다(T034).
+끝난 뒤 (연결로 받은 글 ∪ 다시 받은 목록 ∪ 더 본 글)에 없는 글을 놓친 글로 센다. 이 학생들은 아래 전달 지연·유실 계산에서는 뺀다(끊긴 동안 연결로 받지 못하는 것이 정상이다).
 
 잰 것:
 - 공개 뒤 전달: 학생 화면이 `chat.message`를 받은 때 − 글의 공개 시각(`pending_until`, 서버 시계). 같은 컴퓨터라 시계가 같다.
   글마다 학생 모두(쓴 학생 포함)가 받아야 한다. 마지막 공개 시각 + 2초까지 못 받으면 유실(늦게 닿은 것도 유실로 센다),
   두 번 받으면 중복이다. DB의 글 수도 센다.
 - 교수 화면: 저장된 시도를 보낸 때부터 교수 연결이 `chat.created`를 받은 때까지(제한에 걸려 기다린 시간은 뺀다).
-- 다시 받기: 쓰기가 모두 공개된 뒤 학생 N명이 한꺼번에 `live`를 다시 받는다. 응답 시간과 크기, 목록이 저장된 글과
-  번호까지 같은지.
+- 다시 받기: 쓰기가 모두 공개된 뒤 학생 N명이 한꺼번에 `live`를 다시 받는다. 응답 시간과 크기, 목록이 "보이는 글의
+  최근 30개"(T034, 004 AC34)와 번호까지 같고 `has_more`가 맞는지.
+- 이전 글 더 보기(T034): 다시 연결한 학생은 최근 30개를 받은 뒤 화면의 버튼처럼 `chat/older`를 끝까지 따라간다.
+  다 쓴 뒤 한 학생도 처음부터 끝까지 따라간다. 요청마다 시간을 잰다.
+- 견줄 값: 글이 없을 때 N명 동시, 다 쓴 뒤 한 명만 차례로 5번, 교수 화면 하나의 `live`(모든 글) 차례로 5번.
 
 이 스크립트는 프로토콜 수준이다. 화면 그리기와 사람이 치는 시간은 들어가지 않는다. 학생 N명의 연결과 받기를 이
 측정 프로세스 하나가 모두 맡으므로, 많이 보낼수록(특히 `limit`) 측정 쪽이 바빠져 지연이 실제보다 크게 나올 수 있다.
@@ -62,6 +65,8 @@ BURSTS, BURST_SECONDS, BURST_SHARE = 3, 5.0, 0.5  # class: 절반은 세 번의 
 SETTLE_SECONDS = 2.0  # 마지막 공개 시각 뒤 기다리는 시간(그 뒤에 닿은 것은 유실로 센다)
 DROP_AT, BACK_AT = 0.35, 0.65  # 다시 연결하는 학생: 쓰는 시간의 35%에 끊고 65%에 다시 붙는다
 BROWSER_CONNECTIONS = 6
+RECENT = 30  # 다시 받는 목록의 길이(서버 `chat_messages.RECENT_LIMIT`, 004 AC34)
+MAX_OLDER_PAGES = 500  # 더 보기를 끝까지 따라갈 때 쪽 수 상한((나) 약 4,000개 ÷ 30 ≈ 134쪽의 여러 배)
 
 
 def setup_class(prof: httpx.Client, n: int) -> dict:
@@ -117,7 +122,7 @@ def epoch(iso: str) -> float:
 
 
 async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, scenario: str, per_student: int, seed: int,
-              drop_one: bool, reconnect: int) -> dict:
+              drop_one: bool, reconnect: int, stuck_older: bool = False) -> dict:
     gate = asyncio.Semaphore(50)  # 입장은 측정 전 단계라 동시 수를 조금 줄인다
 
     async def guarded(email: str) -> httpx.AsyncClient:
@@ -133,18 +138,64 @@ async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, scenar
     ]
     await asyncio.gather(*(e.aclose() for e in entered))
     try:
-        return await measure(base, setup, prof, students, seconds, scenario, per_student, seed, drop_one, reconnect)
+        return await measure(base, setup, prof, students, seconds, scenario, per_student, seed, drop_one, reconnect,
+                             stuck_older)
     finally:
         await asyncio.gather(*(s.aclose() for s in students))
 
 
 async def measure(base: str, setup: dict, prof: httpx.Client, students: list[httpx.AsyncClient], seconds: float,
-                  scenario: str, per_student: int, seed: int, drop_one: bool, reconnect: int) -> dict:
+                  scenario: str, per_student: int, seed: int, drop_one: bool, reconnect: int,
+                  stuck_older: bool = False) -> dict:
     rng = random.Random(seed)
     cid, sid = setup["cid"], setup["sid"]
     url = ws_url(base, cid)
     chat_url = f"/api/class/{cid}/sessions/{sid}/chat"
     live_url = f"/api/class/{cid}/sessions/{sid}/live"
+    older_url = f"/api/class/{cid}/sessions/{sid}/chat/older"
+    older_reconnect_ms: list[float] = []  # 쓰는 도중 다시 연결한 학생의 더 보기 요청마다
+    reconnect_older_pages: list[int] = []  # 다시 연결한 학생마다 더 보기 쪽 수
+    older_alone_ms: list[float] = []  # 다 쓴 뒤 한 학생이 혼자 끝까지 따라간 요청마다
+    older_page_problems: list[str] = []  # 쪽의 정합성 문제(경계 위 번호, 겹침, 더 있는데 30개 미만, 내려가지 않는 경계)
+
+    async def follow_older(s: httpx.AsyncClient, chat: dict, timings: list[float]) -> tuple[set[int], int]:
+        """화면의 '이전 글 더 보기'를 끝까지 누른다. 받은 글 번호와 요청 수를 돌려준다(T034).
+
+        쪽마다 번호가 모두 경계보다 작고, 앞 쪽과 겹치지 않고, 더 있다면 30개인지 본다. 경계가 내려가지 않거나 쪽 수가
+        상한을 넘으면 멈추고 문제로 센다(서버가 회귀해도 무한히 돌지 않게, 리뷰).
+        """
+        seen = {m["id"] for m in chat["messages"]}
+        ids: set[int] = set()
+        pages = 0
+        floor = min(seen, default=None)
+        more = chat.get("has_more", False) or stuck_older
+        while more and floor is not None:
+            if pages > MAX_OLDER_PAGES:
+                older_page_problems.append(f"쪽 수 상한({MAX_OLDER_PAGES})을 넘음")
+                break
+            t0 = time.perf_counter()
+            r = await s.get(older_url, params={"before": floor})
+            timings.append((time.perf_counter() - t0) * 1000)
+            pages += 1
+            if r.status_code != 200:
+                raise RuntimeError(f"이전 글을 받지 못했습니다: {r.status_code}")
+            page = r.json()
+            got = [m["id"] for m in page["messages"]]
+            if any(i >= floor for i in got):
+                older_page_problems.append(f"경계 {floor} 이상의 번호가 쪽에 있음")
+            if seen & set(got):
+                older_page_problems.append(f"경계 {floor} 쪽이 앞 쪽과 겹침")
+            if page["has_more"] and len(got) != RECENT:
+                older_page_problems.append(f"경계 {floor} 쪽이 더 있다면서 {len(got)}개")
+            seen |= set(got)
+            ids |= set(got)
+            more = page["has_more"] or stuck_older
+            next_floor = floor if stuck_older else min(got, default=None)  # stuck: 스크립트 점검용(경계가 그대로)
+            if more and (next_floor is None or next_floor >= floor):
+                older_page_problems.append(f"경계 {floor}에서 더 있다는데 경계가 내려가지 않음")
+                break
+            floor = next_floor
+        return ids, pages
 
     sockets = []
     for s in students:  # 한꺼번에 열면 측정 컴퓨터가 막힐 수 있어 차례로 연다(측정 전 단계)
@@ -193,8 +244,9 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
             ms = (time.perf_counter() - t0) * 1000
             if r.status_code != 200:
                 return {"ms": ms, "failure": f"HTTP {r.status_code}"}
-            ids = [m["id"] for m in r.json()["chat"]["messages"]]
-            return {"ms": ms, "bytes": len(r.content), "messages": len(ids), "ids": ids}
+            chat = r.json()["chat"]
+            ids = [m["id"] for m in chat["messages"]]
+            return {"ms": ms, "bytes": len(r.content), "messages": len(ids), "ids": ids, "has_more": chat.get("has_more")}
 
         tasks = [asyncio.create_task(one(s)) for s in students]
         await asyncio.sleep(0.1)
@@ -238,11 +290,18 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
             return
         sockets[i] = ws
         listeners.append(asyncio.create_task(listen(i, ws)))
-        r = await students[i].get(live_url)  # 화면처럼 붙은 뒤 통째로 다시 받는다
+        r = await students[i].get(live_url)  # 화면처럼 붙은 뒤 최근 30개를 다시 받는다
         if r.status_code != 200:
             reconnect_problems.append(f"학생{i} 다시 받기: {r.status_code}")
             return
-        refetched_on_return[i] = {m["id"] for m in r.json()["chat"]["messages"]}
+        chat = r.json()["chat"]
+        try:
+            older, pages = await follow_older(students[i], chat, older_reconnect_ms)  # 오래된 글은 더 보기로 끝까지(T034)
+            reconnect_older_pages.append(pages)
+        except Exception as err:  # noqa: BLE001
+            reconnect_problems.append(f"학생{i} 이전 글: {err}")
+            return
+        refetched_on_return[i] = {m["id"] for m in chat["messages"]} | older
 
     async def write(i: int, began: float) -> None:
         for k, offset in enumerate(plans[i]):
@@ -281,6 +340,20 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
 
         refetched = await refetch_all()
         alone = await refetch_alone()
+        # 한 학생이 다 쓴 뒤 처음부터 이전 글 더 보기를 끝까지 따라간다(몰림 없이, T034)
+        r = await students[-1].get(live_url)
+        first = r.json()["chat"]
+        older_alone, older_pages_alone = await follow_older(students[-1], first, older_alone_ms)
+        alone_seen = {m["id"] for m in first["messages"]} | older_alone
+        # 견줄 값: 교수 화면 하나의 live(모든 글, 제한 없음)를 차례로 5번
+        professor_live_ms, professor_live_messages = [], 0
+        for _ in range(5):
+            t0 = time.perf_counter()
+            r = await asyncio.to_thread(prof.get, live_url)  # 교수 한 명이 혼자 차례로(학생 200명 동시와 조건이 다르다)
+            professor_live_ms.append((time.perf_counter() - t0) * 1000)
+            if r.status_code != 200:
+                raise RuntimeError(f"교수 화면 live를 받지 못했습니다: {r.status_code}")
+            professor_live_messages = len(r.json()["chat"]["messages"])
     finally:
         for ws in [*sockets, teacher]:
             await ws.close()
@@ -305,6 +378,8 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
         len(all_ids - (set(received[i]) | refetched_on_return.get(i, set()))) for i in movers
     )
     expected_ids = sorted(all_ids)
+    recent_ids = expected_ids[-RECENT:]  # 학생 글은 모두 공개되었다: 보이는 글 = 저장된 글
+    has_more = len(expected_ids) > RECENT
     created_ms = [(created[p["id"]] - p["sent"]) * 1000 for p in posts if p["id"] in created]
     missing_created = sum(1 for p in posts if p["id"] not in created)
     return {
@@ -318,7 +393,16 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
         "reconnect_students": len(movers),
         "reconnect_missed": reconnect_missed,
         "reconnect_problems": reconnect_problems,
-        "refetch_mismatch": sum(1 for r in refetched if "ids" in r and sorted(r["ids"]) != expected_ids),
+        "refetch_mismatch": reload_mismatch(refetched, recent_ids, has_more),
+        "refetch_has_more": sum(1 for r in refetched if r.get("has_more") is True),
+        "older_reconnect_ms": older_reconnect_ms,
+        "reconnect_older_pages": reconnect_older_pages,
+        "older_alone_ms": older_alone_ms,
+        "older_page_problems": older_page_problems,
+        "older_pages_alone": older_pages_alone,
+        "older_alone_missed": len(all_ids - alone_seen),
+        "professor_live_ms": professor_live_ms,
+        "professor_live_messages": professor_live_messages,
         "refetch_empty_failures": sum(1 for r in empty if "failure" in r),
         "last_sent_seconds": round(last_sent[0], 1),
         "created_ms": created_ms,
@@ -329,6 +413,28 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
         "problems": problems,
         "retries": retries[0],
     }
+
+
+def reload_mismatch(refetched: list[dict], recent_ids: list[int], has_more: bool) -> int:
+    """다시 받은 목록 가운데 보이는 글의 최근 30개와 번호가 다르거나 `has_more`가 틀린(빠진) 응답 수(T034).
+
+    실패한 응답은 따로 센다.
+    """
+    return sum(
+        1 for r in refetched if "ids" in r and (sorted(r["ids"]) != recent_ids or r.get("has_more") is not has_more)
+    )
+
+
+def is_bad(result: dict, posted: int, db_messages: int, duplicates: int, refetch_failures: dict,
+           refetch_counts: list[int], within: bool) -> bool:
+    """측정이 실패인지(종료 코드 1). 정상 서버에서는 늘 0인 값이 많아 테스트가 직접 부른다(T034 변이 검사)."""
+    return bool(
+        result["lost"] or duplicates or result["problems"] or refetch_failures or result["missing_created"]
+        or db_messages != posted or refetch_counts != [min(posted, RECENT)] or result["refetch_mismatch"] or not within
+        or result["reconnect_missed"] or result["reconnect_problems"]
+        or result["reconnected"] != result["reconnect_students"] or result["refetch_empty_failures"]
+        or result["older_alone_missed"] or result["professor_live_messages"] != posted or result["older_page_problems"]
+    )
 
 
 def stats(values: list[float]) -> dict:
@@ -353,6 +459,8 @@ def main() -> int:
                         help="쓰는 도중 끊었다 다시 붙는 학생 수(기본 N/20, plan 위험 1)")
     parser.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")
     parser.add_argument("--self-check-fail", action="store_true", help=argparse.SUPPRESS)  # 유실을 일부러 만든다(스크립트 점검용)
+    # 이전 글의 경계가 내려가지 않는 서버를 흉내 낸다(스크립트 점검용, 무한히 돌지 않고 실패하는지)
+    parser.add_argument("--self-check-stuck-older", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     n = args.students
 
@@ -368,7 +476,7 @@ def main() -> int:
             started = time.perf_counter()
             reconnect = n // 20 if args.reconnect is None else args.reconnect
             result = asyncio.run(run(base, setup, prof, args.seconds, args.scenario, args.per_student, args.seed,
-                                     args.self_check_fail, reconnect))
+                                     args.self_check_fail, reconnect, args.self_check_stuck_older))
             elapsed = time.perf_counter() - started
         finally:
             prof.close()
@@ -427,18 +535,23 @@ def main() -> int:
         "refetch_messages": refetch_counts[0] if len(refetch_counts) == 1 else refetch_counts,
         "refetch_failures": refetch_failures,
         "refetch_mismatch": result["refetch_mismatch"],
+        "refetch_has_more": result["refetch_has_more"],
+        # 이전 글 더 보기 요청마다. 쓰는 도중(부하 중) 다시 연결한 학생과, 다 쓴 뒤 한 학생이 혼자 차례로 따라간 것을 나눈다
+        "older_reconnect_ms": stats(result["older_reconnect_ms"]),
+        "reconnect_older_pages": sorted(result["reconnect_older_pages"]),
+        "older_alone_ms": stats(result["older_alone_ms"]),
+        "older_page_problems": result["older_page_problems"][:10],
+        "older_pages_alone": result["older_pages_alone"],
+        "older_alone_missed": result["older_alone_missed"],
+        "professor_live_ms": stats(result["professor_live_ms"]),  # 견줄 값: 교수 화면 하나의 모든 글
+        "professor_live_messages": result["professor_live_messages"],
         "refetch_empty_failures": result["refetch_empty_failures"],
         "problems": result["problems"][:10],
         "problem_count": len(result["problems"]),
         "elapsed_seconds": round(elapsed, 1),
         "within_limits": within,
     }
-    bad = (
-        result["lost"] or duplicates or result["problems"] or refetch_failures or result["missing_created"]
-        or db_messages != posted or refetch_counts != [posted] or result["refetch_mismatch"] or not within
-        or result["reconnect_missed"] or result["reconnect_problems"]
-        or result["reconnected"] != result["reconnect_students"] or result["refetch_empty_failures"]
-    )
+    bad = is_bad(result, posted, db_messages, duplicates, refetch_failures, refetch_counts, within)
     if args.json:
         print(json.dumps(report, ensure_ascii=False))
     else:
@@ -460,10 +573,18 @@ def main() -> int:
               f"못 받음 {result['missing_created']}건")
         print(f"다시 받기(학생 {len(refetched)}명 동시): p50 {refetch['p50']}ms, p95 {refetch['p95']}ms, 최대 {refetch['max']}ms "
               f"(기준 p95 {LIMIT_MS}ms {'이내' if refetch['p95'] <= LIMIT_MS else '초과'}), 크기 최대 {rb['max']:.0f}바이트, "
-              f"글 {report['refetch_messages']}개, 저장된 글과 다른 목록 {result['refetch_mismatch']}건, 실패 {refetch_failures or 0}")
+              f"글 {report['refetch_messages']}개(더 볼 글 있음 {result['refetch_has_more']}명), "
+              f"최근 {RECENT}개와 다른 목록 {result['refetch_mismatch']}건, 실패 {refetch_failures or 0}")
+        oa, orc, plive = report["older_alone_ms"], report["older_reconnect_ms"], report["professor_live_ms"]
+        print(f"이전 글 더 보기(다 쓴 뒤 한 학생이 끝까지 {result['older_pages_alone']}쪽): p50 {oa['p50']}ms, "
+              f"p95 {oa['p95']}ms, 최대 {oa['max']}ms, 놓친 글 {result['older_alone_missed']}건")
+        print(f"  쓰는 도중 다시 연결한 학생(쉬지 않고 끝까지, 최악 조건): 요청 {orc['count']}번 p50 {orc['p50']}ms, "
+              f"p95 {orc['p95']}ms, 최대 {orc['max']}ms, 쪽 문제 {len(result['older_page_problems'])}건")
         empty, alone = report["refetch_empty_ms"], report["refetch_alone_ms"]
         print(f"  견줄 값: 글이 없을 때 {len(refetched)}명 동시 p95 {empty['p95']}ms(실패 {result['refetch_empty_failures']}건), "
               f"다 쓴 뒤 한 명만 p50 {alone['p50']}ms")
+        print(f"  견줄 값: 교수 화면 live(모든 글 {result['professor_live_messages']}개) 한 명씩 p50 {plive['p50']}ms, "
+              f"최대 {plive['max']}ms")
     return 1 if bad else 0
 
 
