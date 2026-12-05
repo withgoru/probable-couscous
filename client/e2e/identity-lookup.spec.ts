@@ -6,6 +6,7 @@ import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode
 // 004 T024: 실제 서버로 관리 페이지의 작성자 확인 카드를 연다(노트북 1280×800, 좁은 화면 390px).
 // 끝난 회차의 학생 글(숨긴 글 포함)에서 하나와 사유를 골라 확인 창을 거치면 학번·이름이 보인다(AC23~AC27)
 const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T024/', import.meta.url));
+const SHOTS_T025 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T025/', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 const NOTICE =
 	'심각한 사안에 한해 사용합니다. 모든 조회는 사유와 함께 기록되며 지울 수 없습니다. 채팅 내용은 참여 점수에 반영되지 않습니다.';
@@ -102,6 +103,19 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	expect(lookups).toHaveLength(1);
 	expect(JSON.stringify(lookups)).not.toContain('20241234');
 
+	// 004 T025: 작성자 확인 바로 아래의 조회 기록에 한 줄이 생긴다(시각·사유·대상 글·조회자, 학번·이름 없음, 고치거나 지우는 버튼 없음)
+	const history = page.getByRole('region', { name: '조회 기록' });
+	const entries = history.getByRole('listitem');
+	await expect(entries).toHaveCount(1);
+	await expect(entries.first()).toContainText('심한 괴롭힘·혐오 표현');
+	await expect(entries.first()).toContainText(`대상 글: 7주차 · ${bad.nickname}`);
+	await expect(entries.first()).toContainText(/조회자: [^—\s]+/); // 교수의 GitHub 로그인
+	await expect(history).not.toContainText('20241234');
+	await expect(history).not.toContainText('한지민');
+	await expect(history.getByRole('button')).toHaveText(['다시 불러오기']);
+	await history.scrollIntoViewIfNeeded();
+	await page.screenshot({ path: `${SHOTS_T025}admin-1280x800-history.png` });
+
 	// 다른 글을 고르면 결과가 사라진다
 	await messages.locator('label', { hasText: bodies[0] }).click();
 	await expect(result).toHaveCount(0);
@@ -114,4 +128,9 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	expect(await narrow.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	await narrowCard.scrollIntoViewIfNeeded();
 	await narrow.screenshot({ path: `${SHOTS}admin-390-card.png` });
+	const narrowHistory = narrow.getByRole('region', { name: '조회 기록' });
+	await expect(narrowHistory.getByRole('listitem')).toHaveCount(1);
+	expect(await narrow.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await narrowHistory.scrollIntoViewIfNeeded();
+	await narrow.screenshot({ path: `${SHOTS_T025}admin-390-history.png` });
 });

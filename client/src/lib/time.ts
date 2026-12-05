@@ -17,3 +17,17 @@ const DATE_TIME = new Intl.DateTimeFormat('ko-KR', {
 export function dateTime(iso: string): string {
 	return DATE_TIME.format(new Date(iso));
 }
+
+const FULL_DATE_TIME = new Intl.DateTimeFormat('ko-KR', {
+	year: 'numeric',
+	month: 'long',
+	day: 'numeric',
+	hour: '2-digit',
+	minute: '2-digit',
+	hourCycle: 'h23'
+});
+
+/** 서버의 시각(ISO)을 "2026년 3월 4일 14:05"처럼 보인다. 보관한 강좌에 몇 달 남는 기록처럼 해를 넘길 수 있는 곳에 쓴다. */
+export function fullDateTime(iso: string): string {
+	return FULL_DATE_TIME.format(new Date(iso));
+}

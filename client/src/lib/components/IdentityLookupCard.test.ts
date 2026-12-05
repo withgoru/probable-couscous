@@ -22,8 +22,9 @@ const NOTICE =
 	'심각한 사안에 한해 사용합니다. 모든 조회는 사유와 함께 기록되며 지울 수 없습니다. 채팅 내용은 참여 점수에 반영되지 않습니다.';
 const FAILED = '작성자를 확인하지 못했습니다. 다시 시도해 주세요.';
 
+const attempted = vi.fn();
 function setup() {
-	return render(IdentityLookupCard, { classroomId: 7, session: { id: 3, title: '3회차' } });
+	return render(IdentityLookupCard, { classroomId: 7, session: { id: 3, title: '3회차' }, onAttempted: attempted });
 }
 const card = () => screen.getByRole('region', { name: '작성자 확인' });
 const messages = () => screen.getByRole('radiogroup', { name: /대상 글/ });
@@ -51,6 +52,7 @@ beforeEach(() => {
 	api.fetchSessionChat.mockResolvedValue(ROWS);
 	api.lookupAuthor.mockReset();
 	api.lookupAuthor.mockResolvedValue({ student_no: '20231234', name: '김민준', removed: false });
+	attempted.mockReset();
 });
 afterEach(cleanup);
 
@@ -351,5 +353,33 @@ describe('결과는 한 번에 하나 (AC27)', () => {
 		await screen.findByText('질문 있어요');
 		expect(result()).toBeNull();
 		view.unmount();
+	});
+});
+
+describe('조회 기록과 잇기 (AC28, T025)', () => {
+	it('확인하면 한 번 알린다(조회 기록을 다시 받게)', async () => {
+		await ready();
+		await choose('문제의 글');
+		await confirmLookup();
+		await waitFor(() => expect(result()).not.toBeNull());
+		expect(attempted).toHaveBeenCalledTimes(1);
+	});
+
+	it('실패해도 알린다(서버가 기록을 남긴 뒤 응답만 잃었을 수 있다)', async () => {
+		api.lookupAuthor.mockRejectedValue(new TypeError('Failed to fetch'));
+		await ready();
+		await choose('문제의 글');
+		await confirmLookup();
+		await screen.findByText(FAILED);
+		expect(attempted).toHaveBeenCalledTimes(1);
+	});
+
+	it('취소하면 알리지 않는다', async () => {
+		await ready();
+		await choose('문제의 글');
+		await fireEvent.click(button());
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(attempted).not.toHaveBeenCalled();
 	});
 });

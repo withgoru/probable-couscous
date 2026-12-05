@@ -22,6 +22,7 @@
 	import AttendanceDownload from '#lib/components/AttendanceDownload.svelte';
 	import DeckSection from '#lib/components/DeckSection.svelte';
 	import IdentityLookupCard from '#lib/components/IdentityLookupCard.svelte';
+	import LookupHistory from '#lib/components/LookupHistory.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import type { PageProps } from './$types';
 
@@ -54,6 +55,7 @@
 	);
 	const selected = $derived(sessions.find((s) => s.id === selectedId) ?? null);
 	const reloadSessions = () => invalidate('app:sessions');
+	let lookupsVersion = $state(0); // 작성자 확인을 시도할 때마다 올려 조회 기록을 다시 받게 한다
 
 	async function loadRequests(id: number) {
 		try {
@@ -152,9 +154,13 @@
 				<!-- 이 회차의 출석 현황(003 AC20~AC23). 회차를 바꾸면 그 회차의 현황을 새로 받는다 -->
 				<AttendanceTable classroomId={data.classroom.id} sessionId={selected.id} status={selected.status} />
 				<!-- 이 회차의 학생 글에서 작성자 확인(004 AC23~AC27). 회차를 바꾸면 고른 글과 결과를 새로 시작한다 -->
-				<IdentityLookupCard classroomId={data.classroom.id} session={selected} />
+				<IdentityLookupCard classroomId={data.classroom.id} session={selected} onAttempted={() => (lookupsVersion += 1)} />
 			{/key}
 		{/if}
+		<!-- 강좌의 조회 기록(004 AC28). 회차와 상관없이 작성자 확인 바로 아래에 두고, 확인할 때마다 다시 받는다 -->
+		{#key data.classroom.id}
+			<LookupHistory classroomId={data.classroom.id} version={lookupsVersion} />
+		{/key}
 		{#if live === 'reconnecting' || live === 'never-connected'}
 			<div role="status" class="alert alert-warning">
 				<Icon name="warning-circle" />
