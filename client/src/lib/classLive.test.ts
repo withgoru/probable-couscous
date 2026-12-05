@@ -38,7 +38,13 @@ const LIVE: LiveState = {
 	items: [{ id: 1, body: '첫 자료', url: null, created_at: '2026-03-01T09:00:00+00:00' }]
 };
 
-type Server = { sessions: { live_session_id: number | null }; live: LiveState; fail?: number };
+type Server = {
+	sessions: { live_session_id: number | null };
+	live: LiveState;
+	fail?: number;
+	/** 004 이전 글(`chat/older`). 없으면 404. */
+	older?: (url: string) => Response | Promise<Response>;
+};
 
 function fakeFetch(server: Server) {
 	return vi.fn(async (url: string) => {
@@ -47,6 +53,7 @@ function fakeFetch(server: Server) {
 			return new Response(JSON.stringify({ detail: '잠시 뒤 다시' }), { status: 503 });
 		}
 		if (url === '/api/class/7/sessions') return Response.json({ items: [], ...server.sessions });
+		if (url.includes('/chat/older')) return server.older ? server.older(url) : new Response('{}', { status: 404 });
 		if (url.startsWith('/api/class/7/sessions/')) return Response.json(structuredClone(server.live));
 		return new Response('{}', { status: 404 });
 	});
@@ -919,5 +926,283 @@ describe('채팅 (004 T014)', () => {
 		live.putChat(5, post);
 		live.putChat(6, { ...post, id: 8 }); // 다른 회차의 응답은 넣지 않는다
 		expect(now().state?.chat?.messages).toEqual([post]);
+	});
+});
+
+describe('최근 30개와 이전 글 (004 T031)', () => {
+	const at = '2026-03-01T09:00:00+00:00';
+	const msg = (id: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+		id,
+		author: 'student',
+		nickname: `학생${id}`,
+		body: `글${id}`,
+		at,
+		...extra
+	});
+	const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
+	const chatOf = (list: number[], has_more: boolean) => ({
+		read_only: false,
+		on_projector: false,
+		messages: list.map((id) => msg(id)),
+		has_more,
+		server_now: at
+	});
+	const ids = (s: ClassSnapshot) => s.state?.chat?.messages.map((m) => m.id);
+	/** 응답을 직접 풀어 주는 이전 글 서버. 요청 주소를 모은다. */
+	function olderServer() {
+		const asked: string[] = [];
+		const answers: ((r: Response) => void)[] = [];
+		const older = (url: string) => {
+			asked.push(url);
+			return new Promise<Response>((resolve) => answers.push(resolve));
+		};
+		const answer = (body: unknown, status = 200) => answers.shift()!(Response.json(body, { status }));
+		return { asked, older, answer };
+	}
+	const withRecent = (role: 'professor' | 'projector' | 'student' = 'student', has_more = true) => {
+		const remote = olderServer();
+		const ctx = setup({
+			role,
+			server: { live: { ...structuredClone(LIVE), chat: chatOf(range(41, 70), has_more) } as LiveState, older: remote.older }
+		});
+		return { ...ctx, remote };
+	};
+
+	it('다시 받으면 목록이 받은 30개와 has_more로 바뀐다(쌓인 글과 더 본 글은 버린다, AC34)', async () => {
+		const { now, server, live, remote } = withRecent();
+		await ready();
+		for (const id of range(71, 80)) last().push({ type: 'chat.message', session_id: 5, message: msg(id) });
+		const loading = live.loadOlder();
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await loading;
+		expect(now().state?.chat?.messages).toHaveLength(70);
+		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
+		last().push({ type: 'resync' });
+		await vi.runAllTimersAsync();
+		expect(ids(now())).toEqual(range(51, 80));
+		expect(now().state?.chat?.has_more).toBe(true);
+	});
+
+	it('새 글 알림은 30개를 넘어도 쌓이고 줄지 않는다(AC35)', async () => {
+		const { now } = withRecent();
+		await ready();
+		for (const id of range(71, 100)) last().push({ type: 'chat.message', session_id: 5, message: msg(id) });
+		expect(ids(now())).toEqual(range(41, 100));
+	});
+
+	it('더 오래된 글이 남아 있으면 경계보다 오래된 글의 복원 알림은 넣지 않는다(학생·프로젝터)', async () => {
+		for (const role of ['student', 'projector'] as const) {
+			FakeSocket.all = [];
+			const { now } = withRecent(role);
+			await ready();
+			last().push({ type: 'chat.message', session_id: 5, message: msg(12) });
+			expect(ids(now())).toEqual(range(41, 70));
+			last().push({ type: 'chat.message', session_id: 5, message: msg(45) });
+			expect(ids(now())).toEqual(range(41, 70)); // 이미 있는 글은 그 자리에서 바뀐다
+		}
+	});
+
+	it('교수 화면은 모든 글이라 오래된 글의 복원도 자리에 넣는다(AC12)', async () => {
+		const { now } = withRecent('professor', false);
+		await ready();
+		last().push({ type: 'chat.message', session_id: 5, message: msg(12, { hidden: false }) });
+		expect(ids(now())?.[0]).toBe(12);
+	});
+
+	it('loadOlder: 가장 작은 번호를 경계로 받아 위에 붙이고 has_more를 바꾼다', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		expect(remote.asked).toEqual(['/api/class/7/sessions/5/chat/older?before=41']);
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await expect(loading).resolves.toBe('loaded');
+		expect(ids(now())).toEqual(range(11, 70));
+		expect(now().state?.chat?.has_more).toBe(true);
+		const next = live.loadOlder();
+		expect(remote.asked.at(-1)).toBe('/api/class/7/sessions/5/chat/older?before=11');
+		remote.answer({ messages: range(1, 10).map((id) => msg(id)), has_more: false });
+		await next;
+		expect(ids(now())).toEqual(range(1, 70));
+		expect(now().state?.chat?.has_more).toBe(false);
+	});
+
+	it('loadOlder: 불러오는 중에 다시 부르면 같은 요청을 기다린다(두 번 요청하지 않음)', async () => {
+		const { live, remote } = withRecent();
+		await ready();
+		const first = live.loadOlder();
+		const second = live.loadOlder();
+		expect(remote.asked).toHaveLength(1);
+		remote.answer({ messages: [msg(40)], has_more: false });
+		await expect(Promise.all([first, second])).resolves.toEqual(['loaded', 'loaded']);
+	});
+
+	it('loadOlder: 실패하면 목록을 그대로 두고 실패를 알린다. 다시 부르면 같은 경계로 요청한다', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		const before = now().state?.chat;
+		const failing = live.loadOlder();
+		remote.answer({ detail: '잠시 뒤 다시' }, 503);
+		await expect(failing).rejects.toThrow();
+		expect(now().state?.chat).toEqual(before);
+		const again = live.loadOlder();
+		expect(remote.asked).toEqual([
+			'/api/class/7/sessions/5/chat/older?before=41',
+			'/api/class/7/sessions/5/chat/older?before=41'
+		]);
+		remote.answer({ messages: [msg(40), msg(41)], has_more: false });
+		await again;
+		expect(ids(now())).toEqual(range(40, 70)); // 41은 한 번만
+	});
+
+	it('loadOlder: 불러오는 사이 다시 받았으면 늦게 온 응답은 버린다', async () => {
+		const { now, live, remote, server } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
+		last().push({ type: 'resync' });
+		await vi.runAllTimersAsync();
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await expect(loading).resolves.toBe('stale');
+		expect(ids(now())).toEqual(range(51, 80));
+	});
+
+	it('loadOlder: 불러오는 사이 온 숨김·복원 알림도 붙인 글에 반영된다(AC34)', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		// 서버는 숨김·복원 전에 쪽을 읽었고(30은 보이고 33은 숨겨진 채), 알림이 응답보다 먼저 왔다
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 30 });
+		last().push({ type: 'chat.message', session_id: 5, message: msg(33) });
+		last().push({ type: 'chat.message', session_id: 5, message: msg(25) }); // 새 경계 밖: 다음 쪽에서 온다
+		const page = range(26, 40).filter((id) => id !== 33);
+		remote.answer({ messages: page.map((id) => msg(id)), has_more: true });
+		await loading;
+		expect(ids(now())).toEqual([...range(26, 29), ...range(31, 70)]);
+	});
+
+	it('loadOlder: 붙인 뒤 온 숨김 알림도 반영된다(내 글은 숨김 항목)', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		remote.answer({ messages: [msg(38), msg(39, { mine: true }), msg(40)], has_more: false });
+		await loading;
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 38 });
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 39 });
+		expect(now().state?.chat?.messages.slice(0, 2)).toEqual([{ id: 39, hidden: true, mine: true }, msg(40)]);
+	});
+
+	it('loadOlder: 더 볼 글이 없거나 채팅을 모르면 요청하지 않는다', async () => {
+		const { live, remote } = withRecent('student', false);
+		await ready();
+		await expect(live.loadOlder()).resolves.toBe('none');
+		expect(remote.asked).toEqual([]);
+	});
+
+	it('처음 열 때와 다시 연결될 때도 받은 목록의 경계를 정한다', async () => {
+		const { now, live, remote, server } = withRecent();
+		await ready();
+		expect(now().state?.chat?.floor).toBe(41);
+		server.live = { ...structuredClone(LIVE), chat: chatOf(range(61, 90), true) } as LiveState;
+		last().close();
+		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
+		await ready();
+		expect(ids(now())).toEqual(range(61, 90));
+		live.loadOlder();
+		expect(remote.asked.at(-1)).toBe('/api/class/7/sessions/5/chat/older?before=61');
+	});
+
+	it('숨김으로 목록이 비어도 더 보기는 같은 경계로 요청한다(리뷰)', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		for (const id of range(41, 70)) last().push({ type: 'chat.hidden', session_id: 5, message_id: id });
+		expect(ids(now())).toEqual([]);
+		last().push({ type: 'chat.message', session_id: 5, message: msg(12) }); // 경계 밖 복원은 넣지 않는다
+		expect(ids(now())).toEqual([]);
+		last().push({ type: 'chat.message', session_id: 5, message: msg(41) }); // 원래 목록 안의 글 복원은 넣는다
+		expect(ids(now())).toEqual([41]);
+		const loading = live.loadOlder();
+		expect(remote.asked).toEqual(['/api/class/7/sessions/5/chat/older?before=41']);
+		remote.answer({ messages: [msg(40)], has_more: false });
+		await loading;
+		expect(ids(now())).toEqual([40, 41]);
+	});
+
+	it('경계를 정할 글이 없으면 요청하지 않는다(서버가 빈 목록에 has_more를 준 경우)', async () => {
+		const remote = olderServer();
+		const { live } = setup({
+			server: { live: { ...structuredClone(LIVE), chat: chatOf([], true) } as LiveState, older: remote.older }
+		});
+		await ready();
+		await expect(live.loadOlder()).resolves.toBe('none');
+		expect(remote.asked).toEqual([]);
+	});
+
+	it('맨 위 글이 숨김으로 빠져도 더 보기의 경계는 처음 받은 번호다(리뷰)', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		last().push({ type: 'chat.hidden', session_id: 5, message_id: 41 });
+		expect(ids(now())?.[0]).toBe(42);
+		const loading = live.loadOlder();
+		expect(remote.asked).toEqual(['/api/class/7/sessions/5/chat/older?before=41']);
+		remote.answer({ messages: [msg(40)], has_more: false });
+		await loading;
+		expect(ids(now())).toEqual([40, ...range(42, 70)]);
+	});
+
+	it('교수 화면은 더 보기를 요청하지 않는다(AC12)', async () => {
+		const { live, remote } = withRecent('professor', false);
+		await ready();
+		await expect(live.loadOlder()).resolves.toBe('none');
+		expect(remote.asked).toEqual([]);
+	});
+
+	it('다시 받는 중에 온 응답은 붙이지 않는다(리뷰)', async () => {
+		const { now, live, remote, server, fetchFn } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const real = fetchFn.getMockImplementation()!;
+		fetchFn.mockImplementation(async (url: string) => {
+			if (url.includes('/live')) await gate;
+			return real(url);
+		});
+		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
+		last().push({ type: 'resync' });
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await expect(loading).resolves.toBe('stale');
+		expect(ids(now())).toEqual(range(41, 70));
+		release();
+		await vi.runAllTimersAsync();
+		expect(ids(now())).toEqual(range(51, 80));
+	});
+
+	it('경계 밖이 된 내 글 보내기 응답은 넣지 않는다(리뷰)', async () => {
+		const { now, live } = withRecent();
+		await ready();
+		live.putChat(5, msg(12, { mine: true, pending_until: at }));
+		expect(ids(now())).toEqual(range(41, 70));
+		live.putChat(5, msg(71, { mine: true, pending_until: at }));
+		expect(ids(now())?.at(-1)).toBe(71);
+	});
+
+	it('더 보기 중에 새 글이 와도 아래에 한 번만 있다(위험 11)', async () => {
+		const { now, live, remote } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		last().push({ type: 'chat.message', session_id: 5, message: msg(71) });
+		last().push({ type: 'chat.message', session_id: 5, message: msg(72) });
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await loading;
+		expect(ids(now())).toEqual(range(11, 72));
+	});
+
+	it('불러오는 중에 연결을 멈추면 응답을 버린다', async () => {
+		const { live, remote } = withRecent();
+		await ready();
+		const loading = live.loadOlder();
+		live.stop();
+		remote.answer({ messages: [msg(40)], has_more: false });
+		await expect(loading).resolves.toBe('stale');
 	});
 });
