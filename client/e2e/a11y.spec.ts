@@ -698,3 +698,303 @@ test.describe('003 출석 (AC28)', () => {
 		await Promise.all([one.context.close(), two.context.close()]);
 	});
 });
+
+test.describe('004 채팅 (AC33)', () => {
+	const LIVE = '[role="status"], [role="alert"], [role="log"], [aria-live="polite"], [aria-live="assertive"]';
+
+	/** 묶음이 있는 진행 중 회차(출석은 건너뜀)와 명단 학생 하나. 학생은 자기 컨텍스트로 들어와 둔다. */
+	async function chatClass(browser: Browser) {
+		const one = student('a11y-chat', '박지우', '20245555');
+		const room = await classroomWith([one], `접근성 채팅 ${Date.now()}`);
+		const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '10주차' } })).json();
+		const upload = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/deck?filename=deck.zip`, {
+			headers: { 'Content-Type': 'application/zip' },
+			data: readFileSync(DECK_ZIP)
+		});
+		expect(upload.status(), await upload.text()).toBe(200);
+		expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+		await skipAttendance(room.api, room.id, session.id);
+		const context = await browser.newContext({ viewport: PHONE });
+		const phone = await context.newPage();
+		await requestCode(phone, room.token, one.email);
+		await typeCode(phone, await lastCode(one.email));
+		await phone.getByRole('button', { name: '확인하고 입장' }).click();
+		await expect(phone.getByRole('log', { name: '채팅' })).toBeVisible();
+		await noTransitions(phone);
+		const base = `/api/classrooms/${room.id}/sessions/${session.id}`;
+		return { ...room, sessionId: session.id as number, base, chatUrl: `/api/class/${room.id}/sessions/${session.id}/chat`, phone, context };
+	}
+
+	/** 새 글은 채팅 낭독 자리(role=log, polite) 안에 들어간다. */
+	async function expectInLog(row: Locator) {
+		const live = await row.evaluate((el) => {
+			const log = el.closest('[role="log"]');
+			return log ? log.getAttribute('aria-live') : null;
+		});
+		expect(live, '새 글이 role="log"(polite) 안에 있다').toBe('polite');
+	}
+
+	/** 상태는 색만이 아니라 아이콘과 글로 보인다. */
+	async function expectIconAndText(node: Locator, text: string | RegExp) {
+		await expect(node).toBeVisible();
+		await expect(node).toContainText(text);
+		expect(await node.locator('svg').count(), `${text}: 아이콘이 있다`).toBeGreaterThan(0);
+	}
+
+	/** Shift+Tab만 눌러 거꾸로 target에 닿는다(앞쪽 요소에 페이지를 한 바퀴 돌지 않고 닿게, 리뷰). */
+	async function tabBackTo(page: Page, target: Locator, issues: FocusIssue[], max = 30) {
+		for (let i = 0; i < max; i++) {
+			await page.keyboard.press('Shift+Tab');
+			issues.push(...(await checkFocused(page)));
+			if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
+		}
+		throw new Error(`Shift+Tab을 ${max}번 눌러도 닿지 않았습니다: ${target}`);
+	}
+
+	/** 공개 대기 표시를 한 번에 읽는다. 5초 뒤 사라지므로 나눠 읽으면 느린 환경에서 흔들린다(리뷰). */
+	async function pendingState(row: Locator, selector: string) {
+		return row.evaluate(
+			(li, [sel, live]) => {
+				const node = li.querySelector(sel);
+				if (!node) return null;
+				const countdown = [...node.querySelectorAll('*')].filter((e) => /초 뒤 공개/.test(e.textContent ?? ''));
+				return {
+					text: node.textContent ?? '',
+					icon: !!node.querySelector('svg'),
+					log: li.closest('[role="log"]')?.getAttribute('aria-live') ?? null,
+					spoken: node.querySelector('.sr-only')?.textContent ?? null,
+					countdownSilent: countdown.every((e) => !!e.closest('[aria-hidden="true"]') || !e.closest(live))
+				};
+			},
+			[selector, LIVE] as const
+		);
+	}
+
+	const confirmButton0 = (lookup: Locator) => lookup.getByRole('button', { name: '작성자 확인 (기록됩니다)' });
+
+	test('교수: 키보드만으로 채팅 탭 → 보내기 → 숨김·원문·복원 → 스위치 → 프로젝터 → 관리 페이지(시작 모드·작성자 확인·조회 기록)', async ({
+		browser
+	}) => {
+		test.setTimeout(150_000);
+		const issues: FocusIssue[] = [];
+		const room = await chatClass(browser);
+		const context = await browser.newContext({ viewport: DESKTOP });
+		const prof = await context.newPage();
+		await prof.goto('/api/auth/github/login');
+		await prof.waitForURL('**/courses');
+		await prof.goto(`/courses/${room.id}/live`);
+		await noTransitions(prof);
+		const log = prof.getByRole('log', { name: '채팅' });
+		const header = prof.getByRole('banner');
+
+		// 채팅 탭과 모드 줄(AC12): 모드는 아이콘과 글
+		await tabTo(prof, prof.getByRole('tab', { name: /^채팅/ }), issues);
+		await expect(prof.getByRole('tab', { name: /^채팅/ })).toHaveAttribute('aria-selected', 'true');
+		await expectIconAndText(prof.locator('[data-chat-mode]'), '자유 모드');
+		await expectNoAxeViolations(prof, '채팅 탭이 열린 교수 수업 화면');
+
+		// 학생 글(공개 대기): 줄은 log 안, "N초 뒤 공개"는 아이콘과 글로 보이되 남은 초는 읽지 않는다(AC13, AC33)
+		const studentBox = room.phone.getByRole('textbox', { name: '채팅 입력' });
+		await studentBox.fill('키보드 확인용 학생 글');
+		await studentBox.press('Enter');
+		const row = log.locator('li', { hasText: '키보드 확인용 학생 글' });
+		await expect(row).toBeVisible();
+		const pending = await pendingState(row, '[data-pending]');
+		expect(pending, '공개 대기 표시가 있다').not.toBeNull();
+		expect(pending!.text).toMatch(/초 뒤 공개/);
+		expect(pending!.icon, '공개 대기 아이콘').toBe(true);
+		expect(pending!.log, '새 글은 role="log"(polite) 안').toBe('polite');
+		expect(pending!.spoken, '대기 중이라는 것만 글로 읽힌다').toBe('공개 대기');
+		expect(pending!.countdownSilent, '남은 초는 낭독 자리 밖').toBe(true);
+		await expectNoAxeViolations(prof, '학생 글이 있는 교수 채팅 탭');
+
+		// 교수 입력 줄로 보낸다(AC14)
+		await tabTo(prof, prof.getByRole('textbox', { name: '채팅 입력' }), issues);
+		await prof.keyboard.type('키보드로 쓴 교수 글');
+		await prof.keyboard.press('Enter');
+		const mine = log.locator('li', { hasText: '키보드로 쓴 교수 글' });
+		await expect(mine).toBeVisible();
+		await expectInLog(mine);
+
+		// 숨김 → 원문 보기 → 복원(AC15, AC18): 초점은 같은 줄의 바뀐 버튼으로
+		const hide = prof.getByRole('button', { name: /^숨김: .+, 키보드 확인용 학생 글$/ });
+		await tabBackTo(prof, hide, issues);
+		await prof.keyboard.press('Enter');
+		const restore = prof.getByRole('button', { name: /^복원: .+, 키보드 확인용 학생 글$/ });
+		await expect(restore).toBeFocused();
+		issues.push(...(await checkFocused(prof)));
+		const hiddenRow = log.locator('li', { hasText: '숨김 처리됨' }); // 숨기면 본문 대신 숨김 표시가 보인다
+		await expectIconAndText(hiddenRow.locator('[data-hidden]'), '숨김 처리됨');
+		await expect(hiddenRow.locator('[data-hidden] > span > svg')).toHaveCount(1); // 버튼 아이콘이 아니라 숨김 표시의 아이콘(리뷰)
+		const original = hiddenRow.getByRole('button', { name: /원문 보기/ });
+		await tabTo(prof, original, issues, 5);
+		await prof.keyboard.press('Enter');
+		await expect(original).toHaveAttribute('aria-expanded', 'true');
+		await expectNoAxeViolations(prof, '숨긴 글의 원문을 펼친 교수 채팅 탭');
+		await tabBackTo(prof, restore, issues, 3);
+		await prof.keyboard.press('Enter');
+		await expect(hide).toBeFocused();
+		issues.push(...(await checkFocused(prof)));
+
+		// 다른 탭(메시지·자료 보내기)에서는 새 글을 읽지 않는다(plan 위험 6)
+		const chatTab = prof.getByRole('tab', { name: /^채팅/ });
+		await tabTo(prof, chatTab, issues);
+		await prof.keyboard.press('ArrowRight');
+		await expect(prof.getByRole('tab', { name: '메시지·자료 보내기' })).toHaveAttribute('aria-selected', 'true');
+		expect(await prof.locator('[role="log"][aria-label="채팅"]').evaluate((el) => el.getAttribute('aria-live') === 'off' || !!el.closest('[hidden]'))).toBe(true);
+		await prof.keyboard.press('ArrowLeft');
+		await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+
+		// 스위치(AC9, AC20): Space로 켜고 끈다. 읽기 전용 모드도 아이콘과 글
+		const readOnly = header.getByRole('switch', { name: '채팅 읽기 전용' });
+		await tabTo(prof, readOnly, issues);
+		await prof.keyboard.press('Space');
+		await expect(readOnly).toHaveAttribute('aria-checked', 'true');
+		await expectIconAndText(prof.locator('[data-chat-mode]'), '읽기 전용');
+		await expectNoAxeViolations(prof, '읽기 전용인 교수 수업 화면');
+		await prof.keyboard.press('Space');
+		await expect(readOnly).toHaveAttribute('aria-checked', 'false');
+		const onProjector = header.getByRole('switch', { name: '프로젝터에 채팅 표시' });
+		await tabTo(prof, onProjector, issues);
+		await prof.keyboard.press('Space');
+		await expect(onProjector).toHaveAttribute('aria-checked', 'true');
+		await tabAround(prof, issues, 80);
+
+		// 프로젝터 채팅(AC20): 조작 없이 보이기만
+		await tabTo(prof, prof.getByRole('button', { name: '프로젝터 화면 열기' }), issues);
+		const popup = context.waitForEvent('page');
+		await prof.keyboard.press('Enter');
+		const projector = await popup;
+		await projector.setViewportSize({ width: 1280, height: 720 });
+		await noTransitions(projector);
+		await expect(projector.getByRole('region', { name: '채팅' })).toContainText('키보드로 쓴 교수 글');
+		await expectNoAxeViolations(projector, '채팅이 있는 프로젝터 화면');
+		await projector.close();
+
+		// 관리 페이지: 채팅 시작 모드(AC31)
+		await prof.goto(`/courses/${room.id}/admin`);
+		await noTransitions(prof);
+		await expectNoAxeViolations(prof, '채팅 시작 모드·작성자 확인·조회 기록이 있는 관리 페이지');
+		const startMode = prof.getByRole('region', { name: '채팅 시작 모드' });
+		await tabTo(prof, startMode.getByRole('radio', { name: '자유' }), issues);
+		await prof.keyboard.press('ArrowRight');
+		await expect(startMode.getByRole('radio', { name: '읽기 전용' })).toBeChecked();
+		await expect(startMode.getByRole('status')).toHaveText('저장했습니다.');
+
+		// 작성자 확인(AC24~AC27): 글은 화살표, 사유는 선택 칸, 확인 창은 취소에서 시작하고 닫히면 버튼으로 돌아온다
+		const lookup = prof.getByRole('region', { name: '작성자 확인' });
+		await tabTo(prof, lookup.getByRole('radio').first(), issues);
+		await prof.keyboard.press('Space');
+		await expect(lookup.getByRole('radio').first()).toBeChecked();
+		const reason = lookup.getByRole('combobox', { name: /사유/ });
+		await tabTo(prof, reason, issues, 5);
+		// 선택 칸에는 Tab으로 닿는다. 안의 화살표 조작은 브라우저 기본 선택 칸의 것이다(macOS는 ↓가 목록을 연다)
+		await reason.selectOption({ label: '협박·위해 예고' });
+		await expect(confirmButton0(lookup)).toBeEnabled();
+		const confirmButton = confirmButton0(lookup);
+		await tabTo(prof, confirmButton, issues, 5);
+		await prof.keyboard.press('Enter');
+		const dialog = prof.getByRole('alertdialog');
+		await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused();
+		await expectNoAxeViolations(prof, '작성자 확인 창');
+		await tabTo(prof, dialog.getByRole('button', { name: '작성자 확인' }), issues, 5);
+		await prof.keyboard.press('Enter');
+		await expect(lookup.locator('[data-lookup-result]')).toContainText('20245555');
+		await expect(confirmButton).toBeFocused();
+		issues.push(...(await checkFocused(prof)));
+		const resultLive = await lookup.locator('[data-lookup-result]').evaluate((el) => !!el.closest('[role="status"]'));
+		expect(resultLive, '결과는 상태 알림 자리에 있다').toBe(true);
+
+		// 조회 기록(AC28): 한 줄이 생기고 다시 불러오기에 닿는다
+		const history = prof.getByRole('region', { name: '조회 기록' });
+		await expect(history.getByRole('listitem')).toHaveCount(1);
+		await tabTo(prof, history.getByRole('button', { name: '다시 불러오기' }), issues);
+		await expectNoAxeViolations(prof, '작성자를 확인한 뒤의 관리 페이지');
+		await tabAround(prof, issues, 120);
+
+		// 390px: 관리 페이지의 채팅 카드들이 가로로 넘치지 않는다
+		await prof.setViewportSize(PHONE);
+		await expectNoHorizontalScroll(prof, '관리 페이지(390px)');
+		// 카드 안의 스크롤 상자(글 목록 등)도 가로로 넘치지 않는다. 문서 너비 검사로는 잘린 부분이 잡히지 않는다(변형 검사)
+		for (const name of ['채팅 시작 모드', '작성자 확인', '조회 기록']) {
+			const overflow = await prof.getByRole('region', { name }).evaluate((card) =>
+				[card, ...card.querySelectorAll<HTMLElement>('*')]
+					.filter((el) => el.scrollWidth - el.clientWidth > 1 && getComputedStyle(el).overflowX !== 'visible')
+					.map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth - el.clientWidth}px`)
+			);
+			expect(overflow, `관리 페이지(390px) ${name}: 안쪽 가로 넘침`).toEqual([]);
+		}
+
+		expect(unique(issues), '교수 채팅·관리 화면의 포커스 링·크기 문제').toEqual([]);
+		await context.close();
+		await room.context.close();
+	});
+
+	test('학생(390px): 키보드만으로 쓰기, 공개 대기·숨김·읽기 전용은 아이콘과 글, 새 글은 log 안', async ({ browser }) => {
+		test.setTimeout(90_000);
+		const issues: FocusIssue[] = [];
+		const room = await chatClass(browser);
+		const phone = room.phone;
+		const log = phone.getByRole('log', { name: '채팅' });
+		await expect(phone.getByRole('tab', { name: '채팅' })).toHaveAttribute('aria-selected', 'true'); // 처음은 채팅 탭
+		await expect(log).toHaveAttribute('aria-live', 'polite');
+		await expectNoAxeViolations(phone, '학생 채팅 탭');
+
+		// 키보드로 쓰고 보낸다(AC2): 내 글은 바로 붙고 "곧 모두에게 보입니다"는 아이콘과 글
+		await tabTo(phone, phone.getByRole('textbox', { name: '채팅 입력' }), issues);
+		await phone.keyboard.type('키보드로 쓴 학생 글');
+		await tabTo(phone, phone.getByRole('button', { name: '보내기' }), issues, 5);
+		await phone.keyboard.press('Enter');
+		const mine = log.locator('li', { hasText: '키보드로 쓴 학생 글' });
+		await expect(mine).toBeVisible();
+		const soon = await mine.evaluate((li) => {
+			const node = [...li.querySelectorAll('span')].find((e) => e.textContent?.trim() === '곧 모두에게 보입니다');
+			return node ? { icon: !!node.querySelector('svg'), log: li.closest('[role="log"]')?.getAttribute('aria-live') ?? null } : null;
+		});
+		expect(soon, '"곧 모두에게 보입니다"가 있다').not.toBeNull();
+		expect(soon!.icon, '공개 대기 아이콘').toBe(true);
+		expect(soon!.log, '내 글은 role="log"(polite) 안').toBe('polite');
+		await expectNoAxeViolations(phone, '내 글을 보낸 학생 채팅 탭');
+
+		// 교수 글은 log 안에 들어온다(새 글 낭독)
+		const posted = await room.api.post(room.chatUrl, { data: { body: '교수가 보낸 새 글', client_key: `a11y-${Date.now()}` } });
+		expect(posted.status(), await posted.text()).toBe(201);
+		const fromProf = log.locator('li', { hasText: '교수가 보낸 새 글' });
+		await expect(fromProf).toBeVisible();
+		await expectInLog(fromProf);
+
+		// 교수가 숨기면 내 글 자리에 아이콘과 글로 숨김 안내(AC17)
+		const listed = (await (await room.api.get(`${room.base}/chat/messages`)).json()).messages as { id: number; body: string }[];
+		const id = listed.find((m) => m.body === '키보드로 쓴 학생 글')?.id;
+		expect(id, '숨길 학생 글을 찾았다').toBeTruthy();
+		expect((await room.api.post(`${room.base}/chat/${id}/hide`)).ok()).toBe(true);
+		await expectIconAndText(log.locator('[data-hidden]'), '교수님이 이 글을 숨겼습니다.');
+		await expect(log.locator('[data-hidden] > span > svg')).toHaveCount(1);
+
+		// 읽기 전용(AC9): 안내는 상태 알림 자리에 아이콘과 글, 입력과 보내기는 막힌다
+		expect((await room.api.put(`${room.base}/chat-settings`, { data: { read_only: true } })).ok()).toBe(true);
+		const notice = phone.getByText('교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.');
+		await expectIconAndText(phone.getByRole('status').locator('p', { hasText: '읽기 전용' }), '읽기 전용');
+		expect(await notice.evaluate((el) => !!el.closest('[role="status"]')), '읽기 전용 안내는 상태 알림 자리에 있다').toBe(true);
+		await expect(phone.getByRole('textbox', { name: '채팅 입력' })).toHaveAttribute('readonly', '');
+		await expect(phone.getByRole('button', { name: '보내기' })).toHaveAttribute('aria-disabled', 'true');
+		await expectNoAxeViolations(phone, '읽기 전용인 학생 채팅 탭');
+		// 띄어쓰기 없는 긴 글도 가로로 넘치지 않는다(리뷰)
+		const long = 'ㅋ'.repeat(90) + 'https://example.com/' + 'a'.repeat(90); // 200자 안
+		expect((await room.api.post(room.chatUrl, { data: { body: long, client_key: `a11y-long-${Date.now()}` } })).status()).toBe(201);
+		await expect(log.getByText(long)).toBeVisible();
+		await expectNoHorizontalScroll(phone, '학생 채팅 탭(390px)');
+
+		// 자료 탭에서는 새 글을 읽지 않는다(plan 위험 6). 탭은 화살표로 옮긴다
+		await tabTo(phone, phone.getByRole('tab', { name: '채팅' }), issues);
+		await phone.keyboard.press('ArrowRight');
+		await expect(phone.getByRole('tab', { name: /^자료/ })).toHaveAttribute('aria-selected', 'true');
+		expect(await phone.locator('[role="log"][aria-label="채팅"]').evaluate((el) => el.getAttribute('aria-live') === 'off' || !!el.closest('[hidden]'))).toBe(true);
+		await phone.keyboard.press('ArrowLeft');
+		await expect(log).toHaveAttribute('aria-live', 'polite');
+		await tabAround(phone, issues, 40);
+
+		expect(unique(issues), '학생 채팅 탭의 포커스 링·크기 문제').toEqual([]);
+		await room.context.close();
+	});
+});
