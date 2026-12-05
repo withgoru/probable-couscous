@@ -93,6 +93,35 @@ def view(row: sqlite3.Row, viewer: Viewer) -> dict:
     return shaped
 
 
+def _shape(
+    row: sqlite3.Row, viewer: ListViewer, hidden_now: bool, now: datetime, membership_id: int | None
+) -> dict | None:
+    """보는 사람에게 보일 글 한 개, 보이지 않으면 None. 모든 목록이 이 규칙 하나를 쓴다.
+
+    - professor: 모든 글. 학생 글에 공개 시각과 숨김 여부(숨긴 글도 원문까지, AC15).
+    - student: 공개되고 숨기지 않은 글(내 글은 `mine`), 아직 공개 전인 내 글(공개 시각, AC2),
+      숨겨진 내 글은 내용 없는 항목(AC17). 남의 대기 글·숨긴 글은 없다.
+    - projector: 공개되고 숨기지 않은 글만(AC21).
+    - replay: 끝난 회차 다시 보기. 공개되고 숨기지 않은 글만, 내 글은 `mine`(AC8).
+    """
+    is_public = datetime.fromisoformat(row["visible_at"]) <= now
+    own = membership_id is not None and row["membership_id"] == membership_id
+    if viewer == "professor":
+        item = view(row, "professor")
+        if row["author_kind"] == "student":
+            item["hidden"] = hidden_now
+        return item
+    if own and viewer in ("student", "replay"):
+        if hidden_now:
+            return {"id": row["id"], "hidden": True, "mine": True} if viewer == "student" else None
+        if is_public:
+            return {**view(row, "public"), "mine": True}
+        return view(row, "author") if viewer == "student" else None
+    if is_public and not hidden_now:
+        return view(row, "public")
+    return None
+
+
 def session_messages(
     db: sqlite3.Connection,
     classroom_id: int,
@@ -101,13 +130,9 @@ def session_messages(
     now: datetime,
     membership_id: int | None = None,
 ) -> list[dict]:
-    """회차의 글 목록(쓴 순서). 숨김 상태는 한 번에 읽는다(글마다 읽지 않는다, plan 위험 2).
+    """회차의 모든 글 목록(쓴 순서). 교수 화면, 관리 페이지, 끝난 회차 다시 보기가 쓴다(AC8, AC12).
 
-    - professor: 모든 글. 학생 글에 공개 시각과 숨김 여부(숨긴 글도 원문까지, AC15).
-    - student: 공개되고 숨기지 않은 글(내 글은 `mine`), 아직 공개 전인 내 글(공개 시각, AC2),
-      숨겨진 내 글은 내용 없는 항목(AC17). 남의 대기 글·숨긴 글은 없다.
-    - projector: 공개되고 숨기지 않은 글만(AC21).
-    - replay: 끝난 회차 다시 보기. 공개되고 숨기지 않은 글만, 내 글은 `mine`(AC8).
+    숨김 상태는 한 번에 읽는다(글마다 읽지 않는다, plan 위험 2). 보이는 규칙은 `_shape`.
     """
     rows = db.execute(
         _SELECT + " WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY m.id", (classroom_id, session_id)
@@ -123,22 +148,54 @@ def session_messages(
         actions.setdefault(r["message_id"], []).append(r["action"])
     shaped: list[dict] = []
     for row in rows:
-        is_hidden_now = is_hidden(actions.get(row["id"], ()))  # 마지막 기록이 상태다(C6). 모르는 기록은 오류
-        is_public = datetime.fromisoformat(row["visible_at"]) <= now
-        own = membership_id is not None and row["membership_id"] == membership_id
-        if viewer == "professor":
-            item = view(row, "professor")
-            if row["author_kind"] == "student":
-                item["hidden"] = is_hidden_now
+        hidden_now = is_hidden(actions.get(row["id"], ()))  # 마지막 기록이 상태다(C6). 모르는 기록은 오류
+        item = _shape(row, viewer, hidden_now, now, membership_id)
+        if item is not None:
             shaped.append(item)
-        elif own and viewer in ("student", "replay"):
-            if is_hidden_now:
-                if viewer == "student":
-                    shaped.append({"id": row["id"], "hidden": True, "mine": True})
-            elif is_public:
-                shaped.append({**view(row, "public"), "mine": True})
-            elif viewer == "student":
-                shaped.append(view(row, "author"))
-        elif is_public and not is_hidden_now:
-            shaped.append(view(row, "public"))
     return shaped
+
+
+# 학생·프로젝터가 다시 받을 때의 글 수(AC34, AC21). 그보다 오래된 글은 학생 화면의 '이전 글 더 보기'로 받는다
+RECENT_LIMIT = 30
+
+# 글마다 마지막 관리 기록 하나(숨김 상태, C6). `chat_moderation_latest (message_id, id)` 색인으로 한 행만 읽는다
+_LATEST_ACTION = (
+    "(SELECT cm.action FROM chat_moderation cm WHERE cm.message_id = m.id AND cm.classroom_id = m.classroom_id "
+    "ORDER BY cm.id DESC LIMIT 1) AS latest_action"
+)
+
+
+def recent_query() -> str:
+    """회차의 글을 번호 역순으로, 마지막 관리 기록과 함께 읽는 질의(`chat_messages_session_order` 색인)."""
+    return (
+        _SELECT.replace(" FROM chat_messages m", ", " + _LATEST_ACTION + " FROM chat_messages m", 1)
+        + " WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY m.id DESC"
+    )
+
+
+def recent_messages(
+    db: sqlite3.Connection,
+    classroom_id: int,
+    session_id: int,
+    viewer: Literal["student", "projector"],
+    now: datetime,
+    membership_id: int | None = None,
+) -> tuple[list[dict], bool]:
+    """보는 사람에게 보이는 글 가운데 번호가 큰 `RECENT_LIMIT`개(번호 순)와, 그보다 오래된 보이는 글이 있는지.
+
+    번호 역순으로 읽으며 `_shape`로 거르고, 하나 더 보이는 글을 만나면 멈춘다. 보이지 않는 글(남의 대기·숨긴 글)은
+    세지 않으므로 화면에는 늘 30개가 보인다. 공개 시각은 목록 전체와 같은 규칙(`_shape`)으로 비교한다.
+    """
+    picked: list[dict] = []
+    has_more = False
+    for row in db.execute(recent_query(), (classroom_id, session_id)):
+        hidden_now = is_hidden(() if row["latest_action"] is None else (row["latest_action"],))
+        item = _shape(row, viewer, hidden_now, now, membership_id)
+        if item is None:
+            continue
+        if len(picked) == RECENT_LIMIT:
+            has_more = True
+            break
+        picked.append(item)
+    picked.reverse()
+    return picked, has_more
