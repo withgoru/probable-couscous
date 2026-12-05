@@ -19,7 +19,16 @@
 	// - 결과는 이 카드의 상태에만 있다. 다른 글이나 사유를 고르면 지우고, 회차를 바꾸거나 페이지를 떠나면(카드가 새로 그려짐) 남지 않는다.
 	// - 다시 보려면 다시 확인한다(다시 기록된다). 이메일은 받지도 보이지도 않는다(C11).
 	// - 회차가 바뀌면 부모가 새로 그린다({#key}). 그래서 고른 글과 결과가 다른 회차로 넘어가지 않는다.
-	let { classroomId, session }: { classroomId: number; session: { id: number; title: string } } = $props();
+	let {
+		classroomId,
+		session,
+		onAttempted = () => {}
+	}: {
+		classroomId: number;
+		session: { id: number; title: string };
+		/** 확인 창에서 확인을 눌러 요청이 끝났다(성공·실패 모두). 서버는 기록을 먼저 남기므로 실패해도 조회 기록을 다시 받게 한다(T025) */
+		onAttempted?: () => void;
+	} = $props();
 	const uid = $props.id();
 
 	const NOTICE =
@@ -93,6 +102,8 @@
 			return null;
 		} catch (e) {
 			return { title: FAILED, hint: e instanceof ApiError && e.status < 500 ? e.message : undefined };
+		} finally {
+			onAttempted();
 		}
 	}
 </script>
