@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 
 from app import attendance_state
 from app.authz import Action, Granted
-from app.chat_messages import session_messages
+from app.chat_messages import recent_messages, session_messages
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot
@@ -147,9 +147,15 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
         "chat": {
             "read_only": bool(row["chat_read_only"]),
             "on_projector": bool(row["chat_on_projector"]),
-            "messages": session_messages(
-                db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None
-            ),
+            **_chat_messages(db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None),
             "server_now": now.isoformat(),
         },
     }
+
+
+def _chat_messages(db, classroom_id, session_id, chat_viewer, now, membership_id) -> dict:
+    """교수 화면은 모든 글(AC12). 학생·프로젝터는 보이는 글의 최근 30개와 더 오래된 글이 있는지(AC34, AC21)."""
+    if chat_viewer == "professor":
+        return {"messages": session_messages(db, classroom_id, session_id, "professor", now), "has_more": False}
+    messages, has_more = recent_messages(db, classroom_id, session_id, chat_viewer, now, membership_id)
+    return {"messages": messages, "has_more": has_more}
