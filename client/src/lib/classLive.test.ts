@@ -1036,6 +1036,39 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		await expect(Promise.all([first, second])).resolves.toEqual(['loaded', 'loaded']);
 	});
 
+	it('loadOlder: 붙이기 바로 전에만 알린다(화면이 그 순간만 낭독을 끈다, 위험 10, T032 리뷰)', async () => {
+		const { now, live, remote, snapshots } = withRecent();
+		await ready();
+		const seen: (number[] | undefined)[] = [];
+		const beforeMerge = vi.fn(() => seen.push(ids(now())));
+		const loading = live.loadOlder(beforeMerge);
+		await Promise.resolve();
+		expect(beforeMerge).not.toHaveBeenCalled(); // 요청하는 동안은 아니다
+		const count = snapshots.length;
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await loading;
+		expect(beforeMerge).toHaveBeenCalledTimes(1);
+		expect(seen).toEqual([range(41, 70)]); // 붙이기 전의 목록에서 불렸다
+		expect(snapshots.length).toBe(count + 1);
+		expect(ids(now())).toEqual(range(11, 70));
+	});
+
+	it('loadOlder: 실패하거나 버린 응답이면 붙이기 전 알림이 없다', async () => {
+		const { live, remote, server } = withRecent();
+		await ready();
+		const beforeMerge = vi.fn();
+		const failing = live.loadOlder(beforeMerge);
+		remote.answer({ detail: '잠시 뒤 다시' }, 503);
+		await expect(failing).rejects.toThrow();
+		const stale = live.loadOlder(beforeMerge);
+		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
+		last().push({ type: 'resync' });
+		await vi.runAllTimersAsync();
+		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
+		await expect(stale).resolves.toBe('stale');
+		expect(beforeMerge).not.toHaveBeenCalled();
+	});
+
 	it('loadOlder: 실패하면 목록을 그대로 두고 실패를 알린다. 다시 부르면 같은 경계로 요청한다', async () => {
 		const { now, live, remote } = withRecent();
 		await ready();

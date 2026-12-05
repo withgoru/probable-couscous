@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
-const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), putChat: vi.fn(), options: null as unknown, id: 0 }));
+const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), putChat: vi.fn(), loadOlder: vi.fn(), options: null as unknown, id: 0 }));
 vi.mock('#lib/classLive.js', () => ({
 	connectClass: (id: number, options: unknown) => {
 		live.id = id;
@@ -18,6 +18,7 @@ vi.mock('#lib/classLive.js', () => ({
 			setMode: live.setMode,
 			reload: live.reload,
 			putChat: live.putChat,
+			loadOlder: live.loadOlder,
 			stop: live.stop
 		};
 	}
@@ -2144,6 +2145,16 @@ describe('채팅 보내기 연결 (004 T016)', () => {
 		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
 		await waitFor(() => expect(live.putChat).toHaveBeenCalledWith(5, message));
 		expect(api.postChat).toHaveBeenCalledWith(7, 5, { body: '질문', client_key: expect.any(String) });
+	});
+
+	it('이전 글 더 보기를 누르면 수업 연결에서 이전 글을 불러온다(AC34, T032)', async () => {
+		live.loadOlder.mockReset();
+		live.loadOlder.mockResolvedValue('loaded');
+		mount();
+		await server(snapshot({ state: { ...CHAT_STATE, chat: { ...CHAT_STATE.chat!, messages: [{ id: 31, author: 'professor', body: '공지', at: '2026-03-04T05:01:00+00:00' }], has_more: true } } }));
+		await fireEvent.click(screen.getByRole('button', { name: '이전 글 더 보기' }));
+		await waitFor(() => expect(live.loadOlder).toHaveBeenCalledTimes(1));
+		expect(live.loadOlder).toHaveBeenCalledWith(expect.any(Function)); // 붙이기 전 알림(낭독 끄기)을 넘긴다
 	});
 
 	it('연결이 끊기면 맨 위 한 곳에만 안내가 보이고, 보내기는 막히며 그 안내를 가리킨다', async () => {

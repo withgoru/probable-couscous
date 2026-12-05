@@ -301,8 +301,9 @@ export function connectClass(classroomId: number, options: Options) {
 	 * - 그사이 다시 받았거나 회차가 바뀌었으면 응답을 버린다('stale'). 다시 받은 목록이 더 새롭다.
 	 * - 그사이 온 채팅 알림은 붙인 뒤 다시 적용한다. 쪽을 읽은 뒤의 숨김·복원도 붙인 글에 반영된다.
 	 * - 실패하면 목록을 그대로 두고 거절한다. 다시 부르면 같은 경계로 요청한다.
+	 * - `beforeMerge`는 붙이기 바로 전에 한 번 부른다. 화면이 그 순간만 낭독을 끈다(plan 위험 10, T032 리뷰).
 	 */
-	async function fetchOlder(): Promise<OlderResult> {
+	async function fetchOlder(beforeMerge?: () => void): Promise<OlderResult> {
 		const state = snapshot.state;
 		const chat = state?.chat;
 		if (!state || !chat?.has_more || chat.floor === undefined) return 'none';
@@ -316,6 +317,7 @@ export function connectClass(classroomId: number, options: Options) {
 			if (stopped || loading || generation !== startedAt || !now?.chat || now.session.id !== sessionId) return 'stale';
 			const events = olderEvents;
 			olderEvents = null;
+			beforeMerge?.();
 			setState({ ...now, chat: mergeOlder(now.chat, page) });
 			for (const event of events) applyChat(event);
 			return 'loaded';
@@ -551,9 +553,12 @@ export function connectClass(classroomId: number, options: Options) {
 			if (loading) queued.push(put);
 			else putLocal(put);
 		},
-		/** 이전 글 더 보기(AC34). 학생 화면이 부른다. 실패하면 거절하고 목록은 그대로다. */
-		loadOlder(): Promise<OlderResult> {
-			if (!older) older = fetchOlder().finally(() => (older = null));
+		/**
+		 * 이전 글 더 보기(AC34). 학생 화면이 부른다. 실패하면 거절하고 목록은 그대로다.
+		 * 불러오는 중에 다시 부르면 같은 요청을 기다리고, 붙이기 전 알림은 처음 부른 쪽 것만 쓴다.
+		 */
+		loadOlder(beforeMerge?: () => void): Promise<OlderResult> {
+			if (!older) older = fetchOlder(beforeMerge).finally(() => (older = null));
 			return older;
 		},
 		reload,

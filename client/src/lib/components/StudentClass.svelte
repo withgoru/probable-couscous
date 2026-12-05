@@ -720,6 +720,7 @@
 						offlineNotice="class-offline"
 						onPosted={(message, sent) => classLive?.putChat(sent, message)}
 						onRefused={() => classLive?.reload()}
+						onLoadOlder={(beforeMerge) => classLive?.loadOlder(beforeMerge) ?? Promise.resolve('none')}
 						clockSync={chatClock}
 					/>
 				</Tabs.Content>

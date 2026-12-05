@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, LiveChat } from '#lib/chat.js';
+import type { OlderResult } from '#lib/classLive.js';
 import { clockTime } from '#lib/time.js';
 import StudentChat from './StudentChat.svelte';
 
@@ -260,5 +261,279 @@ describe('보낼 곳이 없으면 (검증 뒤 추가)', () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+});
+
+// 004 T032: 이전 글 더 보기(AC34, plan 위험 10)
+describe('이전 글 더 보기 (AC34)', () => {
+	const MORE = '이전 글 더 보기';
+	const FAILED = '이전 글을 불러오지 못했습니다. 다시 눌러 주세요.';
+	type Load = (beforeMerge: () => void) => Promise<OlderResult>;
+	const older = (messages: ChatMessage[], has_more: boolean): LiveChat => ({ ...chat(messages), has_more });
+	const button = () => screen.getByRole('button', { name: MORE });
+	const noButton = () => expect(screen.queryByRole('button', { name: MORE })).toBeNull();
+
+	/** 부모(classLive)처럼, 붙이기 바로 전에 알리고 붙인 목록을 다시 넘긴 뒤 결과를 돌려준다. */
+	function withOlder(first: LiveChat) {
+		const onLoadOlder = vi.fn<Load>();
+		const props = { ...BASE, chat: first, active: true, onLoadOlder };
+		const view = render(StudentChat, props);
+		const set = (next: LiveChat) => view.rerender({ ...props, chat: next });
+		/** 불러오면 next를 붙이고 result를 돌려준다. */
+		const loads = (next: LiveChat, result: OlderResult = 'loaded', during?: () => void) =>
+			onLoadOlder.mockImplementationOnce(async (beforeMerge) => {
+				beforeMerge();
+				during?.();
+				await set(next);
+				return result;
+			});
+		return { onLoadOlder, set, loads };
+	}
+	/** 끝나지 않은 약속을 밖에서 끝낸다. */
+	function deferred<T>() {
+		let resolve!: (v: T) => void;
+		const promise = new Promise<T>((res) => (resolve = res));
+		return { promise, resolve };
+	}
+	/** jsdom에는 배치가 없어 높이를 직접 준다. 붙인 뒤 높이를 바꾸려고 함수로 받는다. */
+	function sized(el: HTMLElement, scrollHeight: () => number, clientHeight = 100) {
+		Object.defineProperty(el, 'scrollHeight', { configurable: true, get: scrollHeight });
+		Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => clientHeight });
+	}
+	/** 글 하나의 화면 위치(위쪽)를 직접 준다. */
+	function placed(el: HTMLElement, top: () => number) {
+		el.getBoundingClientRect = () => ({ top: top() }) as DOMRect;
+	}
+
+	it('더 오래된 글이 있을 때만 목록 맨 위에 버튼이 있다', async () => {
+		const { set } = withOlder(older([other(31), other(32)], true));
+		const list = within(log()).getByRole('list');
+		expect(log().contains(button())).toBe(true);
+		expect(button().compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(button().className).toContain('btn'); // 44px(C14, .btn은 h-11)
+		await set(older([other(31), other(32)], false));
+		noButton();
+	});
+
+	it('글이 모두 숨겨져 목록이 비어도 더 오래된 글이 있으면 버튼이 있다', () => {
+		withOlder(older([], true));
+		expect(button()).toBeTruthy();
+	});
+
+	it('부를 곳이 없거나(프로젝터와 같은 쓰임) 다시 보기면 버튼이 없다', () => {
+		render(StudentChat, { ...BASE, chat: older([other(31)], true), active: true });
+		noButton();
+		cleanup();
+		render(StudentChat, { chat: older([other(31)], true), active: true, replay: true, onLoadOlder: vi.fn() });
+		noButton();
+	});
+
+	it('누르면 이전 글이 위에 붙고 보던 글은 제자리에 있다(보던 글이 내려간 만큼 scrollTop을 더함)', async () => {
+		const { onLoadOlder, loads } = withOlder(older([other(31), other(32)], true));
+		await tick();
+		const box = log();
+		sized(box, () => 500);
+		box.scrollTop = 40; // 위 글을 읽는 중
+		await fireEvent.scroll(box);
+		let top = 200;
+		placed(rows()[0], () => top); // 지금 맨 위 글(31)
+		loads(older([other(1), other(2), other(31), other(32)], true), 'loaded', () => (top = 600)); // 붙은 글만큼 내려갔다
+		await fireEvent.click(button());
+		await waitFor(() => expect(rows()).toHaveLength(4));
+		await waitFor(() => expect(box.scrollTop).toBe(440));
+		expect(rows()[0].textContent).toContain('글1');
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
+	});
+
+	it('불러오는 사이 아래에 새 글이 붙어도 그 높이는 보정에 섞이지 않는다(리뷰)', async () => {
+		const { onLoadOlder, set } = withOlder(older([other(31)], true));
+		await tick();
+		const box = log();
+		let height = 500;
+		sized(box, () => height);
+		box.scrollTop = 40;
+		await fireEvent.scroll(box);
+		let top = 200;
+		placed(rows()[0], () => top);
+		onLoadOlder.mockImplementationOnce(async (beforeMerge) => {
+			await set(older([other(31), other(50)], true)); // 요청하는 사이 실시간 새 글이 아래에 붙었다
+			height = 800;
+			beforeMerge();
+			top = 300; // 위에 붙은 글 100만큼 내려갔다
+			height = 900;
+			await set(older([other(1), other(31), other(50)], true));
+			return 'loaded';
+		});
+		await fireEvent.click(button());
+		await waitFor(() => expect(rows()).toHaveLength(3));
+		await waitFor(() => expect(box.scrollTop).toBe(140));
+	});
+
+	it('맨 위 글이 붙이는 사이 빠졌으면 늘어난 높이만큼 더한다', async () => {
+		const { loads } = withOlder(older([other(31), other(32)], true));
+		await tick();
+		const box = log();
+		let height = 500;
+		sized(box, () => height);
+		box.scrollTop = 40;
+		await fireEvent.scroll(box);
+		loads(older([other(1), other(32)], true), 'loaded', () => (height = 700)); // 31은 그사이 숨겨졌다
+		await fireEvent.click(button());
+		await waitFor(() => expect(rows()[0].textContent).toContain('글1'));
+		await waitFor(() => expect(box.scrollTop).toBe(240));
+	});
+
+	it('맨 아래를 보던 중에 붙여도 따라 내려가지 않고 보던 자리에 있다', async () => {
+		const { loads } = withOlder(older([other(31)], true));
+		await tick();
+		const box = log();
+		sized(box, () => 100); // 목록이 상자에 다 들어간다: 맨 아래를 보는 중
+		box.scrollTop = 0;
+		await fireEvent.scroll(box);
+		let top = 50;
+		placed(rows()[0], () => top);
+		loads(older([other(1), other(31)], true), 'loaded', () => (top = 150));
+		await fireEvent.click(button());
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		await tick();
+		await tick();
+		expect(box.scrollTop).toBe(100);
+	});
+
+	it('더 볼 글이 남으면 포커스는 버튼에 남는다', async () => {
+		const { loads } = withOlder(older([other(31)], true));
+		loads(older([other(1), other(31)], true));
+		button().focus();
+		await fireEvent.click(button());
+		await waitFor(() => expect(rows()).toHaveLength(2));
+		await tick();
+		expect(document.activeElement).toBe(button());
+	});
+
+	it('더 볼 글이 없으면 버튼이 사라지고 포커스는 화면에 보이는 목록 상자로 간다(사용자 결정 2026-12-05)', async () => {
+		const { loads } = withOlder(older([other(31)], true));
+		loads(older([other(1), other(31)], false));
+		button().focus();
+		const focus = vi.spyOn(log(), 'focus');
+		await fireEvent.click(button());
+		await waitFor(() => expect(document.activeElement).toBe(log()));
+		expect(focus).toHaveBeenCalledWith({ preventScroll: true }); // 페이지가 스크롤해 보던 글이 움직이지 않게
+		noButton();
+		expect(rows()[0].textContent).toContain('글1');
+		expect(rows().some((r) => r.hasAttribute('tabindex'))).toBe(false); // 글은 Tab 정지점이 아니다
+	});
+
+	it('버튼이 다른 까닭으로 사라져도(다시 받은 목록) 포커스를 잃지 않는다', async () => {
+		const { onLoadOlder, set } = withOlder(older([other(31)], true));
+		onLoadOlder.mockImplementationOnce(async () => {
+			await set(older([other(31)], false));
+			return 'stale';
+		});
+		button().focus();
+		await fireEvent.click(button());
+		await waitFor(() => expect(document.activeElement).toBe(log()));
+	});
+
+	it('버튼 밖으로 포커스를 옮겼으면(입력 줄 등) 그대로 둔다', async () => {
+		const { onLoadOlder, set } = withOlder(older([other(31)], true));
+		const wait = deferred<OlderResult>();
+		onLoadOlder.mockImplementationOnce(async (beforeMerge) => {
+			const result = await wait.promise;
+			beforeMerge();
+			await set(older([other(1), other(31)], false));
+			return result;
+		});
+		await fireEvent.click(button());
+		const input = screen.getByRole('textbox', { name: '채팅 입력' });
+		input.focus();
+		wait.resolve('loaded');
+		await waitFor(() => noButton());
+		await waitFor(() => expect(log().getAttribute('aria-live')).toBe('polite')); // 마무리(포커스 판단)까지 끝났다
+		expect(document.activeElement).toBe(input);
+	});
+
+	it('불러오는 동안 버튼은 막히고(aria-disabled) 다시 눌러도 요청은 하나다', async () => {
+		const { onLoadOlder, set } = withOlder(older([other(31)], true));
+		const wait = deferred<OlderResult>();
+		onLoadOlder.mockReturnValueOnce(wait.promise);
+		await fireEvent.click(button());
+		expect(button().getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(button());
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
+		await set(older([other(1), other(31)], true));
+		wait.resolve('loaded');
+		await waitFor(() => expect(button().getAttribute('aria-disabled')).toBe('false'));
+	});
+
+	it('요청하는 동안은 새 글을 읽고, 붙이기 바로 전부터 붙인 뒤까지만 낭독(aria-live)을 끈다(위험 10)', async () => {
+		const { onLoadOlder, set } = withOlder(older([other(31)], true));
+		const response = deferred<void>();
+		const done = deferred<OlderResult>();
+		let merge!: () => void;
+		onLoadOlder.mockImplementationOnce(async (beforeMerge) => {
+			merge = beforeMerge;
+			await response.promise;
+			return done.promise;
+		});
+		await fireEvent.click(button());
+		expect(log().getAttribute('aria-live')).toBe('polite'); // 요청 중에 온 새 글은 읽는다
+		response.resolve();
+		await tick();
+		merge();
+		expect(log().getAttribute('aria-live')).toBe('off'); // 글이 붙기 전에 이미 꺼져 있다
+		await set(older([other(1), other(31)], true));
+		expect(log().getAttribute('aria-live')).toBe('off'); // 붙은 글이 새 글로 읽히지 않는다
+		done.resolve('loaded');
+		await waitFor(() => expect(log().getAttribute('aria-live')).toBe('polite'));
+	});
+
+	it('실패하면 목록은 그대로이고 안내가 보인다. 다시 누르면 다시 요청하고, 붙으면 안내가 사라진다', async () => {
+		const { onLoadOlder, loads } = withOlder(older([other(31), other(32)], true));
+		onLoadOlder.mockRejectedValueOnce(new Error('network'));
+		await fireEvent.click(button());
+		const alert = await within(log()).findByRole('alert');
+		expect(alert.textContent?.trim()).toBe(FAILED);
+		expect(rows()).toHaveLength(2);
+		expect(button().getAttribute('aria-disabled')).toBe('false');
+		await waitFor(() => expect(log().getAttribute('aria-live')).toBe('polite'));
+		loads(older([other(1), other(31), other(32)], true));
+		await fireEvent.click(button());
+		await waitFor(() => expect(rows()).toHaveLength(3));
+		expect(onLoadOlder).toHaveBeenCalledTimes(2);
+		expect(within(log()).queryByRole('alert')).toBeNull();
+	});
+
+	it('실패 안내가 나타날 때 목록의 낭독은 꺼져 있다(알림으로 한 번만 읽힌다)', async () => {
+		const { onLoadOlder } = withOlder(older([other(31)], true));
+		let liveWhenShown: string | null = null;
+		const seen = new MutationObserver(() => {
+			if (within(log()).queryByRole('alert') && liveWhenShown === null) liveWhenShown = log().getAttribute('aria-live');
+		});
+		seen.observe(log(), { subtree: true, childList: true });
+		onLoadOlder.mockRejectedValueOnce(new Error('network'));
+		await fireEvent.click(button());
+		await within(log()).findByRole('alert');
+		seen.disconnect();
+		expect(liveWhenShown).toBe('off');
+	});
+
+	it('응답을 버렸으면(다시 받는 중 등) 그사이 목록이 바뀌어도 스크롤과 포커스를 옮기지 않는다', async () => {
+		const { loads } = withOlder(older([other(31)], true));
+		await tick();
+		const box = log();
+		let height = 500;
+		sized(box, () => height);
+		box.scrollTop = 40;
+		await fireEvent.scroll(box);
+		let top = 200;
+		placed(rows()[0], () => top);
+		loads(older([other(1), other(31)], true), 'stale', () => ((height = 900), (top = 600)));
+		button().focus();
+		await fireEvent.click(button());
+		await waitFor(() => expect(log().getAttribute('aria-live')).toBe('polite'));
+		expect(button().getAttribute('aria-disabled')).toBe('false');
+		expect(box.scrollTop).toBe(40);
+		expect(document.activeElement).toBe(button());
+		expect(within(log()).queryByRole('alert')).toBeNull();
 	});
 });

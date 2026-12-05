@@ -496,6 +496,12 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		expect(slide.closest('[data-stage]')).not.toBeNull();
 	});
 
+	it('더 오래된 글이 있어도 프로젝터에는 이전 글 더 보기가 없다(AC21, T032)', async () => {
+		await open(state(chat({ has_more: true })));
+		expect(rows()).toHaveLength(3);
+		expect(screen.queryByRole('button', { name: '이전 글 더 보기' })).toBeNull();
+	});
+
 	it('출석을 받는 동안에는 출석코드 카드 아래에 채팅이 보인다', async () => {
 		await open(state(chat(), WINDOW));
 		await code();
