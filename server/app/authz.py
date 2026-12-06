@@ -40,6 +40,10 @@ class Action(StrEnum):
     CHAT_MODERATE = "chat.moderate"  # 숨김·복원, 읽기 전용, 프로젝터 표시. 소유 교수, 진행 중인 강좌만(AC30)
     CHAT_MANAGE = "chat.manage"  # 채팅 시작 모드, 관리 페이지 글 목록. 소유 교수, 보관된 강좌도 된다(AC11, AC24)
     IDENTITY_LOOKUP = "identity.lookup"  # 작성자 확인과 조회 기록. 소유 교수만, 따로 판단한다(C9)
+    # 005 퀴즈. 학생이 퀴즈 상태를 읽는 것은 class.view를 쓴다
+    QUIZ_MANAGE = "quiz.manage"  # 만들기·고치기·지우기, 목록과 실제 숫자 결과. 소유 교수, 보관된 강좌도 된다(AC25, AC27)
+    QUIZ_RUN = "quiz.run"  # 열기·마감, 결과 보이기·내리기. 소유 교수, 진행 중인 강좌만(AC27)
+    QUIZ_ANSWER = "quiz.answer"  # 답하기. 입장한 학생만, 진행 중인 강좌만. 교수는 답하지 않는다(AC28)
     # 강좌와 무관한 계정 단계 행동. 로그인한 교수만 할 수 있다
     ME_READ = "me.read"
     CLASSROOM_CREATE = "classroom.create"
@@ -99,9 +103,11 @@ _SESSION_OWNER_ONLY = {
     Action.ATTENDANCE_MANAGE,
     Action.CHAT_MODERATE,
     Action.CHAT_MANAGE,
+    Action.QUIZ_MANAGE,
+    Action.QUIZ_RUN,
 }
 # 진행 중인 강좌에서만 되는 교수 전용 행동(보관된 강좌는 수업이 없다, 002 AC11)
-_ACTIVE_ONLY = {Action.SESSION_PRESENT, Action.CHAT_MODERATE}
+_ACTIVE_ONLY = {Action.SESSION_PRESENT, Action.CHAT_MODERATE, Action.QUIZ_RUN}
 
 
 _ACCOUNT_LEVEL = {Action.ME_READ, Action.CLASSROOM_CREATE, Action.CLASSROOM_LIST}
@@ -162,6 +168,15 @@ def decide(actor: Actor, action: Action | str, classroom: ClassroomRef | None = 
             return Decision(False, "not_member_chat")
         return Decision(True) if classroom.status == "active" else Decision(False, "archived")
 
+    if action is Action.QUIZ_ANSWER:
+        # 학생은 입장한 강좌에서만 답한다(AC28). 교수(와 학생이 아닌 누구)는 답하지 않는다(AC27 문구).
+        # 입장하지 않은 학생에게는 다시 입장하라는 안내를 준다(사용자 결정, T002 노트). 회차·열린 퀴즈는 처리기가 본다
+        if actor.kind != "student":
+            return Decision(False, "no_class_permission")
+        if actor.classroom_id != classroom.id:
+            return Decision(False, "not_member_quiz")
+        return Decision(True) if classroom.status == "active" else Decision(False, "archived")
+
     if action is Action.CLASS_VIEW:
         if actor.kind == "professor":
             ok = actor.github_id == classroom.owner_github_id
@@ -200,6 +215,7 @@ _DENIAL: dict[str, tuple[int, str]] = {
     "no_class_permission": (403, "이 강좌에 대한 권한이 없습니다."),  # 002 AC43
     "not_member_attend": (403, "이 강좌에 입장한 학생만 출석할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "not_member_chat": (403, "이 강좌에 입장한 학생만 글을 쓸 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
+    "not_member_quiz": (403, "이 강좌에 입장한 학생만 답할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "archived_no_class": (409, "보관된 강좌는 수업을 시작할 수 없습니다."),  # 002 AC11
 }
 _NOT_FOUND = "찾을 수 없는 강좌입니다."
