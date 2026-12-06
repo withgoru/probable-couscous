@@ -49,7 +49,7 @@ updated: 2026-12-06
   - 완료 기준: `authz.decide`에 세 행동이 있고 테스트가 통과한다. 라우트 전수 검사(`constitution` 표시)는 그대로 통과한다.
   - 관련 원칙: C8, C9
 
-- [ ] **T003. 보호 규칙 `protect`(필수 회귀 C4)**
+- [x] **T003. 보호 규칙 `protect`(필수 회귀 C4)**
   - 대응 AC: AC22, AC24(값의 규칙)
   - 의존: 없음
   - 먼저 쓸 테스트: (`constitution` 표시) `quiz_results.protect` 단위 테스트.
