@@ -1,5 +1,8 @@
 """퀴즈 결과 계산(005 plan '결과 계산').
 
+`tally`는 실제 숫자다(교수 화면, 관리 페이지). 학생(멤버십)마다 가장 큰 번호의 행이 최종 답이다(AC29). 바꾼 기록은 모두
+남고 세는 것은 마지막 답뿐이다. 결과에 멤버십·닉네임이 없다(AC14, C7).
+
 `protect`는 보호 규칙(C4)을 거친 값을 만든다. 프로젝터와 학생 화면으로 나가는 객관식 결과는 모두 이 함수를 거친다.
 DB를 모르는 순수 함수이고, 입력은 선택지 순서대로의 최종 답 수와 정답 선택지 순서뿐이다(응답 시각·순위가 들어갈
 자리가 없다). 결과에는 응답 수 없이 비율만 있다(학생 화면에는 응답 인원이 없다).
@@ -7,7 +10,10 @@ DB를 모르는 순수 함수이고, 입력은 선택지 순서대로의 최종 
 확장 지점: 006 공개 초안의 퀴즈 통계도 이 함수의 결과만 받는다(plan '확장 지점', C2, C4).
 """
 
+import sqlite3
 from dataclasses import dataclass
+
+from app.quiz_core import short_answer_key
 
 MIN_RESPONDENTS = 10  # 이보다 적으면 분포 없이 정답률 구간만(AC22)
 MIN_CELL = 5  # 이보다 적은 칸은 "기타"로 합친다
@@ -78,3 +84,86 @@ def protect(counts: list[int], correct: int) -> Protected:
     if correct in other:
         return Protected(distribution, other_cell, None, _band(correct_count, total))
     return Protected(distribution, other_cell, _percent(correct_count, total), None)
+
+
+# --- 실제 숫자 ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChoiceCount:
+    choice_id: int
+    position: int
+    count: int
+    percent: int  # 응답 인원 대비 정수 %(반올림). 응답이 없으면 0
+
+
+@dataclass(frozen=True)
+class ChoiceTally:
+    total: int  # 응답 인원(최종 답이 있는 학생 수)
+    choices: tuple[ChoiceCount, ...]  # 선택지 순서
+    correct_position: int  # 정답 선택지의 자리. 자리는 0부터 이어지므로 protect(counts_by_position(), 이 값)에 그대로 넘긴다
+    correct_percent: int | None  # 응답이 없으면 None(AC12 "응답이 없습니다.")
+
+    def counts_by_position(self) -> list[int]:
+        """`protect`에 넘길 칸별 수."""
+        return [c.count for c in self.choices]
+
+
+@dataclass(frozen=True)
+class ShortGroup:
+    text: str  # 묶음에서 가장 먼저 들어온 최종 답의 글
+    count: int
+
+
+@dataclass(frozen=True)
+class ShortTally:
+    total: int
+    groups: tuple[ShortGroup, ...]  # 많은 것부터, 같으면 먼저 들어온 것부터
+
+
+# 학생마다 가장 큰 번호의 행(최종 답). quiz_answers_latest 색인을 쓴다
+_FINAL_ANSWERS = """
+    SELECT a.id, a.choice_id, a.text
+    FROM quiz_answers a
+    JOIN (SELECT MAX(id) AS id FROM quiz_answers WHERE quiz_id = ? AND classroom_id = ? GROUP BY membership_id) last
+      ON a.id = last.id
+    ORDER BY a.id
+"""
+
+
+def tally(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> ChoiceTally | ShortTally:
+    """퀴즈 하나의 실제 숫자. 그 강좌의 퀴즈가 아니면 `LookupError`."""
+    quiz = db.execute(
+        "SELECT kind FROM quizzes WHERE id = ? AND classroom_id = ?", (quiz_id, classroom_id)
+    ).fetchone()
+    if quiz is None:
+        raise LookupError(quiz_id)
+    finals = db.execute(_FINAL_ANSWERS, (quiz_id, classroom_id)).fetchall()
+    total = len(finals)
+
+    if quiz[0] == "short":
+        groups: dict[str, list] = {}  # 열쇠 → [글, 수]. dict는 처음 넣은 순서(먼저 들어온 순)를 지킨다
+        for _id, _choice, text in finals:
+            group = groups.setdefault(short_answer_key(text), [text, 0])
+            group[1] += 1
+        ordered = sorted(groups.values(), key=lambda g: -g[1])  # 안정 정렬: 같은 수는 먼저 들어온 순서 그대로
+        return ShortTally(total, tuple(ShortGroup(text, n) for text, n in ordered))
+
+    choices = db.execute(
+        "SELECT id, position, is_correct FROM quiz_choices WHERE quiz_id = ? AND classroom_id = ? ORDER BY position",
+        (quiz_id, classroom_id),
+    ).fetchall()
+    correct = [pos for _id, pos, is_correct in choices if is_correct]
+    # 선택지 자리는 0부터 빈틈없이 이어진다(T005가 고치기 때 다시 매긴다). 그래야 자리가 protect의 칸 순서와 같다
+    if [pos for _id, pos, _ok in choices] != list(range(len(choices))) or len(choices) < 2 or len(correct) != 1:
+        raise ValueError(f"객관식 퀴즈 {quiz_id}의 선택지는 0부터 이어진 둘 이상이고 정답이 하나여야 합니다.")
+    per_choice = {choice_id: 0 for choice_id, _pos, _ok in choices}
+    for _id, choice_id, _text in finals:
+        per_choice[choice_id] += 1
+
+    def pct(n: int) -> int:
+        return _percent(n, total) if total else 0
+
+    counted = tuple(ChoiceCount(cid, pos, per_choice[cid], pct(per_choice[cid])) for cid, pos, _ok in choices)
+    correct_count = counted[correct[0]].count  # 자리 = 목록 순서(위에서 확인)
+    return ChoiceTally(total, counted, correct[0], pct(correct_count) if total else None)

@@ -33,15 +33,27 @@ class BodyError(ValueError):
     """글이 비었거나 길다. 메시지는 화면에 그대로 보일 문구다."""
 
 
+def tidy_text(raw: object) -> str | None:
+    """NFC로 정규화하고 앞뒤 공백(브라우저 `trim()`과 같게)을 뺀 글. 길이는 부르는 쪽이 센다.
+
+    글이 아니거나, 정규화 전 상한(`MAX_RAW`)보다 길거나, 짝 없는 서로게이트(JSON의 "\\ud800")나 NUL이 있으면 None이다.
+    서로게이트는 UTF-8로 저장할 수 없다(DB가 500을 낸다). 005 퀴즈 글 정리도 이 함수를 쓴다.
+    """
+    if not isinstance(raw, str) or len(raw) > MAX_RAW:
+        return None
+    text = unicodedata.normalize("NFC", raw).strip(_JS_WHITESPACE)
+    if any("\ud800" <= ch <= "\udfff" for ch in text):
+        return None
+    # NUL은 SQLite length()가 그 앞까지만 세어 표의 길이 CHECK가 500을 내거나 상한이 꺼진다(005 T004 리뷰)
+    if "\x00" in text:
+        return None
+    return text
+
+
 def clean_body(raw: str) -> str:
     """저장할 글. NFC로 정규화하고 앞뒤 공백을 뺀다. 1~200자(코드 포인트)가 아니면 `BodyError`."""
-    if not isinstance(raw, str) or len(raw) > MAX_RAW:
-        raise BodyError(BODY_ERROR)
-    body = unicodedata.normalize("NFC", raw).strip(_JS_WHITESPACE)
-    if not 1 <= len(body) <= MAX_BODY:
-        raise BodyError(BODY_ERROR)
-    # 짝 없는 서로게이트(JSON의 "\ud800")는 UTF-8로 저장할 수 없다(DB가 500을 낸다). 형식 오류로 돌려준다
-    if any("\ud800" <= ch <= "\udfff" for ch in body):
+    body = tidy_text(raw)
+    if body is None or not 1 <= len(body) <= MAX_BODY:
         raise BodyError(BODY_ERROR)
     return body
 

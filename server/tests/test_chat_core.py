@@ -74,6 +74,13 @@ def test_lone_surrogates_are_refused_not_stored():
     assert clean_body("\U0001f44d") == "\U0001f44d"  # 짝 맞는 문자는 된다
 
 
+def test_nul_is_refused_not_stored():
+    # SQLite length()는 NUL 앞까지만 센다. 표의 CHECK가 500을 내거나 길이 상한이 꺼지므로 형식 오류로 돌려준다
+    for bad in ("\x00질문", "질\x00문", "\x00"):
+        with pytest.raises(BodyError):
+            clean_body(bad)
+
+
 def test_very_long_input_is_refused_before_normalizing():
     assert MAX_RAW == 2_000
     assert clean_body(" " * (MAX_RAW - 1) + "가") == "가"
