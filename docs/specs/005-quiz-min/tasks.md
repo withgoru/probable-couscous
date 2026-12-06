@@ -38,7 +38,7 @@ updated: 2026-12-06
   - 완료 기준: `0007_quiz.sql`이 plan의 세 표, 색인, 트리거, 새 열을 만든다. 기존 DB에 두 번 적용해도 같다.
   - 관련 원칙: C5, C6, C7, C13
 
-- [ ] **T002. 권한 행동 `quiz.manage`, `quiz.run`, `quiz.answer`**
+- [x] **T002. 권한 행동 `quiz.manage`, `quiz.run`, `quiz.answer`**
   - 대응 AC: AC27, AC28
   - 의존: T001
   - 먼저 쓸 테스트: 세 행동의 행위자별 허용·거부 표 단위 테스트.
