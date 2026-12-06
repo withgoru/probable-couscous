@@ -17,6 +17,7 @@ from app.clock import Clock
 from app.db import get_db, transaction
 from app.deck_store import DeckStore
 from app.events import record_event
+from app.quizzes import delete_unopened_session_quizzes
 
 router = APIRouter()
 
@@ -156,7 +157,7 @@ def rename_session(
 
 @router.delete("/api/classrooms/{classroom_id}/sessions/{session_id}", status_code=204)
 def delete_session(session_id: int, granted: ManageGuard, db: Db, clock: ClockDep, request: Request):
-    """한 번도 시작하지 않은 회차만 지운다. 그 회차의 슬라이드 묶음 기록과 파일도 함께 지운다(AC4)."""
+    """한 번도 시작하지 않은 회차만 지운다. 그 회차의 슬라이드 묶음 기록과 파일, 퀴즈(005)도 함께 지운다(AC4)."""
     classroom_id = granted.resource.id
     with transaction(db):
         row = load_session(db, classroom_id, session_id)
@@ -167,6 +168,7 @@ def delete_session(session_id: int, granted: ManageGuard, db: Db, clock: ClockDe
             for r in db.execute("SELECT id FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
         ]
         db.execute("DELETE FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
+        delete_unopened_session_quizzes(db, classroom_id, session_id)  # 005: 퀴즈도 수업 준비물이라 함께 지운다
         db.execute("DELETE FROM class_sessions WHERE id = ? AND classroom_id = ?", (session_id, classroom_id))
         _record(db, granted, "session_deleted", session_id, clock)
     for deck_id in deck_ids:  # 기록을 지운 뒤 파일을 지운다
