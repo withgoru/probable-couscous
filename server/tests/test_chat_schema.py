@@ -376,7 +376,7 @@ def test_upgrading_from_0004_keeps_existing_classrooms_and_sessions_in_free_mode
     migrate(conn, old, clock)
     c = make_classroom(conn)
     s = make_session(conn, c)
-    assert migrate(conn, MIGRATIONS_DIR, clock) == ["0005_chat", "0006_chat_recent"]
+    assert migrate(conn, MIGRATIONS_DIR, clock)[:2] == ["0005_chat", "0006_chat_recent"]  # 뒤 스펙의 파일이 이어 붙는다
     assert conn.execute("SELECT chat_start_read_only FROM classrooms WHERE id = ?", (c,)).fetchone()[0] == 0
     row = conn.execute("SELECT chat_read_only, chat_on_projector FROM class_sessions WHERE id = ?", (s,)).fetchone()
     assert tuple(row) == (0, 0)

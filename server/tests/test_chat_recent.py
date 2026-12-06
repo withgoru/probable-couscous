@@ -174,7 +174,7 @@ def test_0006_adds_the_session_order_index_once(tmp_path):
     clock = ManualClock(datetime(2026, 3, 1, 9, tzinfo=UTC))
     conn = connect(tmp_path / "app.db")
     migrate(conn, old, clock)
-    assert migrate(conn, MIGRATIONS_DIR, clock) == ["0006_chat_recent"]
+    assert migrate(conn, MIGRATIONS_DIR, clock)[:1] == ["0006_chat_recent"]  # 뒤 스펙의 파일이 이어 붙는다
     cols = [r["name"] for r in conn.execute("PRAGMA index_info('chat_messages_session_order')")]
     assert cols == ["session_id", "id"]
     assert migrate(conn, MIGRATIONS_DIR, clock) == []

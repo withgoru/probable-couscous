@@ -130,6 +130,37 @@ def test_delete_a_never_started_session_and_its_deck(world):
         assert db.execute("SELECT COUNT(*) FROM decks WHERE session_id = ?", (sid,)).fetchone()[0] == 0
 
 
+def test_deleting_a_never_started_session_also_removes_its_quizzes(world):
+    # 005: 예정 회차에도 퀴즈를 만든다. 슬라이드 묶음처럼 수업 준비물로 보고 회차와 함께 지운다
+    # (사용자 결정 2026-12-06, 005 notes/T001.md). 시작하지 않은 회차라 연 퀴즈와 응답은 없다
+    prof, cid = classroom(world)
+    keep = create(prof, cid, "남길 회차").json()["id"]
+    sid = create(prof, cid, "지울 회차").json()["id"]
+    with world.db() as db:
+        for session in (keep, sid):
+            q = db.execute(
+                "INSERT INTO quizzes(classroom_id, session_id, kind, prompt, created_at) "
+                "VALUES (?, ?, 'choice', '문제', '2026-03-01T09:00:00+00:00')",
+                (cid, session),
+            ).lastrowid
+            for position in (0, 1):
+                db.execute(
+                    "INSERT INTO quiz_choices(classroom_id, quiz_id, position, label, is_correct) VALUES (?, ?, ?, ?, ?)",
+                    (cid, q, position, f"답{position}", int(position == 0)),
+                )
+            db.execute(
+                "INSERT INTO quizzes(classroom_id, session_id, kind, prompt, created_at) "
+                "VALUES (?, ?, 'short', '단답', '2026-03-01T09:00:00+00:00')",
+                (cid, session),
+            )
+    res = prof.delete(f"/api/classrooms/{cid}/sessions/{sid}", headers=ORIGIN)
+    assert res.status_code == 204
+    with world.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM quizzes WHERE session_id = ?", (sid,)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM quizzes WHERE session_id = ?", (keep,)).fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM quiz_choices").fetchone()[0] == 2  # 남긴 회차의 것만
+
+
 def test_a_session_that_was_ever_started_cannot_be_deleted(world):
     prof, cid = classroom(world)
     for status in ("live", "ended"):
