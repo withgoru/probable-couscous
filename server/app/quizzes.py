@@ -29,6 +29,7 @@ router = APIRouter()
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_MANAGE, load_classroom))]
+RunGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_RUN, load_classroom))]
 
 MIN_CHOICES = 2
 MAX_CHOICES = 5
@@ -43,6 +44,11 @@ BAD_REQUEST = "요청이 올바르지 않습니다. 화면을 새로 고친 뒤 
 QUIZ_NOT_FOUND = "찾을 수 없는 퀴즈입니다."  # 002·004의 "찾을 수 없는 ○○입니다."와 같은 꼴
 # sessions.NOT_FOUND와 같은 문구. sessions가 이 파일의 지우기 함수를 가져가므로 sessions를 가져오지 않는다(순환 import)
 SESSION_NOT_FOUND = "찾을 수 없는 회차입니다."
+# 수업 화면의 열기·마감(T008)
+OTHER_OPEN = "열린 퀴즈를 먼저 마감해 주세요."  # 스펙 AC8
+OPEN_NOT_LIVE = "진행 중인 수업에서만 퀴즈를 열 수 있습니다."
+CLOSED_CANNOT_OPEN = "마감한 퀴즈는 다시 열 수 없습니다."
+CLOSE_NOT_OPEN = "열린 퀴즈만 마감할 수 있습니다."
 
 
 def delete_unopened_session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: int) -> None:
@@ -139,7 +145,7 @@ def _result(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> dict:
     return {"total": counted.total, "groups": [{"text": g.text, "count": g.count} for g in counted.groups]}
 
 
-def _shape(db: sqlite3.Connection, classroom_id: int, row: sqlite3.Row) -> dict:
+def _shape(db: sqlite3.Connection, classroom_id: int, row: sqlite3.Row, open_numbers: bool = False) -> dict:
     choices = db.execute(
         "SELECT id, label, is_correct FROM quiz_choices WHERE quiz_id = ? AND classroom_id = ? ORDER BY position",
         (row["id"], classroom_id),
@@ -151,20 +157,26 @@ def _shape(db: sqlite3.Connection, classroom_id: int, row: sqlite3.Row) -> dict:
         "prompt": row["prompt"],
         "state": state,
         "choices": [{"id": c["id"], "label": c["label"], "correct": bool(c["is_correct"])} for c in choices],
-        "result": _result(db, classroom_id, row["id"]) if state == "closed" else None,
+        # 관리 페이지는 마감한 퀴즈만(AC25). 교수 수업 화면은 열린 퀴즈의 지금 숫자도 받는다(AC9)
+        "result": _result(db, classroom_id, row["id"]) if state == "closed" or (open_numbers and state == "open") else None,
     }
 
 
 _QUIZ_COLUMNS = "id, kind, prompt, opened_at, closed_at"
 
 
-def session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: int) -> list[dict]:
-    """회차의 퀴즈(만든 순서). 교수 화면의 `quiz.list`와 관리 페이지 목록이 같은 모양을 쓴다."""
+def session_quizzes(
+    db: sqlite3.Connection, classroom_id: int, session_id: int, open_numbers: bool = False
+) -> list[dict]:
+    """회차의 퀴즈(만든 순서). 교수 화면의 `quiz.list`·`live`와 관리 페이지 목록이 같은 모양을 쓴다.
+
+    `open_numbers`: 열린 퀴즈의 지금 숫자도 싣는다(교수 수업 화면, AC9). 관리 페이지는 싣지 않는다(AC25).
+    """
     rows = db.execute(
         f"SELECT {_QUIZ_COLUMNS} FROM quizzes WHERE session_id = ? AND classroom_id = ? ORDER BY id",
         (session_id, classroom_id),
     ).fetchall()
-    return [_shape(db, classroom_id, row) for row in rows]
+    return [_shape(db, classroom_id, row, open_numbers) for row in rows]
 
 
 def _load_quiz(db: sqlite3.Connection, classroom_id: int, session_id: int, quiz_id: int) -> sqlite3.Row:
@@ -207,11 +219,12 @@ def _delete_unopened(db: sqlite3.Connection, classroom_id: int, quiz_id: int, ke
 
 
 def _record(
-    db: sqlite3.Connection, granted: Granted, type_: str, session_id: int, quiz_id: int, request: Request
+    db: sqlite3.Connection, granted: Granted, type_: str, session_id: int, quiz_id: int, request: Request,
+    **more: object,
 ) -> int:
     return record_event(
         db, granted.resource.id, type_, "professor", granted.actor.github_id, None,
-        {"session_id": session_id, "quiz_id": quiz_id}, request.app.state.clock.now(),
+        {"session_id": session_id, "quiz_id": quiz_id, **more}, request.app.state.clock.now(),
     )
 
 
@@ -223,7 +236,8 @@ def _list_event(db: sqlite3.Connection, classroom_id: int, session_id: int, stat
     """
     if status != "live":
         return None
-    return {"session_id": session_id, "seq": seq, "quizzes": session_quizzes(db, classroom_id, session_id)}
+    # 교수 수업 화면이 받으므로 열린 퀴즈의 지금 숫자도 싣는다(`live`와 같은 모양, T008 리뷰)
+    return {"session_id": session_id, "seq": seq, "quizzes": session_quizzes(db, classroom_id, session_id, open_numbers=True)}
 
 
 def _tell_professor(request: Request, classroom_id: int, event: dict | None) -> None:
@@ -312,3 +326,136 @@ def delete_quiz(session_id: int, quiz_id: int, granted: ManageGuard, db: Db, req
         event = _list_event(db, classroom_id, session_id, status, seq)
     _tell_professor(request, classroom_id, event)
     return Response(status_code=204)
+
+
+# --- 수업 화면: 열기·마감(T008, AC8, AC10) -------------------------------------------------------
+#
+# 열기·마감 시각은 쓰기 잠금(`transaction`) 안에서 채운다. 그래야 위의 "연 퀴즈인가" 검사와 고치기·지우기 사이,
+# 그리고 학생 답 쓰기(T009)와 마감 사이의 차례가 DB 잠금으로 정해진다(plan '응답').
+# 학생·프로젝터로 나가는 퀴즈에는 정답·분포·단답 글이 없다. 결과는 결과 보이기(T011) 때만 붙는다(C4, AC20).
+
+
+def shown_quiz(db: sqlite3.Connection, classroom_id: int, quiz_id: int, result_shown: bool) -> dict:
+    """프로젝터·학생 화면에 보이는 퀴즈. 선택지는 글만 있고 정답 표시가 없다."""
+    row = db.execute(
+        f"SELECT {_QUIZ_COLUMNS} FROM quizzes WHERE id = ? AND classroom_id = ?", (quiz_id, classroom_id)
+    ).fetchone()
+    choices = db.execute(
+        "SELECT id, label FROM quiz_choices WHERE quiz_id = ? AND classroom_id = ? ORDER BY position",
+        (quiz_id, classroom_id),
+    ).fetchall()
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "prompt": row["prompt"],
+        "choices": [{"id": c["id"], "label": c["label"]} for c in choices],
+        "state": _state(row),
+        "result_shown": result_shown,
+    }
+
+
+def quiz_live(
+    db: sqlite3.Connection, classroom_id: int, session_id: int, session: sqlite3.Row, viewer: str, connected: int
+) -> dict:
+    """`live`의 `quiz`. 교수는 모든 퀴즈(정답, 열린·마감 퀴즈의 실제 숫자)와 보이는 퀴즈 번호, 접속 수.
+
+    학생·프로젝터는 보이는 퀴즈 하나만(정답 없음). `session`은 `quiz_shown_id`, `quiz_result_shown`을 가진 회차 행.
+    """
+    shown_id = session["quiz_shown_id"]
+    result_shown = bool(session["quiz_result_shown"])
+    if viewer == "professor":
+        return {
+            "quizzes": session_quizzes(db, classroom_id, session_id, open_numbers=True),
+            "shown": None if shown_id is None else {"id": shown_id, "result_shown": result_shown},
+            "connected": connected,
+        }
+    return {"shown": None if shown_id is None else shown_quiz(db, classroom_id, shown_id, result_shown)}
+
+
+def _other_open_quiz(db: sqlite3.Connection, classroom_id: int, session_id: int) -> int | None:
+    row = db.execute(
+        "SELECT id FROM quizzes WHERE session_id = ? AND classroom_id = ? AND opened_at IS NOT NULL AND closed_at IS NULL",
+        (session_id, classroom_id),
+    ).fetchone()
+    return None if row is None else row["id"]
+
+
+def _now_showing(db: sqlite3.Connection, classroom_id: int, session_id: int) -> dict:
+    """회차의 지금 보이는 퀴즈와 `version`. 응답과 `quiz.shown`이 같은 모양을 쓴다."""
+    row = db.execute(
+        "SELECT quiz_shown_id, quiz_result_shown, version FROM class_sessions WHERE id = ? AND classroom_id = ?",
+        (session_id, classroom_id),
+    ).fetchone()
+    shown_id = row["quiz_shown_id"]
+    shown = None if shown_id is None else shown_quiz(db, classroom_id, shown_id, bool(row["quiz_result_shown"]))
+    return {"shown": shown, "version": row["version"]}
+
+
+def _tell_everyone(request: Request, classroom_id: int, session_id: int, seq: int, now_showing: dict) -> None:
+    """커밋한 뒤에 모두에게 보낸다(C13). 내용은 학생·프로젝터용 모양이라 교수만 받을 것이 없다."""
+    publish_class(request, classroom_id, "quiz.shown", session_id=session_id, seq=seq, **now_showing)
+
+
+@router.post(_BASE + "/{quiz_id}/open")
+def open_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request: Request):
+    """준비됨 퀴즈를 열고 프로젝터·학생 화면에 보인다. 앞에 보이던 카드는 내려간다(AC13). 이미 열린 퀴즈면 그대로."""
+    classroom_id = granted.resource.id
+    with transaction(db):
+        _still_active(db, classroom_id)
+        status = _session_status(db, classroom_id, session_id)
+        row = _load_quiz(db, classroom_id, session_id, quiz_id)
+        if row["opened_at"] is not None:
+            if row["closed_at"] is not None:
+                raise HTTPException(status_code=409, detail=CLOSED_CANNOT_OPEN)
+            return _now_showing(db, classroom_id, session_id)  # 두 번 누름
+        if status != "live":
+            raise HTTPException(status_code=409, detail=OPEN_NOT_LIVE)
+        if _other_open_quiz(db, classroom_id, session_id) is not None:
+            raise HTTPException(status_code=409, detail=OTHER_OPEN)
+        try:
+            db.execute(
+                "UPDATE quizzes SET opened_at = ? WHERE id = ? AND classroom_id = ? AND opened_at IS NULL",
+                (request.app.state.clock.now().isoformat(), quiz_id, classroom_id),
+            )
+        except sqlite3.IntegrityError as e:  # 회차에 열린 퀴즈는 하나(부분 고유 색인). 위 검사의 이중 방어
+            raise HTTPException(status_code=409, detail=OTHER_OPEN) from e
+        db.execute(
+            "UPDATE class_sessions SET quiz_shown_id = ?, quiz_result_shown = 0, version = version + 1 "
+            "WHERE id = ? AND classroom_id = ?",
+            (quiz_id, session_id, classroom_id),
+        )
+        seq = _record(db, granted, "quiz_opened", session_id, quiz_id, request)
+        now_showing = _now_showing(db, classroom_id, session_id)
+        listed = _list_event(db, classroom_id, session_id, status, seq)
+    _tell_everyone(request, classroom_id, session_id, seq, now_showing)
+    _tell_professor(request, classroom_id, listed)
+    return now_showing
+
+
+@router.post(_BASE + "/{quiz_id}/close")
+def close_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request: Request):
+    """열린 퀴즈를 마감한다(`closed_by='professor'`). 이미 마감이면 그대로. 보이는 카드는 바꾸지 않는다."""
+    classroom_id = granted.resource.id
+    with transaction(db):
+        _still_active(db, classroom_id)
+        status = _session_status(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
+        row = _load_quiz(db, classroom_id, session_id, quiz_id)
+        if row["opened_at"] is None:
+            raise HTTPException(status_code=409, detail=CLOSE_NOT_OPEN)
+        if row["closed_at"] is not None:
+            return _now_showing(db, classroom_id, session_id)  # 두 번 누름
+        db.execute(
+            "UPDATE quizzes SET closed_at = ?, closed_by = 'professor' WHERE id = ? AND classroom_id = ? "
+            "AND closed_at IS NULL",
+            (request.app.state.clock.now().isoformat(), quiz_id, classroom_id),
+        )
+        db.execute(
+            "UPDATE class_sessions SET version = version + 1 WHERE id = ? AND classroom_id = ?", (session_id, classroom_id)
+        )
+        seq = _record(db, granted, "quiz_closed", session_id, quiz_id, request, by="professor")
+        now_showing = _now_showing(db, classroom_id, session_id)
+        listed = _list_event(db, classroom_id, session_id, status, seq)
+    _tell_everyone(request, classroom_id, session_id, seq, now_showing)
+    # 보이는 카드가 다른 퀴즈여도 교수 화면의 목록 상태가 바뀌게 목록도 보낸다(관리 쪽과 같은 `seq`, T008 리뷰)
+    _tell_professor(request, classroom_id, listed)
+    return now_showing

@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
@@ -59,32 +60,37 @@ Role = Literal["professor", "projector", "student"]
 
 @dataclass
 class Presence:
-    """강좌마다 학생 연결의 따라가기 상태. 이벤트 루프 안에서만 쓴다.
+    """강좌마다 학생 연결의 따라가기 상태. 바꾸기는 이벤트 루프 안에서 한다.
 
     학생 한 명(멤버십)은 한 번만 센다. 화면이 여러 개면 하나라도 따라가면 따라가는 중이다.
+    교수 `live`(005 접속 M명)가 작업 스레드에서 `counts`를 읽으므로 잠금으로 감싼다.
     """
 
     _modes: dict[int, dict[int, dict[int, str]]] = field(default_factory=dict)  # 강좌 → 멤버십 → 연결 → 상태
+    _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def set(self, classroom_id: int, membership_id: int, conn: int, mode: str) -> None:
-        self._modes.setdefault(classroom_id, {}).setdefault(membership_id, {})[conn] = mode
+        with self._lock:
+            self._modes.setdefault(classroom_id, {}).setdefault(membership_id, {})[conn] = mode
 
     def leave(self, classroom_id: int, membership_id: int, conn: int) -> None:
-        members = self._modes.get(classroom_id, {})
-        conns = members.get(membership_id, {})
-        conns.pop(conn, None)
-        if not conns:
-            members.pop(membership_id, None)
-        if not members:
-            self._modes.pop(classroom_id, None)
+        with self._lock:
+            members = self._modes.get(classroom_id, {})
+            conns = members.get(membership_id, {})
+            conns.pop(conn, None)
+            if not conns:
+                members.pop(membership_id, None)
+            if not members:
+                self._modes.pop(classroom_id, None)
 
     def counts(self, classroom_id: int) -> dict:
         follow = browse = 0
-        for conns in self._modes.get(classroom_id, {}).values():
-            if "follow" in conns.values():
-                follow += 1
-            else:
-                browse += 1
+        with self._lock:
+            for conns in self._modes.get(classroom_id, {}).values():
+                if "follow" in conns.values():
+                    follow += 1
+                else:
+                    browse += 1
         return {"type": "presence", "follow": follow, "browse": browse}
 
 
