@@ -8,6 +8,7 @@
 	import eyeClosed from 'iconoir/icons/regular/eye-closed.svg?raw';
 	import github from 'iconoir/icons/regular/github.svg?raw';
 	import group from 'iconoir/icons/regular/group.svg?raw';
+	import helpCircle from 'iconoir/icons/regular/help-circle.svg?raw';
 	import infoCircle from 'iconoir/icons/regular/info-circle.svg?raw';
 	import key from 'iconoir/icons/regular/key.svg?raw';
 	import link from 'iconoir/icons/regular/link.svg?raw';
@@ -37,6 +38,7 @@
 		'eye-closed': eyeClosed,
 		github,
 		group,
+		'help-circle': helpCircle,
 		'info-circle': infoCircle,
 		key,
 		link,

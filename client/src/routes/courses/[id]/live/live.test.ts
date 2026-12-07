@@ -76,7 +76,8 @@ const api = vi.hoisted(() => ({
 	decideAttendanceRequest: vi.fn(),
 	hideChat: vi.fn(),
 	postChat: vi.fn(),
-	saveChatSettings: vi.fn()
+	saveChatSettings: vi.fn(),
+	runQuiz: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -87,6 +88,7 @@ vi.mock('#lib/api.js', async (original) => ({
 	hideChat: api.hideChat,
 	postChat: api.postChat,
 	saveChatSettings: api.saveChatSettings,
+	runQuiz: api.runQuiz,
 	fetchAttendanceRequests: api.fetchAttendanceRequests,
 	decideAttendanceRequest: api.decideAttendanceRequest
 }));
@@ -146,7 +148,7 @@ async function open(s: ClassSnapshot = snapshot()) {
 	if (s.state?.deck && main()) await slides(main(), { position: { ...s.state.current }, clicksTotal: 3 });
 }
 
-// 오른쪽 카드는 '채팅 N / 메시지·자료 보내기' 탭이고 처음은 채팅이다(004 AC12). 보내기 칸을 쓰려면 탭을 연다
+// 오른쪽 카드는 '채팅 N / 퀴즈 / 메시지·자료 보내기' 탭이고 처음은 채팅이다(004 AC12). 보내기 칸을 쓰려면 탭을 연다
 const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
 async function openSend() {
 	await fireEvent.mouseDown(tab('메시지·자료 보내기'));
@@ -1000,10 +1002,10 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		}
 	};
 
-	it('오른쪽 카드에 채팅 N / 메시지·자료 보내기 탭이 있고 처음은 채팅이다. N은 이 회차의 글 수다', async () => {
+	it('오른쪽 카드에 채팅 N / 퀴즈 / 메시지·자료 보내기 탭이 있고 처음은 채팅이다. N은 이 회차의 글 수다 (005 AC7)', async () => {
 		await open(snapshot({ state: CHAT }));
 		const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
-		expect(tabs.map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['채팅 3', '메시지·자료 보내기']);
+		expect(tabs.map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['채팅 3', '퀴즈', '메시지·자료 보내기']);
 		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
 		expect(screen.getByRole('log', { name: '채팅' }).textContent).toContain('첫 질문');
 		expect(screen.queryByRole('tabpanel', { name: '메시지·자료 보내기' })).toBeNull(); // 탭을 눌러야 보인다
@@ -1028,7 +1030,7 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		await open(snapshot({ state: CHAT }));
 		tab('채팅').focus(); // 키보드로 탭에 왔다
 		await fireEvent.keyDown(tab('채팅'), { key: 'ArrowRight' });
-		expect(tab('메시지·자료 보내기').getAttribute('aria-selected')).toBe('true');
+		expect(tab('퀴즈').getAttribute('aria-selected')).toBe('true');
 		await fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
 		expect(tab('채팅').getAttribute('aria-selected')).toBe('true');
 		const radio = document.createElement('div');
@@ -1185,7 +1187,84 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		await fireEvent.keyDown(window, { key: 'Tab' });
 		chatTab.focus();
 		await fireEvent.keyDown(chatTab, { key: 'ArrowRight' });
-		expect(tab('메시지·자료 보내기').getAttribute('aria-selected')).toBe('true');
+		expect(tab('퀴즈').getAttribute('aria-selected')).toBe('true');
 		expect(live.goto).not.toHaveBeenCalled();
+	});
+});
+
+// --- 005 T017: 교수 퀴즈 탭(AC7, AC8) ------------------------------------------------------------------
+
+describe('퀴즈 탭 (005 AC7, AC8)', () => {
+	const QUIZ = (id: number, state: 'ready' | 'open' | 'closed' = 'ready') => ({
+		id,
+		kind: 'choice' as const,
+		prompt: `문제 ${id}`,
+		state,
+		choices: [
+			{ id: id * 10 + 1, label: 'GET', correct: true },
+			{ id: id * 10 + 2, label: 'POST', correct: false }
+		],
+		result: null
+	});
+	const withQuizzes = (quizzes: ReturnType<typeof QUIZ>[]): LiveState => ({ ...STATE, quiz: { quizzes, shown: null, connected: 30 } });
+	async function openQuiz() {
+		await fireEvent.mouseDown(tab('퀴즈'));
+		await fireEvent.click(tab('퀴즈'));
+	}
+	beforeEach(() => {
+		api.runQuiz.mockReset(); // 돌려준 값이 함수면 vitest가 정리 함수로 부르므로 중괄호로 감싼다
+	});
+
+	it('퀴즈 탭을 누르면 이 회차의 퀴즈 목록이 보인다', async () => {
+		await open(snapshot({ state: withQuizzes([QUIZ(1, 'closed'), QUIZ(2)]) }));
+		expect(screen.queryByRole('tabpanel', { name: '퀴즈' })).toBeNull();
+		await openQuiz();
+		const panel = screen.getByRole('tabpanel', { name: '퀴즈' });
+		expect(panel.getAttribute('tabindex')).not.toBe('-1'); // 버튼이 없을 수 있어 패널 자체가 Tab 정지점이다
+		const items = within(within(panel).getByRole('list', { name: '퀴즈 목록' })).getAllByRole('listitem');
+		expect(items.map((li) => li.textContent?.includes('마감됨'))).toEqual([true, false]);
+	});
+
+	it('퀴즈가 없으면 빈 문구가 보인다', async () => {
+		await open();
+		await openQuiz();
+		expect(within(screen.getByRole('tabpanel', { name: '퀴즈' })).getByText('이 회차에는 퀴즈가 없습니다. 관리 페이지에서 만들 수 있습니다.')).toBeTruthy();
+	});
+
+	it('관리 페이지에서 만든 퀴즈가 새로 고치지 않아도 나타난다(quiz.list)', async () => {
+		await open(snapshot({ state: withQuizzes([QUIZ(1)]) }));
+		await openQuiz();
+		await server(snapshot({ state: withQuizzes([QUIZ(1), QUIZ(2)]) }));
+		expect(within(screen.getByRole('list', { name: '퀴즈 목록' })).getAllByRole('listitem')).toHaveLength(2);
+	});
+
+	it('열기는 지금 회차의 퀴즈를 연다', async () => {
+		api.runQuiz.mockResolvedValue({ shown: { id: 2, result_shown: false }, version: 4 });
+		await open(snapshot({ state: withQuizzes([QUIZ(2)]) }));
+		await openQuiz();
+		await fireEvent.click(screen.getByRole('button', { name: '열기' }));
+		expect(api.runQuiz).toHaveBeenCalledWith(7, 5, 2, 'open');
+	});
+
+	it('연결이 끊기면 열기를 쓸 수 없고 004와 같은 안내를 가리킨다', async () => {
+		await open(snapshot({ state: withQuizzes([QUIZ(2)]) }));
+		await openQuiz();
+		await server(snapshot({ status: 'reconnecting', state: withQuizzes([QUIZ(2)]) }));
+		const button = screen.getByRole('button', { name: '열기' });
+		expect(button.getAttribute('aria-disabled')).toBe('true');
+		expect(document.getElementById(button.getAttribute('aria-describedby')!.split(' ')[0])?.closest('[data-connection-notice]')).toBeTruthy();
+		await fireEvent.click(button);
+		expect(api.runQuiz).not.toHaveBeenCalled();
+	});
+
+	it('서버가 거절하면 수업 상태를 다시 받는다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		api.runQuiz.mockImplementation(async () => {
+			throw new ApiError(409, '진행 중인 수업에서만 퀴즈를 열 수 있습니다.');
+		});
+		await open(snapshot({ state: withQuizzes([QUIZ(2)]) }));
+		await openQuiz();
+		await fireEvent.click(screen.getByRole('button', { name: '열기' }));
+		await waitFor(() => expect(live.reload).toHaveBeenCalled());
 	});
 });

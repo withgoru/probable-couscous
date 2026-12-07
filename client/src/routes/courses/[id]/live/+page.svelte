@@ -12,6 +12,8 @@
 	import ChatSwitches from '#lib/components/ChatSwitches.svelte';
 	import ProfessorChat from '#lib/components/ProfessorChat.svelte';
 	import SendPanel from '#lib/components/SendPanel.svelte';
+	import ProfessorQuiz from '#lib/components/ProfessorQuiz.svelte';
+	import { isProfessorQuiz } from '#lib/quiz.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import type { LiveChat } from '#lib/chat.js';
 	import { connectDeck, type DeckBridge, type DeckSnapshot, type Position } from '#lib/deckBridge.js';
@@ -61,7 +63,9 @@
 	const chat = $derived(liveState?.chat ?? NO_CHAT);
 	// 탭 이름의 N: 이 회차의 글 수(공개 대기와 숨긴 글을 포함, 채팅 탭 목록과 같은 기준)
 	const chatCount = $derived(chat.messages.filter((m) => typeof m.body === 'string').length);
-	let sideTab = $state<'chat' | 'send'>('chat');
+	let sideTab = $state<'chat' | 'quiz' | 'send'>('chat');
+	// 교수 연결이면 서버가 교수 모양(목록·실제 숫자)을 준다. 다른 모양이 오면 없는 것으로 본다
+	const professorQuiz = $derived(liveState?.quiz && isProfessorQuiz(liveState.quiz) ? liveState.quiz : undefined);
 	// 공개 대기 남은 초가 쓰는 서버 시각 차이. 화면이 다시 그려져도 처음 잰 값을 쓴다
 	const chatClock: { serverNow: string | null; offset: number } = { serverNow: null, offset: 0 };
 	let switchProblem = $state<{ title: string; hint?: string } | null>(null);
@@ -460,16 +464,17 @@
 					</div>
 				{/if}
 			</section>
-			<!-- 밑줄 탭(처음은 채팅). 두 패널 모두 그려 둔다(bits-ui는 닫힌 패널을 hidden으로 둔다): 보내기 칸에 쓰던 글이
+			<!-- 밑줄 탭(처음은 채팅, 005에서 퀴즈가 가운데에 더해졌다). 패널은 모두 그려 둔다(bits-ui는 닫힌 패널을 hidden으로 둔다): 보내기 칸에 쓰던 글이
 			     탭을 오가도 남는다. 회차가 바뀌면 탭과 두 패널(채팅 스크롤, 보내기 칸의 쓰던 글·열쇠·방금 보낸 항목)을 새로 시작한다
 			     (학생 화면과 같다) -->
-			<section class="card pt-2" aria-label="채팅과 보내기">
+			<section class="card pt-2" aria-label="채팅·퀴즈·보내기">
 				{#key liveState.session.id}
 					<Tabs.Root bind:value={sideTab} class="card-content gap-3">
 						<Tabs.List class="w-full">
 							<Tabs.Trigger value="chat" class="flex-1">
 								<Icon name="chat-bubble" class="size-4" />채팅 <span class="tabular-nums">{chatCount}</span>
 							</Tabs.Trigger>
+							<Tabs.Trigger value="quiz" class="flex-1"><Icon name="help-circle" class="size-4" />퀴즈</Tabs.Trigger>
 							<Tabs.Trigger value="send" class="flex-1"><Icon name="send" class="size-4" />메시지·자료 보내기</Tabs.Trigger>
 						</Tabs.List>
 						<!-- 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(학생 화면과 같다) -->
@@ -483,6 +488,16 @@
 								offlineNotice="offline-notice"
 								onPosted={(message, sent) => classLive?.putChat(sent, message)}
 								clockSync={chatClock}
+							/>
+						</Tabs.Content>
+						<!-- 퀴즈 패널은 버튼이 없을 수도 있어(빈 목록, 모두 마감) 패널 자체가 Tab 정지점이다 -->
+						<Tabs.Content value="quiz">
+							<ProfessorQuiz
+								classroomId={data.classroom.id}
+								sessionId={liveState.session.id}
+								quiz={professorQuiz}
+								{offline}
+								onChanged={() => classLive?.reload()}
 							/>
 						</Tabs.Content>
 						<!-- 보내기 칸의 첫 칸(글)이 Tab으로 닿으므로 이 패널도 Tab 정지점이 아니다 -->
