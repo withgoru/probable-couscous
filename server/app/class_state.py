@@ -152,7 +152,10 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
             "server_now": now.isoformat(),
         },
         # 005: 교수는 모든 퀴즈와 접속 수, 학생·프로젝터는 보이는 퀴즈 하나(정답·분포 없음, C4)
-        "quiz": quiz_live(db, classroom_id, session_id, row, chat_viewer, _connected(request, classroom_id, chat_viewer)),
+        "quiz": quiz_live(
+            db, classroom_id, session_id, row, chat_viewer, _connected(request, classroom_id, chat_viewer),
+            granted.actor.membership_id if student else None,
+        ),
     }
 
 

@@ -16,12 +16,20 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from app import identity
 from app.authz import Action, Granted
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
 from app.events import record_event
-from app.quiz_core import CORRECT_ERROR, QuizTextError, clean_choice_labels, clean_prompt
+from app.quiz_core import (
+    CORRECT_ERROR,
+    EMPTY_ANSWER_ERROR,
+    QuizTextError,
+    clean_choice_labels,
+    clean_prompt,
+    clean_short_answer,
+)
 from app.quiz_results import ChoiceTally, tally
 from app.realtime import PROFESSOR_ONLY, publish_class
 
@@ -30,6 +38,7 @@ router = APIRouter()
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_MANAGE, load_classroom))]
 RunGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_RUN, load_classroom))]
+AnswerGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_ANSWER, load_classroom))]
 
 MIN_CHOICES = 2
 MAX_CHOICES = 5
@@ -49,6 +58,12 @@ OTHER_OPEN = "열린 퀴즈를 먼저 마감해 주세요."  # 스펙 AC8
 OPEN_NOT_LIVE = "진행 중인 수업에서만 퀴즈를 열 수 있습니다."
 CLOSED_CANNOT_OPEN = "마감한 퀴즈는 다시 열 수 없습니다."
 CLOSE_NOT_OPEN = "열린 퀴즈만 마감할 수 있습니다."
+# 학생 답(T009)
+ANSWER_CLOSED = "퀴즈가 마감되어 답을 받지 않았습니다."  # 스펙 오류 표
+ANSWER_NOT_OPEN = "아직 열리지 않은 퀴즈입니다."
+NOT_MEMBER = "이 강좌에 입장한 학생만 답할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."  # authz와 같은 문구
+CLIENT_KEY_MAX = 64  # 004 채팅과 같다
+OPEN_ONLY_TRIGGER = "열린 퀴즈에만 답할 수 있습니다."  # 0007 quiz_answers_open_quiz_only의 글
 
 
 def delete_unopened_session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: int) -> None:
@@ -355,11 +370,13 @@ def shown_quiz(db: sqlite3.Connection, classroom_id: int, quiz_id: int, result_s
 
 
 def quiz_live(
-    db: sqlite3.Connection, classroom_id: int, session_id: int, session: sqlite3.Row, viewer: str, connected: int
+    db: sqlite3.Connection, classroom_id: int, session_id: int, session: sqlite3.Row, viewer: str, connected: int,
+    membership_id: int | None = None,
 ) -> dict:
     """`live`의 `quiz`. 교수는 모든 퀴즈(정답, 열린·마감 퀴즈의 실제 숫자)와 보이는 퀴즈 번호, 접속 수.
 
-    학생·프로젝터는 보이는 퀴즈 하나만(정답 없음). `session`은 `quiz_shown_id`, `quiz_result_shown`을 가진 회차 행.
+    학생·프로젝터는 보이는 퀴즈 하나만(정답 없음). 학생에게는 그 퀴즈의 내 최종 답(`mine`)이 더해진다(T009).
+    `session`은 `quiz_shown_id`, `quiz_result_shown`을 가진 회차 행.
     """
     shown_id = session["quiz_shown_id"]
     result_shown = bool(session["quiz_result_shown"])
@@ -369,7 +386,12 @@ def quiz_live(
             "shown": None if shown_id is None else {"id": shown_id, "result_shown": result_shown},
             "connected": connected,
         }
-    return {"shown": None if shown_id is None else shown_quiz(db, classroom_id, shown_id, result_shown)}
+    if shown_id is None:
+        return {"shown": None}
+    shown = shown_quiz(db, classroom_id, shown_id, result_shown)
+    if viewer == "student":
+        shown["mine"] = final_answer(db, classroom_id, shown_id, membership_id)
+    return {"shown": shown}
 
 
 def _other_open_quiz(db: sqlite3.Connection, classroom_id: int, session_id: int) -> int | None:
@@ -459,3 +481,118 @@ def close_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request
     # 보이는 카드가 다른 퀴즈여도 교수 화면의 목록 상태가 바뀌게 목록도 보낸다(관리 쪽과 같은 `seq`, T008 리뷰)
     _tell_professor(request, classroom_id, listed)
     return now_showing
+
+
+# --- 학생 답(T009, AC16, AC17, AC28, AC29) --------------------------------------------------------
+#
+# 답은 추가만 한다(C6). 답 바꾸기는 새 행이고, 최종 답은 학생(멤버십)마다 가장 큰 번호의 행이다.
+# 쓰기는 마감과 같은 쓰기 잠금(`BEGIN IMMEDIATE`) 안에서 퀴즈가 열려 있는지 본 뒤 넣는다. 그래서 마감 뒤에
+# 커밋되려던 답은 마감을 보고 거절된다(plan 위험 6). 답 자체는 누구에게도 보내지 않는다(C7, 응답 수 알림은 T010).
+
+
+class AnswerBody(BaseModel):
+    # 형식 검사는 직접 해서 한국어 안내를 준다. 객관식은 `choice_id`, 단답은 `text`만 쓴다(다른 값은 버린다)
+    choice_id: object = None
+    text: object = None
+    client_key: object = None
+
+
+def _mine(row: sqlite3.Row) -> dict:
+    return {"choice_id": row["choice_id"], "text": row["text"]}
+
+
+def final_answer(db: sqlite3.Connection, classroom_id: int, quiz_id: int, membership_id: int | None) -> dict | None:
+    """그 학생의 최종 답(마지막 행). 없으면 None. 다른 학생의 답은 읽지 않는다."""
+    if membership_id is None:
+        return None
+    row = db.execute(
+        "SELECT choice_id, text FROM quiz_answers WHERE quiz_id = ? AND membership_id = ? AND classroom_id = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (quiz_id, membership_id, classroom_id),
+    ).fetchone()
+    return None if row is None else _mine(row)
+
+
+def _answer_key(value: object) -> str:
+    """누름마다의 난수. NUL·홀로 선 서로게이트는 SQLite가 길이를 다르게 세거나 저장하지 못하므로 받지 않는다(리뷰)."""
+    if not isinstance(value, str) or not 1 <= len(value) <= CLIENT_KEY_MAX:
+        raise HTTPException(status_code=422, detail=BAD_REQUEST)
+    if any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in value):
+        raise HTTPException(status_code=422, detail=BAD_REQUEST)
+    return value
+
+
+def _answer_refusal(quiz: sqlite3.Row, session_status: str) -> HTTPException | None:
+    """열린 퀴즈, 진행 중 회차만 답을 받는다. 끝난 회차의 열린 퀴즈(수업 종료 자동 마감 전)도 마감과 같다."""
+    if quiz["opened_at"] is None:
+        return HTTPException(status_code=409, detail=ANSWER_NOT_OPEN)
+    if quiz["closed_at"] is not None or session_status != "live":
+        return HTTPException(status_code=409, detail=ANSWER_CLOSED)
+    return None
+
+
+def _clean_answer(db: sqlite3.Connection, classroom_id: int, quiz: sqlite3.Row, body: AnswerBody):
+    """(선택지 번호, 단답 글). 객관식은 그 퀴즈의 선택지여야 한다(아니면 화면이 낡은 것이라 형식 오류)."""
+    if quiz["kind"] == "short":
+        try:
+            return None, clean_short_answer(body.text)  # type: ignore[arg-type]
+        except QuizTextError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
+    picked = body.choice_id
+    if picked is None:
+        raise HTTPException(status_code=422, detail=EMPTY_ANSWER_ERROR)
+    if type(picked) is not int or not -(2**63) <= picked < 2**63:  # True·1.0·"1"·SQLite에 못 넣는 큰 수는 받지 않는다
+        raise HTTPException(status_code=422, detail=BAD_REQUEST)
+    found = db.execute(
+        "SELECT 1 FROM quiz_choices WHERE id = ? AND quiz_id = ? AND classroom_id = ?", (picked, quiz["id"], classroom_id)
+    ).fetchone()
+    if found is None:
+        raise HTTPException(status_code=422, detail=BAD_REQUEST)
+    return picked, None
+
+
+@router.post("/api/class/{classroom_id}/sessions/{session_id}/quizzes/{quiz_id}/answers", status_code=201)
+def answer_quiz(session_id: int, quiz_id: int, body: AnswerBody, granted: AnswerGuard, db: Db, request: Request):
+    """학생의 답 내기·바꾸기. 순서:
+
+    0. 쓰기 잠금 안에서 지금 명단에 있는지 다시 본다(AC28, 004 글쓰기와 같다).
+    1. 같은 누름(같은 `client_key`)을 다시 보냈으면 그 누름의 처음 행을 돌려준다(마감 뒤여도. 기록은 하나).
+    2. 열리지 않은 퀴즈 409, 마감했거나 회차가 끝났으면 409(오류 표). 답 형식은 422(AC17).
+    3. 넣는다. 트리거(열린 퀴즈에만)가 막으면 마감과 같은 409다(이중 방어).
+    """
+    classroom_id = granted.resource.id
+    membership_id = granted.actor.membership_id
+    client_key = _answer_key(body.client_key)
+    with transaction(db):
+        status = _session_status(db, classroom_id, session_id)
+        if identity.roster_entry_of(db, classroom_id, membership_id) is None:
+            raise HTTPException(status_code=403, detail=NOT_MEMBER)
+        quiz = db.execute(
+            "SELECT id, kind, opened_at, closed_at FROM quizzes WHERE id = ? AND session_id = ? AND classroom_id = ?",
+            (quiz_id, session_id, classroom_id),
+        ).fetchone()
+        if quiz is None:
+            raise HTTPException(status_code=404, detail=QUIZ_NOT_FOUND)
+        again = db.execute(
+            "SELECT choice_id, text FROM quiz_answers WHERE quiz_id = ? AND membership_id = ? AND client_key = ?",
+            (quiz_id, membership_id, client_key),
+        ).fetchone()
+        if again is not None:
+            return {"mine": _mine(again)}
+        refusal = _answer_refusal(quiz, status)
+        if refusal is not None:
+            raise refusal
+        choice_id, text = _clean_answer(db, classroom_id, quiz, body)
+        try:
+            db.execute(
+                "INSERT INTO quiz_answers(classroom_id, session_id, quiz_id, membership_id, choice_id, text, client_key, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (classroom_id, session_id, quiz_id, membership_id, choice_id, text, client_key,
+                 request.app.state.clock.now().isoformat()),
+            )
+        except sqlite3.IntegrityError as e:
+            # "열린 퀴즈에만" 트리거만 마감으로 바꾼다. 다른 제약 위반은 앞선 검사의 빈틈이라 그대로 드러낸다(리뷰)
+            if OPEN_ONLY_TRIGGER in str(e):
+                raise HTTPException(status_code=409, detail=ANSWER_CLOSED) from e
+            raise
+    return {"mine": {"choice_id": choice_id, "text": text}}
