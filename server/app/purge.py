@@ -4,6 +4,8 @@
 그리고 어느 강좌에도 이어지지 않게 된 계정과 그 기기 로그인(사람 쪽은 `identity` 모듈이 지운다, C9).
 출석 창, 출석 기록, 수기 요청(사유)과 그 처리도 지운다(003 plan '보관 기간', T012).
 채팅 글, 숨김·복원 기록, 작성자 확인 기록도 지운다(004 plan '데이터 모델', T012). 이 표들을 지우는 코드는 여기뿐이다.
+퀴즈 응답(단답 글), 선택지, 퀴즈도 지운다(005 plan '데이터 모델', T007). 퀴즈를 지우는 곳은 여기와 연 적 없는 퀴즈 지우기뿐이다.
+회차의 보이는 퀴즈는 외래 키가 없어 함께 (없음, 0)으로 비운다.
 남기는 것: 강좌, 회차, 멤버십(가명), 기록(events, C6). 강좌마다 한 트랜잭션이고, 정리 결과를 같은 트랜잭션에서
 `pii_purged` 기록으로 남긴다. 같은 입력에 여러 번 돌려도 결과가 같다: 지운 것이 없고 이미 기록이 있으면 다시 기록하지 않는다.
 """
@@ -26,6 +28,8 @@ RETENTION_MONTHS = 6
 ATTENDANCE_TABLES = ("attendance_marks", "attendance_decisions", "attendance_requests", "attendance_windows")
 # 004 채팅. 작성자 확인과 숨김 기록이 글을 가리키므로 그 둘부터 지운다(plan "데이터 모델")
 CHAT_TABLES = ("identity_lookups", "chat_moderation", "chat_messages")
+# 005 퀴즈. 응답이 선택지와 퀴즈를, 선택지가 퀴즈를 가리키므로 응답부터 지운다
+QUIZ_TABLES = ("quiz_answers", "quiz_choices", "quizzes")
 DAY_SECONDS = 24 * 60 * 60
 THREAD_NAME = "pii-purge"
 
@@ -51,7 +55,14 @@ def _purge_one(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict
     """한 강좌를 정리한다. 기록했으면 지운 수를, 지운 것도 없고 이미 기록이 있으면 None을 돌려준다."""
     with transaction(db):
         counts = identity.forget_classroom_people(db, classroom_id)  # 명단을 가리키므로 먼저 지운다
-        for table in ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES):
+        # 보이는 퀴즈 번호가 지울 퀴즈를 가리키지 않게 먼저 비운다(이 열에는 외래 키가 없다)
+        db.execute(
+            "UPDATE class_sessions SET quiz_shown_id = NULL, quiz_result_shown = 0, version = version + 1 "
+            "WHERE classroom_id = ? AND (quiz_shown_id IS NOT NULL OR quiz_result_shown <> 0)",
+            (classroom_id,),
+        )
+        tables = ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES)
+        for table in (*tables, *QUIZ_TABLES):
             counts[table] = db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (classroom_id,)).rowcount
         already = db.execute(
             "SELECT 1 FROM events WHERE classroom_id = ? AND type = 'pii_purged' LIMIT 1", (classroom_id,)
