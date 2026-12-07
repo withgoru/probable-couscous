@@ -33,7 +33,7 @@ from app.authz import Action, Granted
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
-from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, class_room
+from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, SCREENS_ONLY, class_room
 
 router = APIRouter()
 ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
@@ -172,6 +172,8 @@ async def _pump(screen: Screen, sub) -> str:
             continue
         to = event.pop("to", None)
         if to == PROFESSOR_ONLY and screen.role != "professor":
+            continue
+        if to == SCREENS_ONLY and screen.role not in ("professor", "projector"):  # 교수 화면과 프로젝터만(005 응답 수)
             continue
         # 누구에게 간 것인지는 그 학생에게만 의미가 있다. 다른 화면에는 보내지 않는다(C9)
         if to == MEMBER_ONLY and (screen.role != "student" or event.pop("membership_id", None) != screen.membership_id):

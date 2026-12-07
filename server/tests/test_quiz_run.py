@@ -352,7 +352,8 @@ def test_student_and_projector_live_have_only_the_shown_quiz(world, role):
     client = student if role == "student" else prof
     assert live(client, cid, sid, role)["quiz"] == {"shown": None}
     run(prof, cid, sid, choice["id"], "open")
-    mine = {"mine": None} if role == "student" else {}  # 학생에게는 내 최종 답이 더해진다(T009)
+    # 학생에게는 내 최종 답(T009), 프로젝터에는 응답 인원(T010)이 더해진다
+    mine = {"mine": None} if role == "student" else {"count": 0}
     assert live(client, cid, sid, role)["quiz"] == {"shown": {**public(choice, "open"), "result_shown": False, **mine}}
 
 
@@ -391,7 +392,10 @@ def test_c4_students_and_projector_get_no_answer_or_distribution_before_the_resu
         everyone = [e for _, e, _ in rec.published if e.get("to") != PROFESSOR_ONLY]
         assert everyone and all(_leaks(e, quiz) == [] for e in everyone)
         for client, role in ((student, "student"), (prof, "projector")):
-            assert _leaks(live(client, cid, sid, role)["quiz"], quiz) == [], role
+            seen = live(client, cid, sid, role)["quiz"]
+            if role == "projector":  # 응답 인원 하나는 프로젝터에 보인다(AC21, T010). 선택지별 수는 없다
+                assert isinstance(seen["shown"].pop("count"), int)
+            assert _leaks(seen, quiz) == [], role
     # 교수 화면에는 정답과 실제 숫자가 있다
     assert _leaks(live(prof, cid, sid)["quiz"], choice) != []
 

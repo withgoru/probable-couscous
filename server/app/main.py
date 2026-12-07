@@ -32,6 +32,7 @@ from app.join_requests import router as join_requests_router
 from app.mail import Mailer, MailWorker, OutboxMailer
 from app.pending_auth import router as pending_auth_router
 from app.purge import PurgeJob
+from app.quiz_notify import QuizTallyNotifier
 from app.quizzes import router as quizzes_router
 from app.realtime import InMemoryRoomBus, RoomBus
 from app.resend import mailer_from_settings
@@ -90,6 +91,8 @@ def create_app(
     # 버스는 그때그때 앱에서 읽는다(테스트가 바꿔 끼운다. app은 아래에서 만들어진다)
     chat_releaser = ChatReleaser(lambda: connect(settings.database_path), lambda: app.state.bus, clock)
     run_chat_releaser = start_mail_worker if start_chat_releaser is None else start_chat_releaser
+    # 005 퀴즈 응답 수 알림(200ms 묶음). 채팅 공개 작업과 같이 켜고 끈다(테스트는 끄고 flush_due()를 직접 부른다)
+    quiz_notifier = QuizTallyNotifier(lambda: connect(settings.database_path), lambda: app.state.bus, clock)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -107,12 +110,14 @@ def create_app(
             mail_worker.start()
         if run_chat_releaser:
             chat_releaser.start()
+            quiz_notifier.start()
         if run_purge:
             purge_job.start()
         try:
             yield
         finally:
             chat_releaser.stop()  # 먼저 멈춘다(다른 작업이 멈추다 오류를 내도 남지 않게)
+            quiz_notifier.stop()
             mail_worker.stop()
             purge_job.stop()
 
@@ -126,6 +131,7 @@ def create_app(
     app.state.attendance_limiter = WrongCodeLimiter()  # 003 틀린 코드 제한(메모리, plan 위험 5)
     app.state.chat_limiter = SendLimiter()  # 004 학생 보내기 3초 제한(메모리)
     app.state.chat_releaser = chat_releaser
+    app.state.quiz_notifier = quiz_notifier
     app.state.presence = Presence()  # 수업 화면의 따라가기 현황(메모리, DB에 쓰지 않는다)
     app.state.mail_worker = mail_worker
     app.state.purge_job = purge_job
