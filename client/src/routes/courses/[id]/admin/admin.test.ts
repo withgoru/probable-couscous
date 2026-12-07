@@ -13,7 +13,8 @@ const api = vi.hoisted(() => ({
 	downloadAttendanceCsv: vi.fn(() => new Promise(() => {})),
 	fetchSessionChat: vi.fn(async (): Promise<unknown[]> => []),
 	lookupAuthor: vi.fn(),
-	fetchLookups: vi.fn(async (): Promise<unknown[]> => [])
+	fetchLookups: vi.fn(async (): Promise<unknown[]> => []),
+	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => [])
 }));
 // 실시간 연결은 흉내 낸다: 화면이 넘긴 처리기를 잡아 두고 테스트가 서버 이벤트를 일으킨다
 type Handlers = { onReady: () => void; onEvent: (e: { type: string; id?: number }) => void; onStatus: (s: string) => void };
@@ -30,7 +31,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	downloadAttendanceCsv: api.downloadAttendanceCsv,
 	fetchSessionChat: api.fetchSessionChat,
 	lookupAuthor: api.lookupAuthor,
-	fetchLookups: api.fetchLookups
+	fetchLookups: api.fetchLookups,
+	fetchQuizzes: api.fetchQuizzes
 }));
 vi.mock('#lib/adminLive.js', () => ({
 	connectAdmin: (id: number, handlers: unknown) => {
@@ -448,6 +450,28 @@ describe('채팅 시작 모드 (004 AC11, T023)', () => {
 		const radio = screen.getByRole('radio', { name: '읽기 전용' }) as HTMLInputElement;
 		expect(radio.disabled).toBe(false);
 		expect(section('채팅 시작 모드')?.textContent).toContain('새 학기로 복제하면 이 값을 가져갑니다.');
+	});
+});
+
+describe('퀴즈 카드 (005 AC1, T015)', () => {
+	const page = (classroom: Omit<typeof MINE, 'status'> & { status: 'active' | 'archived' } = MINE) => ({
+		params: { id: '7' },
+		data: { me: null, classroom, roster: ROSTER, invite: INVITE, sessions: SESSIONS, notice: null }
+	});
+
+	it('고른 회차의 퀴즈를 자료 카드 바로 아래에서 받는다', async () => {
+		render(AdminPage, page());
+		const heading = await screen.findByRole('heading', { name: '퀴즈' });
+		expect(api.fetchQuizzes).toHaveBeenCalledWith(7, 2); // 고른 회차(진행 중인 2회차)
+		const deck = screen.getByRole('heading', { name: '이 회차의 자료' }).closest('section');
+		expect(deck?.nextElementSibling).toBe(heading.closest('section'));
+		expect(await screen.findByRole('button', { name: '퀴즈 만들기' })).toBeTruthy();
+	});
+
+	it('보관된 강좌는 퀴즈를 볼 수만 있다(퀴즈 만들기 없음)', async () => {
+		render(AdminPage, page({ ...MINE, status: 'archived' }));
+		await screen.findByText(/퀴즈가 없습니다/);
+		expect(screen.queryByRole('button', { name: '퀴즈 만들기' })).toBeNull();
 	});
 });
 

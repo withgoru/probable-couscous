@@ -1,0 +1,214 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import { ApiError, createQuiz, deleteQuiz, editQuiz, fetchQuizzes, type ClassSession, type QuizInput } from '#lib/api.js';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import QuizForm from '#lib/components/QuizForm.svelte';
+	import QuizStateBadge from '#lib/components/QuizStateBadge.svelte';
+	import type { Quiz } from '#lib/quiz.js';
+
+	// 005 관리 페이지의 회차 퀴즈 카드(AC1~AC5). 회차를 바꾸면 관리 페이지가 카드를 새로 만든다({#key}).
+	// 만들기는 예정·진행 중 회차만, 고치기는 그중 준비됨만, 지우기는 준비됨이면 끝난 회차에서도 된다(AC25).
+	// 보관된 강좌는 볼 수만 있다. 진행 중 회차의 교수 수업 화면에는 서버가 `quiz.list`로 알린다(AC4).
+	let {
+		classroomId,
+		session,
+		archived,
+		onChanged
+	}: {
+		classroomId: number;
+		session: ClassSession;
+		archived: boolean;
+		/** 회차·강좌 상태를 다시 받는다(그 사이 수업이 끝났거나 강좌가 보관된 경우). */
+		onChanged: () => void | Promise<void>;
+	} = $props();
+
+	const EMPTY = '이 회차에는 퀴즈가 없습니다. 퀴즈를 만들어 수업을 준비하세요.';
+	const KIND = { choice: '객관식', short: '단답' } as const;
+
+	let quizzes = $state<Quiz[] | null>(null);
+	let loadError = $state(false);
+	// 열린 폼: 'new'(만들기) 또는 고치는 퀴즈 번호
+	let editing = $state<'new' | number | null>(null);
+	let deleting = $state<Quiz | null>(null);
+	// 폼을 닫거나 지운 뒤 남길 안내(그 사이 다른 탭에서 열리거나 지워진 퀴즈, 끝난 회차)
+	let notice = $state<string | null>(null);
+	let createButton = $state<HTMLButtonElement | null>(null);
+	let heading = $state<HTMLHeadingElement | null>(null);
+	let list = $state<HTMLOListElement | null>(null);
+
+	const canCreate = $derived(!archived && session.status !== 'ended');
+	const canEdit = (q: Quiz) => !archived && q.state === 'ready' && session.status !== 'ended';
+	const canDelete = (q: Quiz) => !archived && q.state === 'ready';
+
+	async function load() {
+		try {
+			quizzes = await fetchQuizzes(classroomId, session.id);
+			loadError = false;
+		} catch {
+			loadError = true;
+		}
+	}
+	load();
+
+	const isConflict = (e: unknown) => e instanceof ApiError && (e.status === 409 || e.status === 404);
+
+	/**
+	 * 서버가 상태를 이유로 거절했으면(그 사이 열림·지워짐·회차 끝남·강좌 보관) 목록과 회차를 다시 받아 지금 상태를 보인다.
+	 * 409는 회차·강좌가 바뀌었을 수도 있어 관리 페이지의 회차도 다시 받는다(만들기·고치기 버튼이 사라진다).
+	 */
+	async function refresh(e: unknown) {
+		const reloads: Promise<unknown>[] = [load()];
+		if (e instanceof ApiError && e.status === 409) reloads.push(Promise.resolve(onChanged()).catch(() => {}));
+		await Promise.all(reloads);
+	}
+
+	/** 열린 폼을 지금 상태로 더 쓸 수 없는가(T015 리뷰: 사라진 퀴즈의 폼이 남아 다른 버튼을 막았다). */
+	function formGone(target: 'new' | number): boolean {
+		if (target === 'new') return !canCreate;
+		const q = quizzes?.find((x) => x.id === target);
+		return !q || !canEdit(q);
+	}
+
+	async function save(input: QuizInput) {
+		const target = editing;
+		if (target === null) return;
+		notice = null;
+		try {
+			if (target === 'new') {
+				const made = await createQuiz(classroomId, session.id, input);
+				quizzes = [...(quizzes ?? []), made];
+			} else {
+				const changed = await editQuiz(classroomId, session.id, target, input);
+				quizzes = (quizzes ?? []).map((q) => (q.id === target ? changed : q));
+			}
+		} catch (e) {
+			if (isConflict(e)) {
+				await refresh(e);
+				if (formGone(target)) {
+					notice = (e as ApiError).message; // 폼은 닫고 왜 닫혔는지 카드에 남긴다
+					return closeForm(target);
+				}
+			}
+			throw e; // 폼이 칸별 오류를 보인다
+		}
+		await closeForm(target);
+	}
+
+	/** 폼을 닫고 포커스를 누른 버튼(고치기·퀴즈 만들기)으로 돌려보낸다. 그 버튼이 없어졌으면 카드 제목으로. */
+	async function closeForm(target: 'new' | number | null = editing) {
+		editing = null;
+		await tick();
+		focusBack(target, 'edit');
+	}
+
+	function focusBack(target: 'new' | number | null, action: 'edit' | 'delete') {
+		const button =
+			typeof target === 'number'
+				? list?.querySelector<HTMLButtonElement>(`[data-quiz="${target}"] [data-action="${action}"]`)
+				: createButton;
+		(button ?? heading)?.focus();
+	}
+
+	async function remove() {
+		const target = deleting;
+		if (!target) return null;
+		try {
+			await deleteQuiz(classroomId, session.id, target.id);
+		} catch (e) {
+			// 이미 지워졌으면(다른 탭) 지운 것과 같다
+			if (e instanceof ApiError && e.status === 404) {
+				await load();
+				return null;
+			}
+			if (isConflict(e)) await refresh(e);
+			return e instanceof ApiError
+				? { title: e.message }
+				: { title: '퀴즈를 지우지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
+		}
+		quizzes = (quizzes ?? []).filter((q) => q.id !== target.id);
+		return null;
+	}
+</script>
+
+<section class="card" aria-labelledby="quiz-heading">
+	<div class="card-header">
+		<h2 id="quiz-heading" class="card-title text-xl" tabindex="-1" bind:this={heading}>퀴즈</h2>
+	</div>
+	<div class="card-content flex flex-col gap-4">
+		{#if loadError}
+			<ErrorNotice title="퀴즈를 불러오지 못했습니다." hint="네트워크 연결을 확인하고 다시 시도해 주세요." />
+			<button type="button" class="btn btn-outline self-start" onclick={load}><Icon name="refresh" />다시 불러오기</button>
+		{:else if quizzes === null}
+			<p class="text-sm text-muted-foreground">불러오는 중…</p>
+		{:else}
+			{#if notice}<ErrorNotice title={notice} />{/if}
+			{#if quizzes.length === 0}
+				<p class="text-sm text-muted-foreground">{EMPTY}</p>
+			{:else}
+				<ol bind:this={list} aria-label="퀴즈 목록" class="flex flex-col divide-y divide-border">
+					{#each quizzes as quiz (quiz.id)}
+						<li data-quiz={quiz.id} class="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
+							{#if editing === quiz.id}
+								<QuizForm {quiz} onSave={save} onCancel={() => closeForm()} />
+							{:else}
+								<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+									<div class="flex min-w-0 flex-1 flex-col gap-1">
+										<!-- 문제 앞부분: 화면에는 한 줄로 자르고 읽는 도구에는 전체 글이 간다 -->
+										<p class="truncate font-medium">{quiz.prompt}</p>
+										<div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+											<span>{KIND[quiz.kind]}</span>
+											<QuizStateBadge state={quiz.state} />
+										</div>
+									</div>
+									{#if canEdit(quiz) || canDelete(quiz)}
+										<div class="flex flex-none gap-2">
+											{#if canEdit(quiz)}
+												<button type="button" class="btn btn-outline" data-action="edit" disabled={editing !== null} onclick={() => ((editing = quiz.id), (notice = null))}>
+													고치기
+												</button>
+											{/if}
+											{#if canDelete(quiz)}
+												<button type="button" class="btn btn-outline text-destructive-strong" data-action="delete" disabled={editing !== null} onclick={() => ((deleting = quiz), (notice = null))}>
+													지우기
+												</button>
+											{/if}
+										</div>
+									{/if}
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ol>
+			{/if}
+			{#if editing === 'new'}
+				<QuizForm onSave={save} onCancel={() => closeForm()} />
+			{:else if canCreate}
+				<button type="button" class="btn btn-default self-start" bind:this={createButton} disabled={editing !== null} onclick={() => ((editing = 'new'), (notice = null))}>
+					<Icon name="plus" />퀴즈 만들기
+				</button>
+			{/if}
+		{/if}
+	</div>
+</section>
+
+{#if deleting}
+	<ConfirmDialog
+		title="이 퀴즈를 지울까요?"
+		description="지운 퀴즈는 되돌릴 수 없습니다."
+		confirmLabel="지우기"
+		busyLabel="지우는 중…"
+		onConfirm={remove}
+		onDone={() => {
+			deleting = null;
+			tick().then(() => heading?.focus()); // 지운 줄은 없으니 카드 제목으로
+		}}
+		onCancel={() => {
+			const target = deleting;
+			deleting = null;
+			// 확인 창은 닫힐 때 포커스를 돌려주지 않는다(ConfirmDialog). 누른 지우기 버튼으로 돌려보낸다
+			tick().then(() => focusBack(target?.id ?? null, 'delete'));
+		}}
+	/>
+{/if}

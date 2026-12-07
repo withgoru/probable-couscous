@@ -1,0 +1,345 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ fetchQuizzes: vi.fn(), createQuiz: vi.fn(), editQuiz: vi.fn(), deleteQuiz: vi.fn() }));
+vi.mock('#lib/api.js', async (original) => ({
+	...(await original<object>()),
+	fetchQuizzes: api.fetchQuizzes,
+	createQuiz: api.createQuiz,
+	editQuiz: api.editQuiz,
+	deleteQuiz: api.deleteQuiz
+}));
+
+import { ApiError, type ClassSession } from '#lib/api.js';
+import type { Quiz } from '#lib/quiz.js';
+import QuizCard from './QuizCard.svelte';
+
+const EMPTY = '이 회차에는 퀴즈가 없습니다. 퀴즈를 만들어 수업을 준비하세요.';
+
+const session = (status: ClassSession['status']): ClassSession => ({
+	id: 5,
+	title: '3주차',
+	status,
+	sort_order: 3,
+	created_at: 'x',
+	can_delete: false,
+	deck: null
+});
+const quiz = (id: number, state: Quiz['state'], extra: Partial<Quiz> = {}): Quiz => ({
+	id,
+	kind: 'choice',
+	prompt: `문제 ${id}`,
+	state,
+	choices: [
+		{ id: id * 10, label: 'GET', correct: true },
+		{ id: id * 10 + 1, label: 'POST', correct: false }
+	],
+	result: null,
+	...extra
+});
+
+function setup(status: ClassSession['status'] = 'scheduled', archived = false) {
+	const onChanged = vi.fn(() => Promise.resolve());
+	render(QuizCard, { classroomId: 7, session: session(status), archived, onChanged });
+	return { onChanged };
+}
+// 퀴즈 한 줄씩(고치기 폼 안의 선택지 목록은 빼고)
+const items = () => [...screen.getByRole('list', { name: '퀴즈 목록' }).querySelectorAll<HTMLElement>(':scope > li')];
+
+beforeEach(() => {
+	for (const fn of Object.values(api)) fn.mockReset();
+});
+afterEach(cleanup);
+
+describe('퀴즈 목록(AC1)', () => {
+	it('회차의 퀴즈를 받은 순서대로: 문제, 유형, 상태', async () => {
+		api.fetchQuizzes.mockResolvedValue([
+			quiz(1, 'closed'),
+			quiz(2, 'open'),
+			quiz(3, 'ready', { kind: 'short', prompt: '수도는?', choices: [] })
+		]);
+		setup('live');
+		await waitFor(() => expect(items()).toHaveLength(3));
+		expect(api.fetchQuizzes).toHaveBeenCalledWith(7, 5);
+		const text = items().map((li) => li.textContent ?? '');
+		expect(text[0]).toContain('문제 1');
+		expect(text[0]).toContain('객관식');
+		expect(text[0]).toContain('마감됨');
+		expect(text[1]).toContain('열림');
+		expect(text[2]).toContain('수도는?');
+		expect(text[2]).toContain('단답');
+		expect(text[2]).toContain('준비됨');
+	});
+
+	it('긴 문제도 목록 줄에는 전체 글이 있다(화면은 한 줄로 자르고 읽는 도구는 전체를 읽는다)', async () => {
+		const long = '가'.repeat(300);
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready', { prompt: long })]);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(items()[0].textContent).toContain(long);
+	});
+
+	it('퀴즈가 없으면 빈 문구와 퀴즈 만들기', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		setup();
+		expect(await screen.findByText(EMPTY)).toBeTruthy();
+		expect(screen.getByRole('button', { name: '퀴즈 만들기' })).toBeTruthy();
+	});
+
+	it('진행 중 회차에서도 만들 수 있다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		setup('live');
+		expect(await screen.findByRole('button', { name: '퀴즈 만들기' })).toBeTruthy();
+	});
+
+	it('끝난 회차에는 퀴즈 만들기가 없다', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		setup('ended');
+		await waitFor(() => expect(api.fetchQuizzes).toHaveBeenCalled());
+		await screen.findByText(/퀴즈가 없습니다/);
+		expect(screen.queryByRole('button', { name: '퀴즈 만들기' })).toBeNull();
+	});
+
+	it('보관된 강좌에서는 볼 수만 있다(만들기·고치기·지우기 없음)', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		setup('scheduled', true);
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(screen.queryByRole('button', { name: '퀴즈 만들기' })).toBeNull();
+		expect(screen.queryByRole('button', { name: /고치기|지우기/ })).toBeNull();
+	});
+
+	it('목록을 받지 못하면 알리고 다시 불러올 수 있다', async () => {
+		api.fetchQuizzes.mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce([quiz(1, 'ready')]);
+		setup();
+		expect((await screen.findByRole('alert')).textContent).toContain('퀴즈를 불러오지 못했습니다.');
+		await fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+		await waitFor(() => expect(items()).toHaveLength(1));
+	});
+});
+
+describe('만들기(AC2, AC4)', () => {
+	it('퀴즈 만들기를 누르면 폼이 열리고 저장하면 목록 맨 아래에 준비됨으로 붙는다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		api.createQuiz.mockResolvedValue(quiz(2, 'ready', { prompt: '새 문제' }));
+		setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '퀴즈 만들기' }));
+		const form = screen.getByRole('form', { name: '새 퀴즈' });
+		await fireEvent.input(within(form).getByRole('textbox', { name: '문제' }), { target: { value: '새 문제' } });
+		await fireEvent.click(within(form).getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(items()).toHaveLength(2));
+		expect(api.createQuiz.mock.calls[0].slice(0, 2)).toEqual([7, 5]);
+		expect(items()[1].textContent).toContain('새 문제');
+		expect(items()[1].textContent).toContain('준비됨');
+		expect(screen.queryByRole('form')).toBeNull();
+	});
+
+	it('만들기를 거절당하면 폼이 그대로 남는다', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		api.createQuiz.mockRejectedValue(new ApiError(422, '문제는 1~300자로 써 주세요.', 'prompt', {}));
+		setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '퀴즈 만들기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		const box = screen.getByRole('textbox', { name: '문제' });
+		await waitFor(() => expect(box.getAttribute('aria-invalid')).toBe('true'));
+		expect(screen.getByRole('form', { name: '새 퀴즈' })).toBeTruthy();
+	});
+});
+
+describe('고치기·지우기(AC4, AC5)', () => {
+	it('준비됨에만 고치기·지우기가 있고 연 퀴즈(열림·마감됨)에는 없다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'closed'), quiz(2, 'open'), quiz(3, 'ready')]);
+		setup('live');
+		await waitFor(() => expect(items()).toHaveLength(3));
+		for (const li of items().slice(0, 2)) expect(within(li).queryAllByRole('button')).toHaveLength(0);
+		expect(within(items()[2]).getByRole('button', { name: '고치기' })).toBeTruthy();
+		expect(within(items()[2]).getByRole('button', { name: '지우기' })).toBeTruthy();
+	});
+
+	it('끝난 회차의 준비됨 퀴즈는 지우기만 있다(AC25)', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		setup('ended');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(within(items()[0]).queryByRole('button', { name: '고치기' })).toBeNull();
+		expect(within(items()[0]).getByRole('button', { name: '지우기' })).toBeTruthy();
+	});
+
+	it('고치기는 그 자리에서 폼을 열고 저장하면 그 퀴즈를 바꾼다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		api.editQuiz.mockResolvedValue(quiz(1, 'ready', { prompt: '고친 문제' }));
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		const form = screen.getByRole('form', { name: '퀴즈 고치기' });
+		expect((within(form).getByRole('textbox', { name: '문제' }) as HTMLTextAreaElement).value).toBe('문제 1');
+		await fireEvent.click(within(form).getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(screen.queryByRole('form')).toBeNull());
+		expect(api.editQuiz.mock.calls[0].slice(0, 3)).toEqual([7, 5, 1]);
+		expect(items().map((li) => li.textContent)).toEqual([expect.stringContaining('고친 문제'), expect.stringContaining('문제 2')]);
+	});
+
+	it('지우기는 "이 퀴즈를 지울까요?"를 확인한 뒤 지운다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		api.deleteQuiz.mockResolvedValue(undefined);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(dialog.textContent).toContain('이 퀴즈를 지울까요?');
+		expect(api.deleteQuiz).not.toHaveBeenCalled();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(api.deleteQuiz).toHaveBeenCalledWith(7, 5, 1);
+		expect(items()[0].textContent).toContain('문제 2');
+	});
+
+	it('두 번째 퀴즈를 지우면 그 퀴즈만 지운다. 확인 창에는 되돌릴 수 없다는 설명이 있다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		api.deleteQuiz.mockResolvedValue(undefined);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[1]).getByRole('button', { name: '지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(dialog.textContent).toContain('지운 퀴즈는 되돌릴 수 없습니다.');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(api.deleteQuiz).toHaveBeenCalledWith(7, 5, 2);
+		expect(items()[0].textContent).toContain('문제 1');
+	});
+
+	it('지우기가 네트워크로 실패하면 창 안에 알린다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		api.deleteQuiz.mockRejectedValue(new TypeError('fetch failed'));
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		expect((await within(dialog).findByRole('alert')).textContent).toContain('퀴즈를 지우지 못했습니다.');
+		expect(items()).toHaveLength(1);
+	});
+
+	it('취소한 뒤 다른 퀴즈의 지우기를 누르면 창이 다시 열린다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await fireEvent.click(within(items()[1]).getByRole('button', { name: '지우기' }));
+		expect(await screen.findByRole('alertdialog')).toBeTruthy();
+	});
+
+	it('지우기 확인 창에서 취소하면 지우지 않는다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(api.deleteQuiz).not.toHaveBeenCalled();
+		expect(items()).toHaveLength(1);
+	});
+
+	it('그 사이 열린 퀴즈(409)를 고치거나 지우려 하면 서버 안내를 보이고 목록을 다시 받는다', async () => {
+		api.fetchQuizzes.mockResolvedValueOnce([quiz(1, 'ready')]).mockResolvedValueOnce([quiz(1, 'open')]);
+		api.deleteQuiz.mockRejectedValue(new ApiError(409, '이미 연 퀴즈는 고치거나 지울 수 없습니다.', null));
+		setup('live');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		expect((await within(dialog).findByRole('alert')).textContent).toContain('이미 연 퀴즈는 고치거나 지울 수 없습니다.');
+		await waitFor(() => expect(api.fetchQuizzes).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(within(items()[0]).queryAllByRole('button')).toHaveLength(0)); // 다시 받은 목록: 열림
+	});
+
+	it('이미 지워진 퀴즈(404)를 지우면 지운 것으로 보고 창을 닫는다', async () => {
+		api.fetchQuizzes.mockResolvedValueOnce([quiz(1, 'ready'), quiz(2, 'ready')]).mockResolvedValueOnce([quiz(2, 'ready')]);
+		api.deleteQuiz.mockRejectedValue(new ApiError(404, '찾을 수 없는 퀴즈입니다.'));
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(items()).toHaveLength(1);
+	});
+
+	it('고치는 동안 다른 고치기·지우기·퀴즈 만들기는 누를 수 없다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		for (const b of within(items()[1]).getAllByRole('button')) expect((b as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: '퀴즈 만들기' }) as HTMLButtonElement).disabled).toBe(true);
+	});
+});
+
+describe('그 사이 바뀐 퀴즈(T015 리뷰)', () => {
+	it('고치던 퀴즈가 다른 탭에서 지워졌으면(404) 폼을 닫고 안내를 남기며 다른 버튼이 다시 살아난다', async () => {
+		api.fetchQuizzes.mockResolvedValueOnce([quiz(1, 'ready'), quiz(2, 'ready')]).mockResolvedValueOnce([quiz(2, 'ready')]);
+		api.editQuiz.mockRejectedValue(new ApiError(404, '찾을 수 없는 퀴즈입니다.'));
+		const { onChanged } = setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		expect((await screen.findByRole('alert')).textContent).toContain('찾을 수 없는 퀴즈입니다.');
+		expect(screen.queryByRole('form')).toBeNull();
+		expect(items()).toHaveLength(1);
+		expect((within(items()[0]).getByRole('button', { name: '고치기' }) as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByRole('button', { name: '퀴즈 만들기' }) as HTMLButtonElement).disabled).toBe(false);
+		expect(onChanged).not.toHaveBeenCalled(); // 404는 회차를 다시 받지 않는다
+	});
+
+	it('고치던 퀴즈가 그 사이 열렸으면(409) 폼을 닫고 회차도 다시 받는다', async () => {
+		api.fetchQuizzes.mockResolvedValueOnce([quiz(1, 'ready')]).mockResolvedValueOnce([quiz(1, 'open')]);
+		api.editQuiz.mockRejectedValue(new ApiError(409, '이미 연 퀴즈는 고치거나 지울 수 없습니다.', null));
+		const { onChanged } = setup('live');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		expect((await screen.findByRole('alert')).textContent).toContain('이미 연 퀴즈는 고치거나 지울 수 없습니다.');
+		expect(screen.queryByRole('form')).toBeNull();
+		expect(items()[0].textContent).toContain('열림');
+		expect(onChanged).toHaveBeenCalled();
+	});
+
+	it('만들기를 그 사이 끝난 회차라 거절하면(409) 회차를 다시 받는다', async () => {
+		const ENDED = '이 회차는 수업이 끝났습니다. 퀴즈는 예정·진행 중 회차에서만 만들거나 고칠 수 있습니다.';
+		api.fetchQuizzes.mockResolvedValue([]);
+		api.createQuiz.mockRejectedValue(new ApiError(409, ENDED, null));
+		const { onChanged } = setup('live');
+		await fireEvent.click(await screen.findByRole('button', { name: '퀴즈 만들기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(onChanged).toHaveBeenCalled());
+		expect((await screen.findByRole('alert')).textContent).toContain(ENDED);
+	});
+});
+
+describe('포커스(C14)', () => {
+	it('고치기를 닫으면 그 퀴즈의 고치기 버튼으로, 만들기를 저장하면 퀴즈 만들기로 돌아간다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		api.createQuiz.mockResolvedValue(quiz(3, 'ready'));
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[1]).getByRole('button', { name: '고치기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(document.activeElement).toBe(within(items()[1]).getByRole('button', { name: '고치기' })));
+		await fireEvent.click(screen.getByRole('button', { name: '퀴즈 만들기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '퀴즈 만들기' })));
+	});
+
+	it('지우기 확인 창에서 취소하면 그 지우기 버튼으로, 지우면 카드 제목으로 간다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		api.deleteQuiz.mockResolvedValue(undefined);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		await fireEvent.click(within(items()[1]).getByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(document.activeElement).toBe(within(items()[1]).getByRole('button', { name: '지우기' })));
+		await fireEvent.click(within(items()[1]).getByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '퀴즈' })));
+	});
+});
