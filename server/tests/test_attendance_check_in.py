@@ -242,13 +242,26 @@ def test_client_key_up_to_64_chars_is_accepted(world):
     assert check_in(s1, cid, sid, code_at(world, sid, world.clock.now()), key="k" * 64).status_code == 200
 
 
-@pytest.mark.parametrize("key", [None, "", 7, "k" * 65])
+@pytest.mark.parametrize("key", [None, "", 7, "k" * 65, "\x00ab", "a\x00"])
 def test_client_key_is_required(world, key):
     _, cid, sid, (s1,) = class_of(world)
     res = s1.post(
         f"/api/class/{cid}/sessions/{sid}/attendance",
         json={"code": code_at(world, sid, world.clock.now()), "client_key": key},
         headers=ORIGIN,
+    )
+    assert (res.status_code, res.json()["detail"]) == (422, BAD_KEY)
+    assert marks(world, sid) == []
+
+
+def test_lone_surrogate_client_key_from_raw_json_is_refused(world):
+    # SQLite에 저장할 수 없는 키는 저장하다 500이 나지 않고 BAD_KEY다
+    _, cid, sid, (s1,) = class_of(world)
+    code = code_at(world, sid, world.clock.now())
+    res = s1.post(
+        f"/api/class/{cid}/sessions/{sid}/attendance",
+        content=f'{{"code": "{code}", "client_key": "k\\ud800"}}'.encode(),
+        headers={**ORIGIN, "Content-Type": "application/json"},
     )
     assert (res.status_code, res.json()["detail"]) == (422, BAD_KEY)
     assert marks(world, sid) == []

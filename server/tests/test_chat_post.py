@@ -162,12 +162,30 @@ def test_lone_surrogate_from_raw_json_is_refused_not_a_server_error(world):
     assert rows(world, sid) == []
 
 
-@pytest.mark.parametrize("key", ["", "k" * 65, None, 3])
+@pytest.mark.parametrize("key", ["", "k" * 65, None, 3, "\x00ab", "a\x00"])
 def test_bad_client_key_is_refused(world, key):
     _, cid, sid, (s1,) = live_class(world)
     res = post(s1, cid, sid, key=key)
     assert (res.status_code, res.json()["detail"]) == (422, BAD_KEY)
     assert rows(world, sid) == []
+
+
+def test_lone_surrogate_client_key_from_raw_json_is_refused_not_a_server_error(world):
+    # SQLite에 저장할 수 없는 키는 저장하다 500이 나지 않고 BAD_KEY다
+    _, cid, sid, (s1,) = live_class(world)
+    res = s1.post(
+        f"/api/class/{cid}/sessions/{sid}/chat",
+        content=b'{"body": "hi", "client_key": "k\\udc00"}',
+        headers={**ORIGIN, "Content-Type": "application/json"},
+    )
+    assert (res.status_code, res.json()["detail"]) == (422, BAD_KEY)
+    assert rows(world, sid) == []
+
+
+def test_client_key_up_to_64_chars_is_accepted(world):
+    _, cid, sid, (s1,) = live_class(world)
+    assert post(s1, cid, sid, key="k" * 64).status_code == 201
+    assert rows(world, sid)[0]["client_key"] == "k" * 64
 
 
 # --- 속도 제한과 다시 누름 -------------------------------------------------------------------

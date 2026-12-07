@@ -206,7 +206,13 @@ class CheckIn(BaseModel):
 
 
 def _clean_key(value: object) -> str:
-    if not isinstance(value, str) or not 1 <= len(value) <= CLIENT_KEY_MAX:
+    # NUL은 SQLite length()를 거기서 끊어 CHECK에 걸리고, 짝 없는 서로게이트는 저장할 수 없다(500 대신 422)
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= CLIENT_KEY_MAX
+        or "\x00" in value
+        or any("\ud800" <= ch <= "\udfff" for ch in value)
+    ):
         raise HTTPException(status_code=422, detail=BAD_KEY)
     return value
 
