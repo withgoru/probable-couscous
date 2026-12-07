@@ -167,3 +167,23 @@ def tally(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> ChoiceTall
     counted = tuple(ChoiceCount(cid, pos, per_choice[cid], pct(per_choice[cid])) for cid, pos, _ok in choices)
     correct_count = counted[correct[0]].count  # 자리 = 목록 순서(위에서 확인)
     return ChoiceTally(total, counted, correct[0], pct(correct_count) if total else None)
+
+
+def professor_result(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> dict:
+    """마감한 퀴즈의 실제 숫자(AC12, AC15, AC25). 교수 화면과 관리 페이지만 받는다. 멤버십·닉네임은 없다(AC14)."""
+    counted = tally(db, classroom_id, quiz_id)
+    if isinstance(counted, ChoiceTally):
+        return {
+            "total": counted.total,
+            "choices": [{"choice_id": c.choice_id, "count": c.count, "percent": c.percent} for c in counted.choices],
+            "correct_percent": counted.correct_percent,
+        }
+    return {"total": counted.total, "groups": [{"text": g.text, "count": g.count} for g in counted.groups]}
+
+
+def answer_count(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> int:
+    """응답 인원(답을 낸 학생 수). 프로젝터의 "응답 N명"(AC21). 답을 바꿔도 한 명이다."""
+    return db.execute(
+        "SELECT COUNT(DISTINCT membership_id) FROM quiz_answers WHERE quiz_id = ? AND classroom_id = ?",
+        (quiz_id, classroom_id),
+    ).fetchone()[0]

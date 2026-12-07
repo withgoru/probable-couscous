@@ -30,7 +30,7 @@ from app.quiz_core import (
     clean_prompt,
     clean_short_answer,
 )
-from app.quiz_results import ChoiceTally, tally
+from app.quiz_results import answer_count, professor_result
 from app.realtime import PROFESSOR_ONLY, publish_class
 
 router = APIRouter()
@@ -148,18 +148,6 @@ def _state(row: sqlite3.Row) -> str:
     return "open" if row["closed_at"] is None else "closed"
 
 
-def _result(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> dict:
-    """마감한 퀴즈의 실제 숫자(AC12, AC15, AC25). 교수 화면과 관리 페이지만 받는다. 멤버십·닉네임은 없다(AC14)."""
-    counted = tally(db, classroom_id, quiz_id)
-    if isinstance(counted, ChoiceTally):
-        return {
-            "total": counted.total,
-            "choices": [{"choice_id": c.choice_id, "count": c.count, "percent": c.percent} for c in counted.choices],
-            "correct_percent": counted.correct_percent,
-        }
-    return {"total": counted.total, "groups": [{"text": g.text, "count": g.count} for g in counted.groups]}
-
-
 def _shape(db: sqlite3.Connection, classroom_id: int, row: sqlite3.Row, open_numbers: bool = False) -> dict:
     choices = db.execute(
         "SELECT id, label, is_correct FROM quiz_choices WHERE quiz_id = ? AND classroom_id = ? ORDER BY position",
@@ -173,7 +161,7 @@ def _shape(db: sqlite3.Connection, classroom_id: int, row: sqlite3.Row, open_num
         "state": state,
         "choices": [{"id": c["id"], "label": c["label"], "correct": bool(c["is_correct"])} for c in choices],
         # 관리 페이지는 마감한 퀴즈만(AC25). 교수 수업 화면은 열린 퀴즈의 지금 숫자도 받는다(AC9)
-        "result": _result(db, classroom_id, row["id"]) if state == "closed" or (open_numbers and state == "open") else None,
+        "result": professor_result(db, classroom_id, row["id"]) if state == "closed" or (open_numbers and state == "open") else None,
     }
 
 
@@ -391,6 +379,8 @@ def quiz_live(
     shown = shown_quiz(db, classroom_id, shown_id, result_shown)
     if viewer == "student":
         shown["mine"] = final_answer(db, classroom_id, shown_id, membership_id)
+    elif viewer == "projector":  # 응답 인원은 프로젝터에만(학생 화면에는 없다, AC20). 이어서 `quiz.count`로 바뀐다(T010)
+        shown["count"] = answer_count(db, classroom_id, shown_id)
     return {"shown": shown}
 
 
@@ -595,4 +585,6 @@ def answer_quiz(session_id: int, quiz_id: int, body: AnswerBody, granted: Answer
             if OPEN_ONLY_TRIGGER in str(e):
                 raise HTTPException(status_code=409, detail=ANSWER_CLOSED) from e
             raise
+    # 커밋한 뒤에 응답 수 알림을 맡긴다(200ms로 묶어 교수 화면·프로젝터에, T010)
+    request.app.state.quiz_notifier.notice(classroom_id, session_id, quiz_id)
     return {"mine": {"choice_id": choice_id, "text": text}}
