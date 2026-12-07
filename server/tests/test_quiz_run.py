@@ -352,7 +352,8 @@ def test_student_and_projector_live_have_only_the_shown_quiz(world, role):
     client = student if role == "student" else prof
     assert live(client, cid, sid, role)["quiz"] == {"shown": None}
     run(prof, cid, sid, choice["id"], "open")
-    assert live(client, cid, sid, role)["quiz"] == {"shown": {**public(choice, "open"), "result_shown": False}}
+    mine = {"mine": None} if role == "student" else {}  # 학생에게는 내 최종 답이 더해진다(T009)
+    assert live(client, cid, sid, role)["quiz"] == {"shown": {**public(choice, "open"), "result_shown": False, **mine}}
 
 
 def test_admin_list_still_has_no_result_for_an_open_quiz(world):
@@ -379,8 +380,9 @@ def _leaks(payload: object, choice) -> list[str]:
 @pytest.mark.constitution
 @pytest.mark.parametrize("stage", ["open", "closed"])
 def test_c4_students_and_projector_get_no_answer_or_distribution_before_the_result_is_shown(world, stage):
-    prof, cid, sid, (student,), choice, short = quiz_class(world)
-    for quiz, picks in ((short, [SECRET_SHORT]), (choice, [choice["choices"][1]["id"]])):
+    # 비밀 단답은 다른 학생(둘째 멤버십)의 답이다. 학생 본인의 답은 `mine`으로 본인에게만 간다(T009)
+    prof, cid, sid, (student, _), choice, short = quiz_class(world, students=2)
+    for quiz, picks in ((short, ["내 단답", SECRET_SHORT]), (choice, [choice["choices"][1]["id"]] * 2)):
         rec = recorder(world)
         assert run(prof, cid, sid, quiz["id"], "open").status_code == 200
         answer_rows(world, cid, sid, quiz["id"], picks)
