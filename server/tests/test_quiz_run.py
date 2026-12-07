@@ -451,14 +451,17 @@ def test_an_open_quiz_in_another_session_does_not_block(world):
 
 
 def test_live_carries_the_result_shown_flag(world):
-    # 결과 보이기 경로는 T011이다. 여기서는 표시 값이 그대로 실리는지만 본다(결과 내용은 T011)
+    # 표시 값과 결과 내용이 `live`에 실린다(결과 보이기 경로와 결과 모양은 test_quiz_show.py, T011)
     prof, cid, sid, (student,), choice, _ = quiz_class(world)
     run(prof, cid, sid, choice["id"], "open")
     run(prof, cid, sid, choice["id"], "close")
     with world.db() as db:
         db.execute("UPDATE class_sessions SET quiz_result_shown = 1 WHERE id = ?", (sid,))
     assert live(prof, cid, sid)["quiz"]["shown"] == {"id": choice["id"], "result_shown": True}
-    assert live(student, cid, sid)["quiz"]["shown"]["result_shown"] is True
+    seen = live(student, cid, sid)["quiz"]["shown"]
+    assert seen["result_shown"] is True
+    assert seen["result"]["correct_choice_id"] == choice["choices"][1]["id"]
+    assert live(prof, cid, sid, "projector")["quiz"]["shown"]["result"] == seen["result"]
 
 
 def test_pressing_open_again_answers_the_same_even_after_the_session_ended(world):

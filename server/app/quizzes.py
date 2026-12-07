@@ -30,8 +30,8 @@ from app.quiz_core import (
     clean_prompt,
     clean_short_answer,
 )
-from app.quiz_results import answer_count, professor_result
-from app.realtime import PROFESSOR_ONLY, publish_class
+from app.quiz_results import ShortTally, answer_count, professor_result, protect, tally
+from app.realtime import PROFESSOR_ONLY, SCREENS_ONLY, publish_class
 
 router = APIRouter()
 
@@ -58,6 +58,8 @@ OTHER_OPEN = "열린 퀴즈를 먼저 마감해 주세요."  # 스펙 AC8
 OPEN_NOT_LIVE = "진행 중인 수업에서만 퀴즈를 열 수 있습니다."
 CLOSED_CANNOT_OPEN = "마감한 퀴즈는 다시 열 수 없습니다."
 CLOSE_NOT_OPEN = "열린 퀴즈만 마감할 수 있습니다."
+SHOW_NOT_CLOSED = "마감한 퀴즈만 결과를 보일 수 있습니다."
+DISMISS_OPEN = "열린 퀴즈는 마감한 뒤에 내릴 수 있습니다."
 # 학생 답(T009)
 ANSWER_CLOSED = "퀴즈가 마감되어 답을 받지 않았습니다."  # 스펙 오류 표
 ANSWER_NOT_OPEN = "아직 열리지 않은 퀴즈입니다."
@@ -347,13 +349,39 @@ def shown_quiz(db: sqlite3.Connection, classroom_id: int, quiz_id: int, result_s
         "SELECT id, label FROM quiz_choices WHERE quiz_id = ? AND classroom_id = ? ORDER BY position",
         (quiz_id, classroom_id),
     ).fetchall()
-    return {
+    shown = {
         "id": row["id"],
         "kind": row["kind"],
         "prompt": row["prompt"],
         "choices": [{"id": c["id"], "label": c["label"]} for c in choices],
         "state": _state(row),
         "result_shown": result_shown,
+    }
+    if result_shown:  # 결과는 결과 보이기 뒤에만 붙는다(C4, AC20). 학생과 프로젝터가 같은 값을 받는다(AC24)
+        shown["result"] = public_result(db, classroom_id, quiz_id)
+    return shown
+
+
+def public_result(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> dict:
+    """프로젝터·학생 화면의 결과(AC19, AC22). 객관식은 `protect`를 거친 비율과 정답 선택지 번호, 단답은 응답 인원만.
+
+    선택지별 수와 응답 인원(객관식)은 싣지 않는다. 학생 화면에는 응답 수가 없다(AC20). 프로젝터의 응답 인원은 `count`.
+    """
+    counted = tally(db, classroom_id, quiz_id)
+    if isinstance(counted, ShortTally):
+        return {"total": counted.total}
+    ids = [c.choice_id for c in counted.choices]  # 자리 순서
+    safe = protect(counted.counts_by_position(), counted.correct_position)
+    return {
+        "correct_choice_id": ids[counted.correct_position],
+        "distribution": None if safe.distribution is None else [
+            {"choice_id": ids[cell.position], "percent": cell.percent} for cell in safe.distribution
+        ],
+        "other": None if safe.other is None else {
+            "choice_ids": [ids[p] for p in safe.other.positions], "percent": safe.other.percent
+        },
+        "correct_percent": safe.correct_percent,
+        "correct_band": safe.correct_band,
     }
 
 
@@ -470,6 +498,79 @@ def close_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request
     _tell_everyone(request, classroom_id, session_id, seq, now_showing)
     # 보이는 카드가 다른 퀴즈여도 교수 화면의 목록 상태가 바뀌게 목록도 보낸다(관리 쪽과 같은 `seq`, T008 리뷰)
     _tell_professor(request, classroom_id, listed)
+    return now_showing
+
+
+# --- 수업 화면: 결과 보이기·내리기(T011, AC13, AC19, AC22, AC24) ------------------------------------------
+#
+# 보이는 퀴즈는 회차의 열 하나다. 결과 보이기는 (그 퀴즈, 1), 내리기는 (NULL, 0)이라 앞의 카드는 저절로 내려간다.
+# 결과 내용은 `shown_quiz`가 붙인다(모두가 받는 알림 하나, plan '결과 나누기').
+
+
+def _set_shown(db: sqlite3.Connection, classroom_id: int, session_id: int, quiz_id: int | None, result: int) -> None:
+    db.execute(
+        "UPDATE class_sessions SET quiz_shown_id = ?, quiz_result_shown = ?, version = version + 1 "
+        "WHERE id = ? AND classroom_id = ?",
+        (quiz_id, result, session_id, classroom_id),
+    )
+
+
+def _showing(db: sqlite3.Connection, classroom_id: int, session_id: int) -> tuple[int | None, int]:
+    row = db.execute(
+        "SELECT quiz_shown_id, quiz_result_shown FROM class_sessions WHERE id = ? AND classroom_id = ?",
+        (session_id, classroom_id),
+    ).fetchone()
+    return row["quiz_shown_id"], row["quiz_result_shown"]
+
+
+@router.post(_BASE + "/{quiz_id}/show")
+def show_result(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request: Request):
+    """마감한 퀴즈의 결과를 프로젝터·학생 화면에 보인다. 이미 보이는 중이면 그대로.
+
+    다른 퀴즈가 열려 있으면 막는다. 열린 퀴즈의 카드가 학생 화면에서 사라져 답할 수 없게 되기 때문이다(사용자 결정).
+    끝난 회차에서도 막지 않는다(사용자 결정). 이어서 하기로 다시 열면 그 카드가 보인다.
+    """
+    classroom_id = granted.resource.id
+    with transaction(db):
+        _still_active(db, classroom_id)
+        _session_status(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
+        row = _load_quiz(db, classroom_id, session_id, quiz_id)
+        if row["closed_at"] is None:
+            raise HTTPException(status_code=409, detail=SHOW_NOT_CLOSED)
+        if _showing(db, classroom_id, session_id) == (quiz_id, 1):
+            return _now_showing(db, classroom_id, session_id)  # 두 번 누름
+        if _other_open_quiz(db, classroom_id, session_id) is not None:
+            raise HTTPException(status_code=409, detail=OTHER_OPEN)
+        _set_shown(db, classroom_id, session_id, quiz_id, 1)
+        seq = _record(db, granted, "quiz_result_shown", session_id, quiz_id, request)
+        now_showing = _now_showing(db, classroom_id, session_id)
+        count = answer_count(db, classroom_id, quiz_id)
+    _tell_everyone(request, classroom_id, session_id, seq, now_showing)
+    # `quiz.shown`은 학생도 받아 응답 인원이 없다. 앞에 다른 퀴즈가 보였거나 내렸다 다시 보이면 프로젝터가 이 퀴즈의
+    # 응답 인원을 모르므로 T010과 같은 알림으로 한 번 알린다(T011 리뷰)
+    publish_class(request, classroom_id, "quiz.count", to=SCREENS_ONLY, session_id=session_id, quiz_id=quiz_id, n=count)
+    return now_showing
+
+
+@router.post(_BASE + "/{quiz_id}/dismiss")
+def dismiss_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request: Request):
+    """보이는 퀴즈가 이 퀴즈면 카드를 내린다(결과를 보였든 아니든). 아니면 바뀌는 것 없이 그대로(사용자 결정).
+
+    열린 퀴즈는 내리지 않는다. 학생이 답할 카드가 사라지기 때문이다(결과 보이기와 같은 까닭).
+    """
+    classroom_id = granted.resource.id
+    with transaction(db):
+        _still_active(db, classroom_id)
+        _session_status(db, classroom_id, session_id)
+        row = _load_quiz(db, classroom_id, session_id, quiz_id)
+        if row["opened_at"] is not None and row["closed_at"] is None:
+            raise HTTPException(status_code=409, detail=DISMISS_OPEN)
+        if _showing(db, classroom_id, session_id)[0] != quiz_id:
+            return _now_showing(db, classroom_id, session_id)  # 두 번 누름, 늦게 온 요청
+        _set_shown(db, classroom_id, session_id, None, 0)
+        seq = _record(db, granted, "quiz_dismissed", session_id, quiz_id, request)
+        now_showing = _now_showing(db, classroom_id, session_id)
+    _tell_everyone(request, classroom_id, session_id, seq, now_showing)
     return now_showing
 
 
