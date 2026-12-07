@@ -1,5 +1,6 @@
 import type { AttendanceWindow, LiveState } from './classLive';
 import type { ChatMessage, OlderChat } from './chat';
+import type { MyAnswer, Quiz, ShownQuiz } from './quiz';
 
 
 export type Me = { github_id: number; login: string };
@@ -882,4 +883,80 @@ export type LookupRecord = {
 /** 강좌의 조회 기록(최근 것부터, AC28). */
 export async function fetchLookups(classroomId: number, fetchFn: FetchFn = fetch): Promise<LookupRecord[]> {
 	return (await getJson<{ lookups: LookupRecord[] }>(fetchFn, `/api/classrooms/${classroomId}/identity-lookups`)).lookups;
+}
+
+// --- 005 퀴즈 ------------------------------------------------------------------------------------
+
+/** 만들기·고치기 입력. 단답은 `choices`·`correct`를 보내도 서버가 버린다. */
+export type QuizInput = { kind: 'choice' | 'short'; prompt: string; choices?: string[]; correct?: number | null };
+
+const quizBase = (classroomId: number, sessionId: number) => `/api/classrooms/${classroomId}/sessions/${sessionId}/quizzes`;
+
+/** 회차의 퀴즈 목록(관리 페이지, AC25). 마감한 퀴즈는 실제 숫자 결과가 있다. 보관된 강좌도 읽는다. */
+export async function fetchQuizzes(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<Quiz[]> {
+	return (await getJson<{ quizzes: Quiz[] }>(fetchFn, quizBase(classroomId, sessionId))).quizzes;
+}
+
+/**
+ * 퀴즈 만들기(AC2). 칸 오류는 422 ApiError: `field`(prompt·choices·correct·kind)와 몇째 선택지인지(`data.index`)를 준다(AC3).
+ * 끝난 회차·보관된 강좌는 409.
+ */
+export async function createQuiz(classroomId: number, sessionId: number, input: QuizInput, fetchFn: FetchFn = fetch): Promise<Quiz> {
+	return (await sendJson<{ quiz: Quiz }>(fetchFn, quizBase(classroomId, sessionId), 'POST', input)).quiz;
+}
+
+/** 준비됨 퀴즈 고치기. 이미 연 퀴즈·끝난 회차는 409. */
+export async function editQuiz(
+	classroomId: number,
+	sessionId: number,
+	quizId: number,
+	input: QuizInput,
+	fetchFn: FetchFn = fetch
+): Promise<Quiz> {
+	return (await sendJson<{ quiz: Quiz }>(fetchFn, `${quizBase(classroomId, sessionId)}/${quizId}`, 'PUT', input)).quiz;
+}
+
+/** 준비됨 퀴즈 지우기(204). 이미 연 퀴즈는 409. */
+export async function deleteQuiz(classroomId: number, sessionId: number, quizId: number, fetchFn: FetchFn = fetch): Promise<void> {
+	const res = await fetchFn(`${quizBase(classroomId, sessionId)}/${quizId}`, {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+}
+
+export type QuizAction = 'open' | 'close' | 'show' | 'dismiss';
+/** 조작 뒤 프로젝터·학생 화면에 보이는 퀴즈와 회차 version. 같은 내용이 `quiz.shown`으로도 온다. */
+export type QuizRunResult = { shown: ShownQuiz | null; version: number };
+
+/** 교수 수업 화면의 열기·마감·결과 보이기·내리기(AC8, AC10, AC13). 두 번 눌러도 같은 결과다. 거절은 서버 안내의 ApiError. */
+export async function runQuiz(
+	classroomId: number,
+	sessionId: number,
+	quizId: number,
+	action: QuizAction,
+	fetchFn: FetchFn = fetch
+): Promise<QuizRunResult> {
+	const res = await fetchFn(`${quizBase(classroomId, sessionId)}/${quizId}/${action}`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as QuizRunResult;
+}
+
+/** 학생 답(객관식 `choice_id`, 단답 `text`). `client_key`는 누름마다 새로, 다시 보낼 때는 같은 값(AC28). 내 최종 답을 돌려준다. */
+export type QuizAnswerInput = { choice_id?: number; text?: string; client_key: string };
+
+export async function answerQuiz(
+	classroomId: number,
+	sessionId: number,
+	quizId: number,
+	input: QuizAnswerInput,
+	fetchFn: FetchFn = fetch
+): Promise<MyAnswer> {
+	const url = `/api/class/${classroomId}/sessions/${sessionId}/quizzes/${quizId}/answers`;
+	return (await sendJson<{ mine: MyAnswer }>(fetchFn, url, 'POST', input)).mine;
 }
