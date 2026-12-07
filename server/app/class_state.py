@@ -23,6 +23,7 @@ from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot
 from app.deck_store import DeckStore
+from app.quizzes import quiz_live
 
 router = APIRouter()
 
@@ -34,7 +35,7 @@ ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_class
 
 _SESSION_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.current_click,
-       s.started_at, s.ended_at, s.chat_read_only, s.chat_on_projector,
+       s.started_at, s.ended_at, s.chat_read_only, s.chat_on_projector, s.quiz_shown_id, s.quiz_result_shown,
        d.id AS deck_id, d.slide_count, d.uploaded_at, d.public
   FROM class_sessions s
   LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL
@@ -150,7 +151,17 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
             **_chat_messages(db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None),
             "server_now": now.isoformat(),
         },
+        # 005: 교수는 모든 퀴즈와 접속 수, 학생·프로젝터는 보이는 퀴즈 하나(정답·분포 없음, C4)
+        "quiz": quiz_live(db, classroom_id, session_id, row, chat_viewer, _connected(request, classroom_id, chat_viewer)),
     }
+
+
+def _connected(request, classroom_id: int, viewer: str) -> int:
+    """교수 화면의 접속 M명(AC9): 002 presence의 따라가기 + 직접 넘겨 보기. 다른 화면에는 필요 없다."""
+    if viewer != "professor":
+        return 0
+    counts = request.app.state.presence.counts(classroom_id)
+    return counts["follow"] + counts["browse"]
 
 
 def _chat_messages(db, classroom_id, session_id, chat_viewer, now, membership_id) -> dict:

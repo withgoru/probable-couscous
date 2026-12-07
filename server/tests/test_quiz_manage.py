@@ -415,6 +415,6 @@ def test_quiz_module_imports_on_its_own():
     from pathlib import Path
 
     server = Path(__file__).resolve().parent.parent
-    for first in ("app.quizzes", "app.sessions"):
+    for first in ("app.quizzes", "app.sessions", "app.class_state"):
         done = subprocess.run([sys.executable, "-c", f"import {first}"], cwd=server, capture_output=True, text=True, check=False)
         assert done.returncode == 0, done.stderr
