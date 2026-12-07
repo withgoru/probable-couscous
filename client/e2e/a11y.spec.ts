@@ -311,8 +311,10 @@ test.describe('002 수업 화면 (AC45)', () => {
 		await prof.keyboard.press('ArrowRight');
 		await expect.poll(async () => (await room.state()).current).toEqual({ slide: 2, click: 2 });
 
-		// 오른쪽 카드의 탭(004 AC12): 채팅 탭에 닿고 →로 메시지·자료 보내기 탭을 연다
+		// 오른쪽 카드의 탭(004 AC12, 005 AC7): 채팅 탭에 닿고 →→로 퀴즈를 지나 메시지·자료 보내기 탭을 연다
 		await tabTo(prof, prof.getByRole('tab', { name: /^채팅/ }), issues);
+		await prof.keyboard.press('ArrowRight');
+		await expect(prof.getByRole('tab', { name: '퀴즈' })).toHaveAttribute('aria-selected', 'true');
 		await prof.keyboard.press('ArrowRight');
 		await expect(prof.getByRole('tab', { name: '메시지·자료 보내기' })).toHaveAttribute('aria-selected', 'true');
 		// 보내기와 거두기(AC31, AC35). 글 칸에서는 →가 넘기기가 아니다
@@ -840,8 +842,10 @@ test.describe('004 채팅 (AC33)', () => {
 		const chatTab = prof.getByRole('tab', { name: /^채팅/ });
 		await tabTo(prof, chatTab, issues);
 		await prof.keyboard.press('ArrowRight');
+		await prof.keyboard.press('ArrowRight'); // 퀴즈를 지난다(005 AC7)
 		await expect(prof.getByRole('tab', { name: '메시지·자료 보내기' })).toHaveAttribute('aria-selected', 'true');
 		expect(await prof.locator('[role="log"][aria-label="채팅"]').evaluate((el) => el.getAttribute('aria-live') === 'off' || !!el.closest('[hidden]'))).toBe(true);
+		await prof.keyboard.press('ArrowLeft');
 		await prof.keyboard.press('ArrowLeft');
 		await expect(chatTab).toHaveAttribute('aria-selected', 'true');
 
