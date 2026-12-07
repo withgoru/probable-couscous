@@ -32,6 +32,7 @@ from app.join_requests import router as join_requests_router
 from app.mail import Mailer, MailWorker, OutboxMailer
 from app.pending_auth import router as pending_auth_router
 from app.purge import PurgeJob
+from app.quizzes import router as quizzes_router
 from app.realtime import InMemoryRoomBus, RoomBus
 from app.resend import mailer_from_settings
 from app.routes_auth import router as auth_router
@@ -147,6 +148,7 @@ def create_app(
     app.include_router(classrooms_router)
     app.include_router(attendance_router)
     app.include_router(chat_router)
+    app.include_router(quizzes_router)
     app.include_router(identity_lookups_router)
     app.include_router(invites_router)
     app.include_router(join_router)
