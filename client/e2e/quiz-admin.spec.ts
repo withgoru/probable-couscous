@@ -1,7 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser } from '@playwright/test';
 import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
+
+const SHOTS_T016 = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T016/', import.meta.url));
 
 // 005 T015: 실제 서버로 관리 페이지의 퀴즈 카드에서 만들고 고치고 지운다(AC1~AC5). 스크린숏은 notes/T015에 둔다
 const SHOTS = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T015/', import.meta.url));
@@ -113,4 +115,75 @@ test('좁은 화면(390px)에서도 폼이 가로로 넘치지 않는다 (005 AC
 	for (let i = 1; i <= 5; i++) await form.getByRole('textbox', { name: `선택지 ${i}` }).fill('아주 긴 선택지 글입니다 '.repeat(4).trim());
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	await form.screenshot({ path: `${SHOTS}07-narrow-form.png` });
+});
+
+test('끝난 회차에서 마감한 퀴즈를 펼치면 실제 숫자 결과가 보인다 (005 AC12, AC15, AC25)', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const kim = student('quizres', '김하늘', '20245678');
+	const room = await classroomWith([kim], `퀴즈 결과 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '4주차' } })).json();
+	const base = `/api/classrooms/${room.id}/sessions/${session.id}/quizzes`;
+	const choice = (
+		await (await room.api.post(base, { data: { kind: 'choice', prompt: 'HTTP에서 안전한 메서드는?', choices: ['GET', 'POST'], correct: 0 } })).json()
+	).quiz;
+	const short = (await (await room.api.post(base, { data: { kind: 'short', prompt: '우리나라의 수도는?' } })).json()).quiz;
+	const unanswered = (
+		await (await room.api.post(base, { data: { kind: 'choice', prompt: '아무도 답하지 않은 문제', choices: ['예', '아니오'], correct: 1 } })).json()
+	).quiz;
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id);
+
+	// 학생이 입장해 두 퀴즈에 답한다(학생 경로)
+	const pupil = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+	await requestCode(pupil, room.token, kim.email);
+	await typeCode(pupil, await lastCode(kim.email));
+	await pupil.getByRole('button', { name: '확인하고 입장' }).click();
+	const answer = async (quizId: number, data: Record<string, unknown>) => {
+		expect((await room.api.post(`${base}/${quizId}/open`)).status()).toBe(200);
+		// 학생 화면 안에서 보낸다(서버는 같은 출처의 요청만 받는다)
+		const url = `/api/class/${room.id}/sessions/${session.id}/quizzes/${quizId}/answers`;
+		const body = { ...data, client_key: `k-${quizId}-${Date.now()}` };
+		const status = await pupil.evaluate(
+			async ([u, b]) => (await fetch(u as string, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).status,
+			[url, body] as const
+		);
+		expect(status).toBe(201);
+		expect((await room.api.post(`${base}/${quizId}/close`)).status()).toBe(200);
+	};
+	const choiceId = choice.choices[0].id;
+	await answer(choice.id, { choice_id: choiceId });
+	await answer(short.id, { text: '  서울 ' });
+	expect((await room.api.post(`${base}/${unanswered.id}/open`)).status()).toBe(200);
+	expect((await room.api.post(`${base}/${unanswered.id}/close`)).status()).toBe(200);
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/end`)).status()).toBe(200);
+
+	const page = await adminPage(browser, room.id);
+	const card = page.locator('section', { has: page.getByRole('heading', { name: '퀴즈', exact: true }) });
+	const items = card.getByRole('list', { name: '퀴즈 목록' }).locator(':scope > li');
+	await expect(items).toHaveCount(3);
+	await expect(card.getByRole('button', { name: '퀴즈 만들기' })).toHaveCount(0);
+
+	await items.nth(0).getByRole('button', { name: '결과 펼치기' }).click();
+	const bars = items.nth(0).getByRole('list', { name: '선택지별 결과' });
+	await expect(bars).toContainText('1명 · 100%');
+	await expect(bars).toContainText('정답');
+	await expect(items.nth(0)).toContainText('응답 1명');
+	await expect(items.nth(0)).toContainText('정답률 100%');
+	await items.nth(1).getByRole('button', { name: '결과 펼치기' }).click();
+	// 앞뒤 공백은 정리되어 묶인다(AC15)
+	await expect(items.nth(1).getByRole('list', { name: '들어온 답' }).getByRole('listitem')).toHaveText([/^\s*서울\s*1명\s*$/]);
+	await items.nth(2).getByRole('button', { name: '결과 펼치기' }).click();
+	await expect(items.nth(2)).toContainText('응답이 없습니다.');
+	await expect(items.nth(0).getByRole('button', { name: '결과 접기' })).toHaveAttribute('aria-expanded', 'true');
+	// 결과에는 학생을 알아볼 것이 없다(AC14)
+	await expect(card).not.toContainText(kim.name);
+	await expect(card).not.toContainText(kim.no);
+	await expectNoAxeViolations(page);
+	await card.scrollIntoViewIfNeeded();
+	await card.screenshot({ path: `${SHOTS_T016}01-results-expanded.png` });
+
+	// 좁은 화면(390px)에서도 펼친 결과가 가로로 넘치지 않는다
+	await page.setViewportSize({ width: 390, height: 844 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+	await items.nth(0).screenshot({ path: `${SHOTS_T016}02-narrow-expanded.png` });
 });

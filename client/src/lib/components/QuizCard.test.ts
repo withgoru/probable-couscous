@@ -151,7 +151,9 @@ describe('고치기·지우기(AC4, AC5)', () => {
 		api.fetchQuizzes.mockResolvedValue([quiz(1, 'closed'), quiz(2, 'open'), quiz(3, 'ready')]);
 		setup('live');
 		await waitFor(() => expect(items()).toHaveLength(3));
-		for (const li of items().slice(0, 2)) expect(within(li).queryAllByRole('button')).toHaveLength(0);
+		// 마감됨은 결과 펼치기만(T016), 열림은 버튼이 없다
+		expect(within(items()[0]).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['결과 펼치기']);
+		expect(within(items()[1]).queryAllByRole('button')).toHaveLength(0);
 		expect(within(items()[2]).getByRole('button', { name: '고치기' })).toBeTruthy();
 		expect(within(items()[2]).getByRole('button', { name: '지우기' })).toBeTruthy();
 	});
@@ -341,5 +343,58 @@ describe('포커스(C14)', () => {
 		await fireEvent.click(within(items()[1]).getByRole('button', { name: '지우기' }));
 		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
 		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '퀴즈' })));
+	});
+});
+
+describe('마감한 퀴즈 결과 펼치기(AC25, T016)', () => {
+	const RESULT = { total: 2, choices: [{ choice_id: 10, count: 2, percent: 100 }], correct_percent: 100 };
+
+	it('마감한 퀴즈에만 펼치기가 있고, 펼치면 문제 전체와 실제 숫자 결과가 보인다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'closed', { result: RESULT }), quiz(2, 'open'), quiz(3, 'ready')]);
+		setup('live');
+		await waitFor(() => expect(items()).toHaveLength(3));
+		expect(within(items()[1]).queryByRole('button', { name: '결과 펼치기' })).toBeNull();
+		expect(within(items()[2]).queryByRole('button', { name: '결과 펼치기' })).toBeNull();
+		const toggle = within(items()[0]).getByRole('button', { name: '결과 펼치기' });
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(within(items()[0]).queryByRole('list', { name: '선택지별 결과' })).toBeNull();
+		expect(toggle.hasAttribute('aria-controls')).toBe(false); // 접혀 있으면 가리킬 칸이 없다
+		await fireEvent.click(toggle);
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
+		expect(toggle.textContent?.trim()).toBe('결과 접기');
+		const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+		expect(within(panel).getByRole('list', { name: '선택지별 결과' }).textContent).toContain('2명 · 100%');
+		expect(items()[0].textContent?.match(/문제 1/g)).toHaveLength(1); // 문제 글은 한 번만(머리 줄이 전체를 보인다)
+		await fireEvent.click(toggle);
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(toggle.textContent?.trim()).toBe('결과 펼치기');
+		expect(within(items()[0]).queryByRole('list', { name: '선택지별 결과' })).toBeNull();
+	});
+
+	it('끝난 회차와 보관된 강좌에서도 펼칠 수 있다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'closed', { result: RESULT })]);
+		setup('ended', true);
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '결과 펼치기' }));
+		expect(within(items()[0]).getByRole('list', { name: '선택지별 결과' })).toBeTruthy();
+	});
+
+	it('끝난 회차의 준비됨 퀴즈에는 고치기·열기가 없고 지우기만 있다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		setup('ended');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(within(items()[0]).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['지우기']);
+	});
+
+	it('퀴즈마다 따로 펼치고 접는다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'closed', { result: RESULT }), quiz(2, 'closed', { result: RESULT })]);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(2));
+		const [a, b] = items().map((li) => within(li).getByRole('button', { name: '결과 펼치기' }));
+		await fireEvent.click(a);
+		await fireEvent.click(b);
+		await fireEvent.click(a);
+		expect([a, b].map((x) => x.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+		expect(within(items()[1]).getByRole('list', { name: '선택지별 결과' })).toBeTruthy();
 	});
 });

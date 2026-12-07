@@ -5,6 +5,7 @@
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import QuizForm from '#lib/components/QuizForm.svelte';
+	import QuizResult from '#lib/components/QuizResult.svelte';
 	import QuizStateBadge from '#lib/components/QuizStateBadge.svelte';
 	import type { Quiz } from '#lib/quiz.js';
 
@@ -32,6 +33,9 @@
 	// 열린 폼: 'new'(만들기) 또는 고치는 퀴즈 번호
 	let editing = $state<'new' | number | null>(null);
 	let deleting = $state<Quiz | null>(null);
+	// 결과를 펼친 마감 퀴즈들(AC25). 끝난 회차·보관된 강좌에서도 된다
+	let expanded = $state<number[]>([]);
+	const toggle = (id: number) => (expanded = expanded.includes(id) ? expanded.filter((x) => x !== id) : [...expanded, id]);
 	// 폼을 닫거나 지운 뒤 남길 안내(그 사이 다른 탭에서 열리거나 지워진 퀴즈, 끝난 회차)
 	let notice = $state<string | null>(null);
 	let createButton = $state<HTMLButtonElement | null>(null);
@@ -155,13 +159,25 @@
 							{:else}
 								<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 									<div class="flex min-w-0 flex-1 flex-col gap-1">
-										<!-- 문제 앞부분: 화면에는 한 줄로 자르고 읽는 도구에는 전체 글이 간다 -->
-										<p class="truncate font-medium">{quiz.prompt}</p>
+										<!-- 문제 앞부분: 화면에는 한 줄로 자르고 읽는 도구에는 전체 글이 간다. 결과를 펼치면 전체 글을 보인다 -->
+										<p class="font-medium {expanded.includes(quiz.id) ? 'break-words whitespace-pre-wrap' : 'truncate'}">{quiz.prompt}</p>
 										<div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 											<span>{KIND[quiz.kind]}</span>
 											<QuizStateBadge state={quiz.state} />
 										</div>
 									</div>
+									{#if quiz.state === 'closed'}
+										<button
+											type="button"
+											class="btn btn-outline flex-none"
+											aria-expanded={expanded.includes(quiz.id)}
+											aria-controls={expanded.includes(quiz.id) ? `quiz-result-${quiz.id}` : undefined}
+											onclick={() => toggle(quiz.id)}
+										>
+											<!-- 글은 상태를 따른다(사용자 결정, T016) -->
+											{#if expanded.includes(quiz.id)}<Icon name="nav-arrow-up" />결과 접기{:else}<Icon name="nav-arrow-down" />결과 펼치기{/if}
+										</button>
+									{/if}
 									{#if canEdit(quiz) || canDelete(quiz)}
 										<div class="flex flex-none gap-2">
 											{#if canEdit(quiz)}
@@ -177,6 +193,12 @@
 										</div>
 									{/if}
 								</div>
+								{#if quiz.state === 'closed' && expanded.includes(quiz.id)}
+									<!-- 펼친 결과: 실제 숫자(AC12, AC15). 막대 바탕(muted)이 보이게 칸은 카드 바탕에 테두리 -->
+									<div id="quiz-result-{quiz.id}" class="rounded-lg border border-border bg-card p-4">
+										<QuizResult {quiz} />
+									</div>
+								{/if}
 							{/if}
 						</li>
 					{/each}
