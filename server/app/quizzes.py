@@ -501,6 +501,32 @@ def close_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request
     return now_showing
 
 
+# --- 수업 종료(T012, AC11) ---------------------------------------------------------------------------
+
+
+def end_session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: int, github_id: int, now) -> None:
+    """수업을 끝내는 트랜잭션 안에서 부른다(002 `end_session`, 003 출석 닫기와 같은 자리).
+
+    열린 퀴즈를 `closed_by='session_end'`로 마감하고 기록하며, 보이는 카드를 비운다(결과는 보이지 않는다).
+    회차 `version`은 종료가 이미 올린다. 알림은 종료의 `session.updated` 하나다.
+    """
+    open_id = _other_open_quiz(db, classroom_id, session_id)
+    if open_id is not None:
+        db.execute(
+            "UPDATE quizzes SET closed_at = ?, closed_by = 'session_end' WHERE id = ? AND classroom_id = ? "
+            "AND closed_at IS NULL",
+            (now.isoformat(), open_id, classroom_id),
+        )
+        record_event(
+            db, classroom_id, "quiz_closed", "professor", github_id, None,
+            {"session_id": session_id, "quiz_id": open_id, "by": "session_end"}, now,
+        )
+    db.execute(
+        "UPDATE class_sessions SET quiz_shown_id = NULL, quiz_result_shown = 0 WHERE id = ? AND classroom_id = ?",
+        (session_id, classroom_id),
+    )
+
+
 # --- 수업 화면: 결과 보이기·내리기(T011, AC13, AC19, AC22, AC24) ------------------------------------------
 #
 # 보이는 퀴즈는 회차의 열 하나다. 결과 보이기는 (그 퀴즈, 1), 내리기는 (NULL, 0)이라 앞의 카드는 저절로 내려간다.

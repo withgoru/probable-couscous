@@ -22,9 +22,10 @@ def quiz_source(world):
     set_state(world, closed["id"], opened=True)
     answer_rows(world, cid, first, closed["id"], [closed["choices"][1]["id"]])
     set_state(world, closed["id"], closed=True)
+    act(prof, cid, first, "end")
+    # 종료는 보이는 카드를 비운다(T012). 끝난 뒤 결과를 보인 회차로 둔다(T011 사용자 결정)
     with world.db() as db:
         db.execute("UPDATE class_sessions SET quiz_shown_id = ?, quiz_result_shown = 1 WHERE id = ?", (closed["id"], first))
-    act(prof, cid, first, "end")
     five = made(create(prof, cid, second, {**CHOICE, "choices": ["가", "나", "다", "라", "마"], "correct": 4}))
     return prof, cid, (first, second, third), (closed, short, five)
 
@@ -104,6 +105,7 @@ def test_copies_are_new_rows_in_the_new_classroom(world):
 def test_answers_and_the_shown_quiz_are_not_copied(world):
     prof, cid, _, _ = quiz_source(world)
     new = clone(prof, cid).json()["id"]
+    assert new_sessions(world, cid)[0]["quiz_shown_id"] is not None  # 원본은 보이는 중이다
     assert all((s["quiz_shown_id"], s["quiz_result_shown"]) == (None, 0) for s in new_sessions(world, new))
     with world.db() as db:
         assert db.execute("SELECT COUNT(*) FROM quiz_answers WHERE classroom_id = ?", (new,)).fetchone()[0] == 0

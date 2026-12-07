@@ -11,6 +11,9 @@
 종료는 열린 출석을 닫는다. 발행은 `session.updated` 하나다. 화면은 이것을 받으면 `live`를 통째로 다시 받고,
 거기에 출석 창이 들어 있다(notes/T005.md).
 
+퀴즈(005): 종료는 같은 트랜잭션에서 열린 퀴즈를 `closed_by='session_end'`로 마감하고 보이는 카드를 비운다(AC11).
+발행은 그대로 `session.updated` 하나다(화면이 다시 받는 `live`에 퀴즈가 들어 있다, 005 notes/T012.md).
+
 시작·이어서 하기는 `session.present`(보관된 강좌 거절, AC11)다. 종료는 `session.manage`다. 수업 중에 강좌를
 보관해도 그 수업을 끝낼 수 있어야 진행 중으로 묶여 남지 않는다(notes/T007.md).
 """
@@ -21,7 +24,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app import attendance_state
+from app import attendance_state, quizzes
 from app.authz import Action, Granted, guard
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
@@ -158,6 +161,8 @@ def end_session(session_id: int, granted: ManageGuard, db: Db, request: Request)
         )
         # 수업이 끝나면 출석도 닫는다(003). 이어서 하기로 다시 열어도 저절로 열리지 않는다(AC7)
         attendance_state.close_window(db, granted.resource.id, session_id, "session_end", granted.actor.github_id, now)
+        # 열린 퀴즈도 그때 마감하고 카드를 내린다(005 AC11). 이어서 하기로 다시 열어도 마감한 퀴즈는 그대로다
+        quizzes.end_session_quizzes(db, granted.resource.id, session_id, granted.actor.github_id, now)
         return True
 
     return _change(request, db, granted, session_id, "session_ended", apply)

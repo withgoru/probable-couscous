@@ -38,9 +38,10 @@ def quizzed_classroom(world, name="웹 프로그래밍", owner="kim"):
         set_state(world, quiz["id"], opened=True)  # 회차에서 한 번에 하나만 열린다
         answer_rows(world, cid, sid, quiz["id"], picks)
         set_state(world, quiz["id"], closed=True)
+    assert act(prof, cid, sid, "end").status_code == 200
+    # 종료는 보이는 카드를 비운다(T012). 끝난 뒤 결과를 보인 회차다(T011 사용자 결정)
     with world.db() as db:
         db.execute("UPDATE class_sessions SET quiz_shown_id = ?, quiz_result_shown = 1 WHERE id = ?", (choice["id"], sid))
-    assert act(prof, cid, sid, "end").status_code == 200
     return prof, cid, sid
 
 
