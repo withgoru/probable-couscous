@@ -257,6 +257,10 @@ def test_c6_the_purge_is_recorded_as_a_system_event_with_counts_and_no_personal_
         "identity_lookups": 0,
         "chat_moderation": 0,
         "chat_messages": 0,
+        # 005 퀴즈 표(T007). 이 강좌는 퀴즈가 없어 0이다. 퀴즈가 있는 강좌는 test_quiz_purge.py가 본다
+        "quiz_answers": 0,
+        "quiz_choices": 0,
+        "quizzes": 0,
     }
     assert "@" not in e["payload"]
 
