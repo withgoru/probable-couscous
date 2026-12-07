@@ -14,6 +14,7 @@
 import { fetchOlderChat } from './api';
 import { hideMessage, mergeOlder, putInWindow, windowed, type ChatMessage, type LiveChat } from './chat';
 import type { Position } from './deckBridge';
+import { isProfessorQuiz, type LiveQuiz, type MyAnswer, type Quiz, type QuizResult, type ShownQuiz } from './quiz';
 
 export type Role = 'professor' | 'projector' | 'student';
 export type LiveItem = {
@@ -40,6 +41,8 @@ export type LiveState = {
 	attendance?: LiveAttendance;
 	/** 004 채팅: 모드와 글 목록. 보는 사람마다 다르다(`chat.ts`). */
 	chat?: LiveChat;
+	/** 005 퀴즈. 교수는 모든 퀴즈와 실제 숫자, 학생·프로젝터는 보이는 퀴즈 하나(`quiz.ts`). */
+	quiz?: LiveQuiz;
 };
 /** 화면에 보이는 마지막 출석 창(003). 한 번도 열지 않았으면 null. */
 export type AttendanceWindow = { open: boolean; opened_at: string; closes_at: string; closed_at: string | null };
@@ -91,6 +94,8 @@ class LocalPut {
 }
 
 export const RETRY_DELAYS = [1_000, 2_000, 5_000, 10_000];
+/** 005 내 답을 모르는 마감 퀴즈가 보였을 때 다시 받기를 학생마다 흩는 폭(ms). 한꺼번에 몰리지 않게 한다. */
+export const MINE_JITTER_MS = 600;
 /** 이전 글 더 보기의 결과. none: 더 볼 글이 없음, stale: 그사이 다시 받아 응답을 버림. */
 export type OlderResult = 'loaded' | 'stale' | 'none';
 export const GOODBYE_CODE = 4403;
@@ -167,6 +172,13 @@ export function connectClass(classroomId: number, options: Options) {
 	let older: Promise<OlderResult> | null = null;
 	// 이전 글을 불러오는 동안 온 채팅 알림. 붙인 뒤 다시 적용해 그 사이의 숨김·복원을 붙인 글에도 반영한다
 	let olderEvents: Incoming[] | null = null;
+	// 005 교수 퀴즈 목록(`quiz.list`)의 마지막 seq. 목록에는 version이 없어 seq로 늦게 온 앞의 목록을 버린다.
+	// seq는 서버의 기록 번호라 커밋 순서대로 늘기만 한다. 다시 받아도 되돌리지 않는다(되돌리면 다시 받는 동안 쌓인 낡은 목록이 받은 목록을 덮는다)
+	let quizSeq = 0;
+	// 005 학생의 퀴즈별 내 최종 답. 카드가 바뀌어도 지우지 않는다. 내린 퀴즈의 결과를 다시 보일 때
+	// 학생 모두가 다시 받지 않게 한다(T014 리뷰: 결과 보이기 한 번에 수업 인원만큼의 요청)
+	const mineByQuiz = new Map<number, MyAnswer | null>();
+	let mineTimer: ReturnType<typeof setTimeout> | null = null;
 	let mode: 'follow' | 'browse' = 'follow';
 	let nextReq = 0;
 	const pending = new Map<string, { resolve: (v: number) => void; reject: (f: GotoFailure) => void }>();
@@ -210,6 +222,7 @@ export function connectClass(classroomId: number, options: Options) {
 				if (stopped) return;
 				loadFailures = 0;
 				generation += 1;
+				rememberMine(state);
 				update({ liveSessionId, state, loadError: null, loaded: true });
 				const events = queued;
 				queued = [];
@@ -349,7 +362,93 @@ export function connectClass(classroomId: number, options: Options) {
 		setState({ ...state, chat: putInWindow(state.chat, item, role) });
 	}
 
+	/**
+	 * 005 version 없는 퀴즈 알림. 지금 보는 회차의 것만 쓴다.
+	 * - `quiz.list`(교수): 목록 통째로. 마지막으로 받은 seq보다 작거나 같으면 버린다(T005 노트).
+	 * - `quiz.tally`(교수): 그 퀴즈의 실제 숫자(T010).
+	 * - `quiz.count`(프로젝터): 보이는 퀴즈의 응답 인원. 다른 퀴즈의 늦게 온 수는 버린다(T010 넘길 것).
+	 *   교수 연결도 이 알림을 받지만 교수는 `quiz.tally`를 쓴다.
+	 */
+	function applyQuizNotice(event: Incoming) {
+		const state = snapshot.state;
+		if (!state || event.session_id !== state.session.id) return;
+		const quiz = state.quiz;
+		if (event.type === 'quiz.count') {
+			if (role !== 'projector' || !quiz || isProfessorQuiz(quiz)) return;
+			const shown = quiz.shown;
+			if (!shown || shown.id !== event.quiz_id || typeof event.n !== 'number') return;
+			return setState({ ...state, quiz: { shown: { ...shown, count: event.n } } });
+		}
+		if (role !== 'professor') return;
+		if (!quiz || !isProfessorQuiz(quiz)) return reload();
+		if (event.type === 'quiz.list') {
+			const quizzes = event.quizzes as Quiz[] | undefined;
+			if (typeof event.seq !== 'number' || !Array.isArray(quizzes)) return reload();
+			if (event.seq <= quizSeq) return;
+			quizSeq = event.seq;
+			return setState({ ...state, quiz: { ...quiz, quizzes: structuredClone(quizzes) } });
+		}
+		const tally = event.tally as QuizResult | undefined;
+		if (!tally || typeof tally !== 'object') return reload();
+		// 모르는 퀴즈의 수는 `quiz.list`를 놓쳤다는 뜻이다(교수 연결은 하나라 다시 받아도 싸다, T014 리뷰)
+		if (!quiz.quizzes.some((q) => q.id === event.quiz_id)) return reload();
+		const quizzes = quiz.quizzes.map((q) => (q.id === event.quiz_id ? { ...q, result: structuredClone(tally) } : q));
+		setState({ ...state, quiz: { ...quiz, quizzes } });
+	}
+
+	/**
+	 * 005 `quiz.shown`(열기·마감·결과 보이기·내리기). 회차 version을 올린 값이라 낡은 것은 이미 버렸다.
+	 * 알림은 모두가 받는 한 가지 모양이라 학생의 내 답(`mine`)과 프로젝터의 응답 인원(`count`)이 없다.
+	 * - 교수: 보이는 퀴즈 번호와 결과 보임만 바꾼다. 목록 상태는 함께 오는 `quiz.list`가 바꾼다.
+	 * - 학생: 내 답은 퀴즈별로 기억한 값을 쓴다. 새로 연 퀴즈는 답이 없다. 기억에 없는 마감 퀴즈면 `mine`을 비워
+	 *   (확인 중) 먼저 그리고, 조금 늦춰 다시 받는다.
+	 * - 프로젝터: 같은 퀴즈면 응답 인원을 지킨다. 새로 연 퀴즈는 0명. 다른 마감 퀴즈는 뒤따르는 `quiz.count`까지 null.
+	 */
+	function rememberMine(state: LiveState | null) {
+		const quiz = state?.quiz;
+		if (role !== 'student' || !quiz || isProfessorQuiz(quiz) || !quiz.shown) return;
+		if (quiz.shown.mine !== undefined) mineByQuiz.set(quiz.shown.id, structuredClone(quiz.shown.mine));
+	}
+
+	/** 내 답을 모르는 마감 퀴즈(늦게 들어온 학생). 막대와 정답을 먼저 그리고, 학생마다 조금씩 늦춰 다시 받는다. */
+	function reloadForMine() {
+		if (mineTimer) return;
+		mineTimer = setTimeout(() => {
+			mineTimer = null;
+			reload();
+		}, Math.floor(Math.random() * MINE_JITTER_MS));
+	}
+
+	function applyQuizShown(state: LiveState, session: LiveState['session'], event: Incoming) {
+		const quiz = state.quiz;
+		const incoming = event.shown as ShownQuiz | null | undefined;
+		if (!quiz || (incoming !== null && (!incoming || typeof incoming.id !== 'number'))) return reload();
+		if (role === 'professor') {
+			if (!isProfessorQuiz(quiz)) return reload();
+			const shown = incoming ? { id: incoming.id, result_shown: incoming.result_shown === true } : null;
+			return setState({ ...state, session, quiz: { ...quiz, shown } });
+		}
+		if (isProfessorQuiz(quiz)) return reload();
+		const before = quiz.shown;
+		const next: ShownQuiz | null = incoming ? structuredClone(incoming) : null;
+		if (next) {
+			const same = before?.id === next.id;
+			if (role === 'student') {
+				if (same && before?.mine !== undefined) next.mine = before.mine;
+				else if (mineByQuiz.has(next.id)) next.mine = structuredClone(mineByQuiz.get(next.id));
+				else if (next.state === 'open') next.mine = null;
+				else reloadForMine();
+				if (next.mine !== undefined) mineByQuiz.set(next.id, structuredClone(next.mine));
+			} else {
+				next.count = same ? (before?.count ?? null) : next.state === 'open' ? 0 : null;
+			}
+		}
+		setState({ ...state, session, quiz: { shown: next } });
+	}
+
 	function apply(event: Incoming) {
+		if (event.type === 'quiz.list' || event.type === 'quiz.tally' || event.type === 'quiz.count')
+			return applyQuizNotice(event);
 		if (event.type === 'attendance.tally') return applyTally(event);
 		if (event.type === 'attendance.mine') return applyMine(event);
 		if (event.type === 'chat.created' || event.type === 'chat.message' || event.type === 'chat.hidden')
@@ -361,12 +460,14 @@ export function connectClass(classroomId: number, options: Options) {
 			event.type === 'item.created' ||
 			event.type === 'item.retracted' ||
 			event.type === 'attendance.updated' ||
-			event.type === 'chat.settings';
+			event.type === 'chat.settings' ||
+			event.type === 'quiz.shown';
 		if (!sessionEvent || !state || event.session_id !== state.session.id) return;
 		const version = event.version;
 		if (typeof version !== 'number' || version <= state.session.version) return;
 		if (version > state.session.version + 1) return reload(); // 놓친 것이 있다
 		const session = { ...state.session, version };
+		if (event.type === 'quiz.shown') return applyQuizShown(state, session, event);
 		if (event.type === 'position') {
 			if (!isPosition(event.current)) return;
 			setState({ ...state, session, current: { ...event.current } });
@@ -419,8 +520,14 @@ export function connectClass(classroomId: number, options: Options) {
 			case 'session.updated':
 				return reload();
 			case 'presence':
-				if (typeof event.follow === 'number' && typeof event.browse === 'number')
-					update({ presence: { follow: event.follow, browse: event.browse } });
+				if (typeof event.follow === 'number' && typeof event.browse === 'number') {
+					const presence = { follow: event.follow, browse: event.browse };
+					const state = snapshot.state;
+					// 교수 화면의 접속 M명(005 AC9)은 live를 받은 뒤에도 학생이 들고 나는 대로 바뀐다(T014 리뷰)
+					if (state?.quiz && isProfessorQuiz(state.quiz))
+						update({ presence, state: { ...state, quiz: { ...state.quiz, connected: presence.follow + presence.browse } } });
+					else update({ presence });
+				}
 				return;
 			case 'goodbye':
 				update({ goodbye: { reason: String(event.reason), message: String(event.message) }, status: 'gone' });
@@ -561,12 +668,24 @@ export function connectClass(classroomId: number, options: Options) {
 			if (!older) older = fetchOlder(beforeMerge).finally(() => (older = null));
 			return older;
 		},
+		/**
+		 * 학생의 답 응답으로 받은 내 최종 답(005 T020이 부른다). 그 퀴즈가 보이고 있으면 화면에도 넣는다.
+		 * 알림에는 내 답이 없어서, 이것을 부르지 않으면 같은 퀴즈의 결과를 다시 보일 때 답이 없는 것으로 보인다.
+		 */
+		setMine(quizId: number, mine: MyAnswer | null) {
+			mineByQuiz.set(quizId, structuredClone(mine));
+			const state = snapshot.state;
+			const quiz = state?.quiz;
+			if (!state || !quiz || isProfessorQuiz(quiz) || quiz.shown?.id !== quizId) return;
+			setState({ ...state, quiz: { shown: { ...quiz.shown, mine: structuredClone(mine) } } });
+		},
 		reload,
 		stop() {
 			stopped = true;
 			doc.removeEventListener('visibilitychange', onVisible);
 			if (timer) clearTimeout(timer);
 			if (reloadTimer) clearTimeout(reloadTimer);
+			if (mineTimer) clearTimeout(mineTimer);
 			failPending();
 			const s = socket;
 			socket = null;

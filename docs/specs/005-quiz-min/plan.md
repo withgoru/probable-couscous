@@ -73,10 +73,10 @@ updated: 2026-12-05
   - 결과 보이기: 마감한 퀴즈만. 내리기: 보이는 퀴즈가 그 퀴즈일 때만 비운다.
 - HTTP, 학생: `POST /class/{id}/sessions/{s}/quizzes/{q}/answers {choice_id | text, client_key}` → 201 `{mine}`. 422 빈 답·길이(AC17 문구), 409 마감(오류 표 문구), 409 열리지 않음. `choice_id`가 그 퀴즈의 선택지가 아니면 422.
 - `live`의 `quiz`(보는 사람마다 다르다):
-  - 교수: `{quizzes: [모든 퀴즈, 정답, 열린·마감 퀴즈의 실제 숫자], shown: {id, result}, connected}`. `connected`는 002 `presence`의 따라가기+직접 넘겨 보기 수다(AC9의 접속 M명).
-  - 학생·프로젝터: `{shown: null | {id, kind, prompt, choices: [{id, label}], state: open|closed, count?, result?}}`. 정답(`is_correct`)과 분포는 `result`가 있을 때만, `protect`를 거친 값으로 들어간다. `count`(응답 인원)는 프로젝터에만. 학생에게는 `mine`(내 최종 답, 없으면 null)이 더해진다.
+  - 교수: `{quizzes: [모든 퀴즈, 정답, 열린·마감 퀴즈의 실제 숫자], shown: null | {id, result_shown}, connected}`. `connected`는 002 `presence`의 따라가기+직접 넘겨 보기 수다(AC9의 접속 M명).
+  - 학생·프로젝터: `{shown: null | {id, kind, prompt, choices: [{id, label}], state: open|closed, result_shown, count?, result?}}`. 정답(`is_correct`)과 분포는 `result`가 있을 때만, `protect`를 거친 값으로 들어간다. `count`(응답 인원)는 프로젝터에만. 학생에게는 `mine`(내 최종 답, 없으면 null)이 더해진다.
 - WebSocket(002 `/ws/class/{강좌}`), 서버 → 화면. 모든 발행은 DB 기록 뒤(C13).
-  - `quiz.list{quizzes}`: 교수 화면만(`PROFESSOR_ONLY`). 관리 페이지에서 만들기·고치기·지우기를 하면(AC4).
+  - `quiz.list{seq, quizzes}`: 교수 화면만(`PROFESSOR_ONLY`). 관리 페이지에서 만들기·고치기·지우기를 하면(AC4).
   - `quiz.shown{shown, version}`: 모두. 열기·마감·결과 보이기·내리기마다. 학생·프로젝터용 내용은 위 `live`와 같은 규칙으로 만든다(정답·분포는 결과를 보일 때만). 교수 화면은 이 알림으로 `shown`을 맞추고 퀴즈 목록의 상태를 바꾼다.
   - `quiz.tally{quiz_id, tally}`: 교수 화면만, 실제 숫자. `quiz.count{quiz_id, n}`: `SCREENS_ONLY`(프로젝터가 쓴다). 둘 다 200ms로 묶는다.
 - 화면:

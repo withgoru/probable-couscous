@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from './chat';
-import { classSocketUrl, connectClass, RETRY_DELAYS, type ClassSnapshot, type LiveState } from './classLive';
+import { classSocketUrl, connectClass, MINE_JITTER_MS, RETRY_DELAYS, type ClassSnapshot, type LiveState } from './classLive';
 
 /** 브라우저 WebSocket을 흉내 낸다. 테스트가 서버 쪽 동작(메시지, 닫힘)을 직접 일으킨다. */
 class FakeSocket {
@@ -1237,5 +1237,285 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		live.stop();
 		remote.answer({ messages: [msg(40)], has_more: false });
 		await expect(loading).resolves.toBe('stale');
+	});
+});
+
+// --- 005 퀴즈(T014) -------------------------------------------------------------------------------
+
+describe('퀴즈 (005 T014)', () => {
+	const CHOICES = [
+		{ id: 11, label: 'GET' },
+		{ id: 12, label: 'POST' }
+	];
+	const open = (id = 1) => ({ id, kind: 'choice', prompt: '안전한 메서드는?', choices: CHOICES, state: 'open', result_shown: false });
+	const studentLive = (shown: unknown) => ({ ...structuredClone(LIVE), quiz: { shown } }) as LiveState;
+	const QUIZZES = [
+		{ id: 1, kind: 'choice', prompt: '안전한 메서드는?', state: 'open', choices: [], result: { total: 0, choices: [], correct_percent: null } },
+		{ id: 2, kind: 'short', prompt: '수도는?', state: 'ready', choices: [], result: null }
+	];
+	const profLive = () =>
+		({ ...structuredClone(LIVE), quiz: { quizzes: structuredClone(QUIZZES), shown: { id: 1, result_shown: false }, connected: 3 } }) as LiveState;
+
+	it('live의 quiz를 그대로 받고, 다시 받으면 통째로 바뀐다', async () => {
+		const { server, now, live } = setup({ server: { live: studentLive({ ...open(), mine: null }) } });
+		await ready();
+		expect(now().state!.quiz).toEqual({ shown: { ...open(), mine: null } });
+		server.live = studentLive(null);
+		live.reload();
+		await vi.runAllTimersAsync();
+		expect(now().state!.quiz).toEqual({ shown: null });
+	});
+
+	it('quiz.shown은 바로 다음 version만 적용하고, 낡은 것은 버리고, 건너뛰면 다시 받는다', async () => {
+		const { now, fetchFn } = setup({ server: { live: studentLive(null) } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: open() });
+		expect(now().state!.quiz!.shown).toEqual({ ...open(), mine: null });
+		expect(now().state!.session.version).toBe(4);
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 19, version: 4, shown: null }); // 낡은 것
+		expect(now().state!.quiz!.shown).not.toBeNull();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 22, version: 6, shown: null }); // 하나를 놓쳤다
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('다른 회차의 퀴즈 알림은 버린다(끝난 회차에서 결과 보이기, T011 넘길 것)', async () => {
+		const { now } = setup({ server: { live: studentLive(null) } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 6, seq: 20, version: 4, shown: open() });
+		expect(now().state!.quiz!.shown).toBeNull();
+		expect(now().state!.session.version).toBe(3);
+	});
+
+	it('학생: 같은 퀴즈면 내 답을 지키고, 새로 연 퀴즈는 답이 없고, 기억에 없는 마감 퀴즈면 다시 받는다', async () => {
+		const mine = { choice_id: 12, text: null };
+		const { now, fetchFn } = setup({ server: { live: studentLive({ ...open(), mine }) } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: { ...open(), state: 'closed' } });
+		expect(now().state!.quiz!.shown).toMatchObject({ state: 'closed', mine });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: open(2) });
+		expect(now().state!.quiz!.shown).toMatchObject({ id: 2, mine: null });
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 22, version: 6, shown: { ...open(3), state: 'closed', result_shown: true } });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls); // 기억에 없는 퀴즈 3
+	});
+
+	it('프로젝터: 같은 퀴즈면 응답 인원을 지키고, 새로 연 퀴즈는 0명, quiz.count는 보이는 퀴즈일 때만', async () => {
+		const live = { ...structuredClone(LIVE), quiz: { shown: { ...open(), count: 4 } } } as LiveState;
+		const { now } = setup({ role: 'projector', server: { live } });
+		await ready();
+		last().push({ type: 'quiz.count', session_id: 5, quiz_id: 1, n: 7 });
+		expect(now().state!.quiz!.shown).toMatchObject({ count: 7 });
+		last().push({ type: 'quiz.count', session_id: 5, quiz_id: 9, n: 30 }); // 늦게 온 다른 퀴즈의 수
+		last().push({ type: 'quiz.count', session_id: 6, quiz_id: 1, n: 30 }); // 다른 회차
+		expect(now().state!.quiz!.shown).toMatchObject({ count: 7 });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: { ...open(), state: 'closed' } });
+		expect(now().state!.quiz!.shown).toMatchObject({ state: 'closed', count: 7 });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: open(2) });
+		expect(now().state!.quiz!.shown).toMatchObject({ id: 2, count: 0 });
+	});
+
+	it('프로젝터: 앞의 카드와 다른 마감 퀴즈의 결과는 뒤따르는 quiz.count로 인원을 안다', async () => {
+		const live = { ...structuredClone(LIVE), quiz: { shown: null } } as LiveState;
+		const { now } = setup({ role: 'projector', server: { live } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: { ...open(), state: 'closed', result_shown: true } });
+		expect(now().state!.quiz!.shown).toMatchObject({ id: 1, count: null });
+		last().push({ type: 'quiz.count', session_id: 5, quiz_id: 1, n: 12 });
+		expect(now().state!.quiz!.shown).toMatchObject({ count: 12 });
+	});
+
+	it('교수: quiz.shown은 보이는 퀴즈 번호와 결과 보임만 바꾼다', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: { ...open(2), state: 'closed', result_shown: true } });
+		expect(now().state!.quiz).toMatchObject({ shown: { id: 2, result_shown: true }, connected: 3 });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: null });
+		expect(now().state!.quiz).toMatchObject({ shown: null });
+	});
+
+	it('교수: quiz.list는 마지막으로 받은 seq보다 큰 것만 목록을 통째로 바꾼다', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		const closed = [{ ...QUIZZES[0], state: 'closed' }, QUIZZES[1]];
+		last().push({ type: 'quiz.list', to: 'professor', session_id: 5, seq: 30, quizzes: closed });
+		expect(now().state!.quiz).toMatchObject({ quizzes: closed });
+		last().push({ type: 'quiz.list', to: 'professor', session_id: 5, seq: 29, quizzes: QUIZZES }); // 늦게 온 앞의 것
+		expect(now().state!.quiz).toMatchObject({ quizzes: closed });
+		last().push({ type: 'quiz.list', to: 'professor', session_id: 6, seq: 31, quizzes: [] }); // 다른 회차
+		expect(now().state!.quiz).toMatchObject({ quizzes: closed });
+	});
+
+	it('교수: quiz.tally는 그 퀴즈의 실제 숫자만 바꾸고 quiz.count는 쓰지 않는다', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		const tally = { total: 2, choices: [{ choice_id: 11, count: 2, percent: 100 }], correct_percent: 100 };
+		last().push({ type: 'quiz.tally', to: 'professor', session_id: 5, quiz_id: 1, tally });
+		last().push({ type: 'quiz.count', to: 'screens', session_id: 5, quiz_id: 1, n: 99 });
+		const quiz = now().state!.quiz as { quizzes: { id: number; result: unknown }[] };
+		expect(quiz.quizzes.map((q) => q.result)).toEqual([tally, null]);
+		expect(now().state!.quiz).not.toHaveProperty('shown.count');
+	});
+
+	it('학생은 quiz.tally·quiz.count·quiz.list를 쓰지 않는다(서버도 보내지 않는다)', async () => {
+		const { now, fetchFn } = setup({ server: { live: studentLive({ ...open(), mine: null }) } });
+		await ready();
+		const before = now().state!.quiz;
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'quiz.count', session_id: 5, quiz_id: 1, n: 9 });
+		last().push({ type: 'quiz.tally', session_id: 5, quiz_id: 1, tally: { total: 9 } });
+		last().push({ type: 'quiz.list', session_id: 5, seq: 50, quizzes: [] });
+		await vi.runAllTimersAsync();
+		expect(now().state!.quiz).toEqual(before);
+		expect(fetchFn).toHaveBeenCalledTimes(calls);
+	});
+
+	it('퀴즈 정보를 모르는 상태에서 퀴즈 알림이 오면 다시 받는다', async () => {
+		const { fetchFn } = setup();
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: open() });
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	// --- T014 변이 검사·리뷰 보강 ---
+
+	it('학생: 내린 퀴즈의 결과를 다시 보여도 다시 받지 않고 기억한 내 답을 쓴다(리뷰: 다시 받기 몰림)', async () => {
+		const mine = { choice_id: 12, text: null };
+		const { now, fetchFn } = setup({ server: { live: studentLive({ ...open(), state: 'closed', result_shown: true, mine }) } });
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: null }); // 내리기
+		expect(now().state!.quiz!.shown).toBeNull();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: open(2) });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 22, version: 6, shown: { ...open(2), state: 'closed' } });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 23, version: 7, shown: { ...open(1), state: 'closed', result_shown: true } });
+		await vi.runAllTimersAsync();
+		expect(now().state!.quiz!.shown).toMatchObject({ id: 1, result_shown: true, mine });
+		expect(fetchFn).toHaveBeenCalledTimes(calls);
+	});
+
+	it('학생: 기억에 없는 마감 퀴즈는 내 답을 비운 채 먼저 그리고, 조금 늦춰 한 번 다시 받는다', async () => {
+		const { now, fetchFn, server } = setup({ server: { live: studentLive(null) } });
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		const closed = { ...open(1), state: 'closed', result_shown: true };
+		server.live = studentLive({ ...closed, mine: { choice_id: 11, text: null } });
+		server.live.session.version = 4;
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: closed });
+		expect(now().state!.quiz!.shown).toMatchObject({ id: 1, result_shown: true });
+		expect(now().state!.quiz!.shown).not.toHaveProperty('mine');
+		expect(fetchFn).toHaveBeenCalledTimes(calls); // 바로 다시 받지 않는다
+		await vi.advanceTimersByTimeAsync(MINE_JITTER_MS);
+		await vi.runAllTimersAsync();
+		expect(fetchFn.mock.calls.length).toBe(calls + 2); // sessions + live 한 번
+		expect(now().state!.quiz!.shown).toMatchObject({ mine: { choice_id: 11, text: null } });
+	});
+
+	it('setMine: 보이는 퀴즈면 화면에 넣고, 기억해 두어 결과를 다시 보일 때 쓴다(T020이 부른다)', async () => {
+		const { now, fetchFn, live } = setup({ server: { live: studentLive({ ...open(), mine: null }) } });
+		await ready();
+		const mine = { choice_id: 11, text: null };
+		live.setMine(1, mine);
+		expect(now().state!.quiz!.shown).toMatchObject({ mine });
+		live.setMine(9, { choice_id: 1, text: null }); // 보이지 않는 퀴즈: 화면은 그대로
+		expect(now().state!.quiz!.shown).toMatchObject({ id: 1, mine });
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: null });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: { ...open(), state: 'closed', result_shown: true } });
+		await vi.runAllTimersAsync();
+		expect(now().state!.quiz!.shown).toMatchObject({ mine });
+		expect(fetchFn).toHaveBeenCalledTimes(calls);
+	});
+
+	it('프로젝터: 카드를 내리면(shown: null) 비운다', async () => {
+		const live = { ...structuredClone(LIVE), quiz: { shown: { ...open(), count: 4 } } } as LiveState;
+		const { now } = setup({ role: 'projector', server: { live } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: null });
+		expect(now().state!.quiz).toEqual({ shown: null });
+	});
+
+	it('교수: 결과 보임이 false면 false로 남는다', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: { ...open(2), state: 'closed', result_shown: false } });
+		expect(now().state!.quiz).toMatchObject({ shown: { id: 2, result_shown: false } });
+	});
+
+	it('교수: 단답 tally({total, groups})도 그 퀴즈에 넣는다', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		const tally = { total: 2, groups: [{ text: '서울', count: 2 }] };
+		last().push({ type: 'quiz.tally', to: 'professor', session_id: 5, quiz_id: 2, tally });
+		const quiz = now().state!.quiz as { quizzes: { result: unknown }[] };
+		expect(quiz.quizzes[1].result).toEqual(tally);
+	});
+
+	it('교수: quiz.list seq는 다시 받아도 되돌리지 않는다(낡은 목록이 받은 목록을 덮지 않는다)', async () => {
+		const { now, live } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		last().push({ type: 'quiz.list', to: 'professor', session_id: 5, seq: 30, quizzes: QUIZZES });
+		live.reload();
+		await vi.runAllTimersAsync();
+		last().push({ type: 'quiz.list', to: 'professor', session_id: 5, seq: 29, quizzes: [] });
+		expect((now().state!.quiz as { quizzes: unknown[] }).quizzes).toHaveLength(2);
+	});
+
+	it('다시 받는 중에 온 퀴즈 알림은 받은 상태 위에 적용한다', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		const tally = { total: 1, choices: [{ choice_id: 11, count: 1, percent: 100 }], correct_percent: 100 };
+		last().push({ type: 'session.updated', session_id: 5 }); // 다시 받기 시작
+		last().push({ type: 'quiz.tally', to: 'professor', session_id: 5, quiz_id: 1, tally });
+		await vi.runAllTimersAsync();
+		expect((now().state!.quiz as { quizzes: { result: unknown }[] }).quizzes[0].result).toEqual(tally);
+	});
+
+	it('교수: presence가 오면 접속 M명도 따라 바뀐다(AC9, 리뷰)', async () => {
+		const { now } = setup({ role: 'professor', server: { live: profLive() } });
+		await ready();
+		last().push({ type: 'presence', follow: 10, browse: 2 });
+		expect(now().state!.quiz).toMatchObject({ connected: 12 });
+		expect(now().presence).toEqual({ follow: 10, browse: 2 });
+	});
+
+	describe('모양이 맞지 않는 퀴즈 알림·상태는 다시 받는다', () => {
+		const reloads = async (role: 'professor' | 'student', live: LiveState, event: Record<string, unknown>) => {
+			const { fetchFn } = setup({ role, server: { live } });
+			await ready();
+			const calls = fetchFn.mock.calls.length;
+			last().push(event);
+			await vi.runAllTimersAsync();
+			return fetchFn.mock.calls.length > calls;
+		};
+		const shown = (s: unknown) => ({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: s });
+
+		it('교수인데 퀴즈 정보가 없을 때 quiz.list', async () => {
+			expect(await reloads('professor', structuredClone(LIVE) as LiveState, { type: 'quiz.list', session_id: 5, seq: 30, quizzes: [] })).toBe(true);
+		});
+		it('seq나 quizzes가 없는 quiz.list', async () => {
+			expect(await reloads('professor', profLive(), { type: 'quiz.list', session_id: 5, quizzes: [] })).toBe(true);
+			expect(await reloads('professor', profLive(), { type: 'quiz.list', session_id: 5, seq: 30 })).toBe(true);
+		});
+		it('객체가 아닌 tally, 모르는 퀴즈의 tally(목록을 놓쳤다)', async () => {
+			expect(await reloads('professor', profLive(), { type: 'quiz.tally', session_id: 5, quiz_id: 1, tally: 3 })).toBe(true);
+			expect(await reloads('professor', profLive(), { type: 'quiz.tally', session_id: 5, quiz_id: 9, tally: { total: 1 } })).toBe(true);
+		});
+		it('shown이 없거나 번호가 숫자가 아닌 quiz.shown', async () => {
+			expect(await reloads('student', studentLive(null), { type: 'quiz.shown', session_id: 5, seq: 20, version: 4 })).toBe(true);
+			expect(await reloads('student', studentLive(null), shown({ ...open(), id: '1' }))).toBe(true);
+		});
+		it('역할과 다른 모양의 퀴즈 상태(교수 모양을 받은 학생, 화면 모양을 받은 교수)', async () => {
+			expect(await reloads('student', profLive(), shown(open()))).toBe(true);
+			expect(await reloads('professor', studentLive(null), shown(open()))).toBe(true);
+		});
+		it('맞는 알림은 다시 받지 않는다(대조)', async () => {
+			expect(await reloads('professor', profLive(), { type: 'quiz.tally', session_id: 5, quiz_id: 1, tally: { total: 1 } })).toBe(false);
+			expect(await reloads('student', studentLive(null), shown(open()))).toBe(false);
+		});
 	});
 });
