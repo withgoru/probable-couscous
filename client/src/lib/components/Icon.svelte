@@ -17,6 +17,7 @@
 	import page from 'iconoir/icons/regular/page.svg?raw';
 	import navArrowDown from 'iconoir/icons/regular/nav-arrow-down.svg?raw';
 	import navArrowUp from 'iconoir/icons/regular/nav-arrow-up.svg?raw';
+	import play from 'iconoir/icons/regular/play.svg?raw';
 	import plus from 'iconoir/icons/regular/plus.svg?raw';
 	import presentation from 'iconoir/icons/regular/presentation.svg?raw';
 	import refresh from 'iconoir/icons/regular/refresh.svg?raw';
@@ -45,6 +46,7 @@
 		'nav-arrow-down': navArrowDown,
 		'nav-arrow-up': navArrowUp,
 		page,
+		play,
 		plus,
 		presentation,
 		refresh,

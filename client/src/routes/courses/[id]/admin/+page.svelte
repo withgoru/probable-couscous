@@ -24,6 +24,7 @@
 	import IdentityLookupCard from '#lib/components/IdentityLookupCard.svelte';
 	import LookupHistory from '#lib/components/LookupHistory.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
+	import QuizCard from '#lib/components/QuizCard.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -151,6 +152,8 @@
 					onSelect={(id) => (chosenId = id)}
 				/>
 				<DeckSection classroomId={data.classroom.id} session={selected} onChanged={reloadSessions} />
+				<!-- 이 회차의 퀴즈(005 AC1~AC5). 자료 옆의 수업 준비물이다 -->
+				<QuizCard classroomId={data.classroom.id} session={selected} archived={data.classroom.status === 'archived'} onChanged={reloadSessions} />
 				<!-- 이 회차의 출석 현황(003 AC20~AC23). 회차를 바꾸면 그 회차의 현황을 새로 받는다 -->
 				<AttendanceTable classroomId={data.classroom.id} sessionId={selected.id} status={selected.status} />
 				<!-- 이 회차의 학생 글에서 작성자 확인(004 AC23~AC27). 회차를 바꾸면 고른 글과 결과를 새로 시작한다 -->
