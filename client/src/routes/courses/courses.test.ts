@@ -478,6 +478,19 @@ describe('강좌 보관 (AC9)', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 	});
 
+	it('요청 중 Esc로는 창이 닫히지 않아, 실패하면 창 안에 보인다', async () => {
+		let fail!: (e: unknown) => void;
+		api.archiveClassroom.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		const { dialog } = await openDialog();
+		await new Promise((r) => setTimeout(r, 50)); // Escape 듣기는 창이 뜬 조금 뒤에 걸린다
+		await fireEvent.click(within(dialog).getByRole('button', { name: '보관' }));
+		await fireEvent.keyDown(dialog, { key: 'Escape' });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(screen.queryByRole('alertdialog')).not.toBeNull();
+		fail(new TypeError('Failed to fetch'));
+		expect((await within(screen.getByRole('alertdialog')).findByRole('alert')).textContent).toContain('강좌를 보관하지 못했습니다.');
+	});
+
 	it('서버가 거부하면 이유와 할 일을 창 안에 보여 주고 창을 그대로 둔다', async () => {
 		api.archiveClassroom.mockRejectedValue(new ApiError(500, '요청을 처리하지 못했습니다 (500)'));
 		const { dialog } = await openDialog();
