@@ -67,6 +67,11 @@ describe('단답 실제 숫자 결과(AC15)', () => {
 		expect(screen.queryByText(/정답/)).toBeNull();
 	});
 
+	it('기본(관리 페이지)은 스크롤 상자 없이 모두 보인다(T016 결정)', () => {
+		const { container } = render(QuizResult, { quiz: SHORT });
+		expect(container.querySelector('[data-scroll-region], [tabindex], [class*="max-h-"]')).toBeNull();
+	});
+
 	it('응답이 없으면 "응답이 없습니다."', () => {
 		render(QuizResult, { quiz: { ...SHORT, result: { total: 0, groups: [] } } });
 		expect(screen.getByText('응답이 없습니다.')).toBeTruthy();

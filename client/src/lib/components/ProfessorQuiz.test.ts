@@ -32,6 +32,8 @@ function show(props: { quiz?: ProfessorQuizLive; offline?: boolean } = {}) {
 // 열린 퀴즈의 줄 안에는 막대·답 목록의 li가 있으므로 바로 아래 줄만 센다
 const rows = () => [...screen.getByRole('list', { name: '퀴즈 목록' }).querySelectorAll<HTMLElement>(':scope > li')];
 const closeButton = (row: HTMLElement) => within(row).getByRole('button', { name: '마감' });
+const showButton = (row: HTMLElement) => within(row).getByRole('button', { name: '결과 보이기' });
+const dismissButton = (row: HTMLElement) => within(row).getByRole('button', { name: '내리기' });
 const openButton = (row: HTMLElement) => within(row).getByRole('button', { name: '열기' });
 
 beforeEach(() => {
@@ -77,7 +79,7 @@ describe('열기 (AC8)', () => {
 	it('준비됨 퀴즈에만 열기가 있다', () => {
 		show({ quiz: live([quiz(1, { state: 'closed' }), quiz(2)]) });
 		const [closed, ready] = rows();
-		expect(within(closed).queryByRole('button')).toBeNull();
+		expect(within(closed).queryByRole('button', { name: '열기' })).toBeNull();
 		expect(openButton(ready)).toBeTruthy();
 	});
 
@@ -120,12 +122,12 @@ describe('열기 (AC8)', () => {
 		expect(api.runQuiz).not.toHaveBeenCalled();
 	});
 
-	it('열린 퀴즈가 없거나 열 수 있는 퀴즈가 없으면 AC8 문구가 없다', async () => {
+	it('열린 퀴즈가 없거나, 열린 퀴즈뿐이라 막을 버튼이 없으면 AC8 문구가 없다', async () => {
 		const view = show({ quiz: live([quiz(1)]) });
 		expect(screen.queryByText('열린 퀴즈를 먼저 마감해 주세요.')).toBeNull();
 		expect(openButton(rows()[0]).getAttribute('aria-disabled')).toBe('false');
 		expect(openButton(rows()[0]).hasAttribute('aria-describedby')).toBe(false);
-		await view.rerender({ classroomId: 7, sessionId: 5, quiz: live([quiz(1, { state: 'open' }), quiz(2, { state: 'closed' })]), offline: false, onChanged });
+		await view.rerender({ classroomId: 7, sessionId: 5, quiz: live([quiz(1, { state: 'open' })]), offline: false, onChanged });
 		expect(screen.queryByText('열린 퀴즈를 먼저 마감해 주세요.')).toBeNull();
 	});
 
@@ -326,7 +328,7 @@ describe('열린 퀴즈 (AC9, AC14)', () => {
 		show({ quiz: live([shortOpen(2, [{ text: '찾을 수 없음', count: 3 }, { text: '없음', count: 1 }])]) });
 		const row = rows()[0];
 		expect(text(row)).toContain('응답 4명 / 접속 30명');
-		const box = within(row).getByRole('region', { name: '들어온 답' });
+		const box = within(row).getByRole('group', { name: '들어온 답' });
 		expect(box.getAttribute('tabindex')).toBe('0'); // 키보드로 스크롤한다
 		expect(box.className).toContain('overflow-y-auto');
 		expect([...box.querySelectorAll('li')].map(text)).toEqual(['찾을 수 없음 3명', '없음 1명']);
@@ -334,7 +336,7 @@ describe('열린 퀴즈 (AC9, AC14)', () => {
 
 	it('단답 답 상자는 높이가 제한되고 초점 링이 있으며, 개수가 같은 답도 모두 보이고 긴 답은 줄을 바꾼다', () => {
 		show({ quiz: live([shortOpen(2, [{ text: 'a', count: 1 }, { text: 'b', count: 1 }])]) });
-		const box = within(rows()[0]).getByRole('region', { name: '들어온 답' });
+		const box = within(rows()[0]).getByRole('group', { name: '들어온 답' });
 		expect(box.className).toContain('max-h-');
 		expect(box.className).toContain('focus-visible:ring-2');
 		expect(box.querySelectorAll('li')).toHaveLength(2);
@@ -344,7 +346,7 @@ describe('열린 퀴즈 (AC9, AC14)', () => {
 	it('단답에 아직 답이 없으면 목록 상자가 없다', () => {
 		show({ quiz: live([shortOpen(2, [])]) });
 		expect(text(rows()[0])).toContain('응답 0명 / 접속 30명');
-		expect(within(rows()[0]).queryByRole('region')).toBeNull();
+		expect(within(rows()[0]).queryByRole('group')).toBeNull();
 	});
 
 	it('준비됨·마감됨 줄에는 응답 수와 마감이 없다', () => {
@@ -399,7 +401,7 @@ describe('마감 (AC10)', () => {
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		await view.rerender(props([answered(1, { state: 'closed' }), quiz(2)]));
 		// 마감 버튼이 사라지면 그 줄로 초점이 간다
-		await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
 		expect(openButton(rows()[1]).getAttribute('aria-disabled')).toBe('false');
 	});
 
@@ -411,7 +413,7 @@ describe('마감 (AC10)', () => {
 		await view.rerender(props([answered(1, { state: 'closed' })]));
 		finish(closedResult);
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-		await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
@@ -420,7 +422,7 @@ describe('마감 (AC10)', () => {
 		await openDialog();
 		await view.rerender(props([answered(1, { state: 'closed' })]));
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-		await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
 		expect(api.runQuiz).not.toHaveBeenCalled();
 	});
 
@@ -496,7 +498,7 @@ describe('마감 (AC10)', () => {
 		const view = show({ quiz: live([answered(1)]) });
 		closeButton(rows()[0]).focus();
 		await view.rerender(props([answered(1, { state: 'closed' })]));
-		await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
 	});
 
 	it('여러 줄로 쓴 문제는 열린 퀴즈에서 줄바꿈이 보인다', () => {
@@ -510,8 +512,8 @@ describe('마감 (AC10)', () => {
 		await fireEvent.click(confirmButton(await openDialog()));
 		await waitFor(() => expect(document.activeElement).toBe(within(rows()[0]).getByRole('button', { name: '마감하는 중…' })));
 		await view.rerender(props([answered(1, { state: 'closed' })]));
-		await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
-		rows()[0].blur();
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
+		toggle(rows()[0]).blur();
 		await view.rerender(props([answered(1, { state: 'closed' })]));
 		await new Promise((r) => setTimeout(r, 0));
 		expect(document.activeElement).toBe(document.body);
@@ -554,5 +556,355 @@ describe('마감 (AC10)', () => {
 		expect(button.getAttribute('aria-describedby')).toBe('offline-notice');
 		await fireEvent.click(button);
 		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+});
+
+// --- T019: 마감한 퀴즈의 결과와 보이기·내리기(AC12, AC13, AC15) -------------------------------------
+
+type Shown = ProfessorQuizLive['shown'];
+const screenLive = (quizzes: Quiz[], shown: Shown = null) => ({ ...props(quizzes), quiz: { ...live(quizzes), shown } });
+const closedChoice = (id: number) => answered(id, { state: 'closed' });
+const closedShort = (id: number, groups = [{ text: '서울', count: 2 }, { text: '부산', count: 1 }]) => quiz(id, { kind: 'short', choices: [], state: 'closed', result: { total: groups.reduce((n, g) => n + g.count, 0), groups } });
+const toggle = (row: HTMLElement) => within(row).getByRole('button', { name: /^결과 (펼치기|접기)$/ });
+const expanded = (row: HTMLElement) => toggle(row).getAttribute('aria-expanded') === 'true';
+function showClosed(quizzes: Quiz[], shown: Shown = null) {
+	return render(ProfessorQuiz, screenLive(quizzes, shown));
+}
+const openPanel = async (row: HTMLElement) => fireEvent.click(toggle(row));
+
+describe('마감한 퀴즈의 결과 (AC12, AC15)', () => {
+	it('처음에는 접혀 있고 펼치면 실제 숫자 결과, 접으면 사라진다', async () => {
+		showClosed([closedChoice(1)]);
+		const row = rows()[0];
+		expect(expanded(row)).toBe(false);
+		expect(within(row).queryByRole('list', { name: '선택지별 결과' })).toBeNull();
+		await openPanel(row);
+		expect(expanded(row)).toBe(true);
+		expect(text(row)).toContain('응답 3명');
+		expect(text(row)).toContain('정답률 67%');
+		expect([...within(row).getByRole('list', { name: '선택지별 결과' }).querySelectorAll('li')].map(text)).toEqual(['GET 정답 2명 · 67%', 'POST 1명 · 33%']);
+		expect(document.getElementById(toggle(row).getAttribute('aria-controls')!)).toBeTruthy();
+		await openPanel(row);
+		expect(within(row).queryByRole('list', { name: '선택지별 결과' })).toBeNull();
+		expect(toggle(row).hasAttribute('aria-controls')).toBe(false);
+	});
+
+	it('응답이 없으면 "응답이 없습니다."', async () => {
+		showClosed([quiz(1, { state: 'closed', result: { total: 0, choices: [], correct_percent: null } })]);
+		await openPanel(rows()[0]);
+		expect(text(rows()[0])).toContain('응답이 없습니다.');
+	});
+
+	it('단답은 묶음을 안에서 스크롤하는 상자에 나열한다. 여러 퀴즈를 펼쳐도 landmark가 늘지 않는다', async () => {
+		showClosed([closedShort(1), closedShort(2)]);
+		await openPanel(rows()[0]);
+		await openPanel(rows()[1]);
+		const box = within(rows()[0]).getByRole('group', { name: '들어온 답' });
+		expect(box.getAttribute('tabindex')).toBe('0');
+		expect(box.hasAttribute('data-scroll-region')).toBe(true);
+		expect([...box.querySelectorAll('li')].map(text)).toEqual(['서울 2명', '부산 1명']);
+		expect(screen.queryAllByRole('region')).toHaveLength(0);
+	});
+
+	it('방금 마감한 퀴즈는 펼쳐지고, 그 전에 펼친 것은 접힌다', async () => {
+		const view = showClosed([closedChoice(1), answered(2)]);
+		await openPanel(rows()[0]);
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)]));
+		await waitFor(() => expect(expanded(rows()[1])).toBe(true));
+		expect(expanded(rows()[0])).toBe(false);
+	});
+
+	it('지금 화면에 보이는 마감 퀴즈는 펼쳐진 채로 시작한다. 내려도 접히지 않는다', async () => {
+		const view = showClosed([closedChoice(1), closedChoice(2)], { id: 2, result_shown: false });
+		expect(expanded(rows()[0])).toBe(false);
+		expect(expanded(rows()[1])).toBe(true);
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)]));
+		expect(expanded(rows()[1])).toBe(true);
+	});
+
+	it('다른 퀴즈의 결과를 보이면 그 퀴즈도 펼쳐진다', async () => {
+		const view = showClosed([closedChoice(1), closedChoice(2)]);
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)], { id: 1, result_shown: true }));
+		await waitFor(() => expect(expanded(rows()[0])).toBe(true));
+	});
+
+	it('직접 접은 것은 같은 상태가 다시 와도 접힌 채다', async () => {
+		const view = showClosed([closedChoice(1)], { id: 1, result_shown: false });
+		await openPanel(rows()[0]);
+		await view.rerender(screenLive([closedChoice(1)], { id: 1, result_shown: false }));
+		expect(expanded(rows()[0])).toBe(false);
+	});
+});
+
+describe('보이기와 내리기 (AC13)', () => {
+	const shownResult = { shown: null, version: 6 };
+
+	it('지금 화면에 보이는 퀴즈에는 "화면에 표시", 결과까지 보이면 "결과 공개"', async () => {
+		const view = showClosed([closedChoice(1), closedChoice(2)], { id: 1, result_shown: false });
+		expect(text(rows()[0])).toContain('화면에 표시');
+		expect(text(rows()[1])).not.toMatch(/화면에 표시|결과 공개/);
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)], { id: 1, result_shown: true }));
+		expect(text(rows()[0])).toContain('결과 공개');
+		expect(text(rows()[0])).not.toContain('화면에 표시');
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)]));
+		expect(text(rows()[0])).not.toMatch(/화면에 표시|결과 공개/);
+		expect(rows()[0].querySelector('[aria-live], [role="status"]')).toBeNull();
+	});
+
+	it('열린 퀴즈가 화면에 있으면 그 줄에 표시되고 마감 퀴즈에서는 사라진다', () => {
+		showClosed([closedChoice(1), answered(2)], { id: 2, result_shown: false });
+		expect(text(rows()[1])).toContain('화면에 표시');
+		expect(text(rows()[0])).not.toContain('화면에 표시');
+	});
+
+	it('마감 퀴즈에 두 버튼이 있고, 내리기는 화면에 있는 퀴즈만, 보이기는 결과를 이미 보이는 퀴즈만 막힌다', async () => {
+		const view = showClosed([closedChoice(1), closedChoice(2)], { id: 1, result_shown: false });
+		const [a, b] = rows();
+		expect(showButton(a).getAttribute('aria-disabled')).toBe('false');
+		expect(dismissButton(a).getAttribute('aria-disabled')).toBe('false');
+		expect(showButton(b).getAttribute('aria-disabled')).toBe('false');
+		expect(dismissButton(b).getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(dismissButton(b));
+		expect(api.runQuiz).not.toHaveBeenCalled();
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)], { id: 1, result_shown: true }));
+		expect(showButton(rows()[0]).getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(showButton(rows()[0]));
+		expect(api.runQuiz).not.toHaveBeenCalled();
+	});
+
+	it('누르면 이 회차의 그 퀴즈에 보이기·내리기를 보낸다. 요청 중에는 모든 보이기·내리기가 막힌다', async () => {
+		let finish!: (v: unknown) => void;
+		api.runQuiz.mockReturnValue(new Promise((r) => (finish = r)));
+		showClosed([closedChoice(1), closedChoice(2)], { id: 2, result_shown: false });
+		await fireEvent.click(showButton(rows()[0]));
+		expect(api.runQuiz).toHaveBeenCalledWith(7, 5, 1, 'show');
+		expect(showButton(rows()[1]).getAttribute('aria-disabled')).toBe('true');
+		expect(dismissButton(rows()[1]).getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(dismissButton(rows()[1]));
+		expect(api.runQuiz).toHaveBeenCalledTimes(1);
+		finish(shownResult);
+		await waitFor(() => expect(dismissButton(rows()[1]).getAttribute('aria-disabled')).toBe('false'));
+		api.runQuiz.mockResolvedValue(shownResult);
+		await fireEvent.click(dismissButton(rows()[1]));
+		expect(api.runQuiz).toHaveBeenLastCalledWith(7, 5, 2, 'dismiss');
+	});
+
+	it('다른 퀴즈가 열려 있으면 보이기를 누를 수 없고, 안내 글이 있는 곳을 가리킨다(준비됨이 없어도)', async () => {
+		showClosed([closedChoice(1), answered(2)], { id: 2, result_shown: false });
+		const button = showButton(rows()[0]);
+		expect(button.getAttribute('aria-disabled')).toBe('true');
+		const note = document.getElementById(button.getAttribute('aria-describedby')!);
+		expect(note?.textContent).toContain('열린 퀴즈를 먼저 마감해 주세요.');
+		await fireEvent.click(button);
+		expect(api.runQuiz).not.toHaveBeenCalled();
+	});
+
+	it('연결이 끊기면 둘 다 막히고 연결 안내를 가리킨다', async () => {
+		render(ProfessorQuiz, { ...screenLive([closedChoice(1)], { id: 1, result_shown: false }), offline: true });
+		for (const button of [showButton(rows()[0]), dismissButton(rows()[0])]) {
+			expect(button.getAttribute('aria-disabled')).toBe('true');
+			expect(button.getAttribute('aria-describedby')?.split(' ')).toContain('offline-notice');
+			await fireEvent.click(button);
+		}
+		expect(api.runQuiz).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['show', '결과를 보이지 못했습니다.'],
+		['dismiss', '퀴즈를 내리지 못했습니다.']
+	])('%s 네트워크 실패는 무엇이 안 됐는지와 할 일을 보인다', async (action, title) => {
+		api.runQuiz.mockRejectedValue(new TypeError('Failed to fetch'));
+		showClosed([closedChoice(1)], { id: 1, result_shown: false });
+		await fireEvent.click((action === 'show' ? showButton : dismissButton)(rows()[0]));
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain(title);
+		expect(alert.textContent).toContain('네트워크 연결을 확인하고 다시 시도해 주세요.');
+		expect(onChanged).not.toHaveBeenCalled();
+	});
+
+	it('서버가 거절하면 그 이유를 보이고 다시 받는다', async () => {
+		api.runQuiz.mockRejectedValue(new ApiError(409, '마감한 퀴즈만 결과를 보일 수 있습니다.'));
+		showClosed([closedChoice(1)]);
+		await fireEvent.click(showButton(rows()[0]));
+		expect((await screen.findByRole('alert')).textContent).toContain('마감한 퀴즈만 결과를 보일 수 있습니다.');
+		expect(onChanged).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		['show', { id: 1, result_shown: true }],
+		['dismiss', null]
+	])('%s 응답만 끊겼고 화면 상태가 이미 바뀌었으면 실패로 보지 않는다', async (action, after) => {
+		let fail!: (e: unknown) => void;
+		api.runQuiz.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+		const view = showClosed([closedChoice(1)], { id: 1, result_shown: false });
+		await fireEvent.click((action === 'show' ? showButton : dismissButton)(rows()[0]));
+		await view.rerender(screenLive([closedChoice(1)], after as Shown));
+		fail(new TypeError('Failed to fetch'));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(onChanged).not.toHaveBeenCalled();
+	});
+
+	it('내리기를 눌러 막혀도 초점은 그 버튼에 남는다', async () => {
+		api.runQuiz.mockResolvedValue(shownResult);
+		const view = showClosed([closedChoice(1)], { id: 1, result_shown: true });
+		dismissButton(rows()[0]).focus();
+		await fireEvent.click(dismissButton(rows()[0]));
+		await view.rerender(screenLive([closedChoice(1)]));
+		expect(document.activeElement).toBe(dismissButton(rows()[0]));
+	});
+});
+
+describe('T019 리뷰', () => {
+	const shownResult = { shown: null, version: 6 };
+
+	it('마감 뒤 초점은 누르면 공개되는 결과 보이기가 아니라 결과 접기에 있다', async () => {
+		const view = showClosed([answered(1)], { id: 1, result_shown: false });
+		closeButton(rows()[0]).focus();
+		await view.rerender(screenLive([closedChoice(1)], { id: 1, result_shown: false }));
+		await waitFor(() => expect(document.activeElement).toBe(within(rows()[0]).getByRole('button', { name: '결과 접기' })));
+	});
+
+	it.each([
+		['show', '결과를 공개했습니다.'],
+		['dismiss', '화면에서 내렸습니다.']
+	])('%s 성공은 한 번 읽어 준다(다른 기기의 변경은 읽지 않는다)', async (action, spoken) => {
+		api.runQuiz.mockResolvedValue(shownResult);
+		const view = showClosed([closedChoice(1)], { id: 1, result_shown: false });
+		const status = screen.getByRole('status');
+		expect(status.textContent?.trim()).toBe('');
+		expect(status.className).toContain('sr-only');
+		await view.rerender(screenLive([closedChoice(1)], { id: 1, result_shown: true }));
+		expect(status.textContent?.trim()).toBe('');
+		await view.rerender(screenLive([closedChoice(1)], { id: 1, result_shown: false }));
+		await fireEvent.click((action === 'show' ? showButton : dismissButton)(rows()[0]));
+		await waitFor(() => expect(status.textContent?.trim()).toBe(spoken));
+	});
+
+	it.each([
+		['show', '결과를 보이지 못했습니다.', { id: 1, result_shown: true }],
+		['dismiss', '퀴즈를 내리지 못했습니다.', null]
+	])('%s: 응답이 먼저 끊기고 화면 상태가 뒤에 와도 실패 안내가 걷힌다', async (action, title, after) => {
+		api.runQuiz.mockRejectedValue(new TypeError('Failed to fetch'));
+		const view = showClosed([closedChoice(1)], { id: 1, result_shown: false });
+		await fireEvent.click((action === 'show' ? showButton : dismissButton)(rows()[0]));
+		expect((await screen.findByRole('alert')).textContent).toContain(title);
+		await view.rerender(screenLive([closedChoice(1)], after as Shown));
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+	});
+
+	it('열기를 누른 직후(목록 전)에는 결과 보이기도 막힌다', async () => {
+		api.runQuiz.mockResolvedValue(shownResult);
+		showClosed([closedChoice(1), quiz(2)]);
+		await fireEvent.click(openButton(rows()[1]));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(showButton(rows()[0]).getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(showButton(rows()[0]));
+		expect(api.runQuiz).toHaveBeenCalledTimes(1);
+	});
+
+	it('열린 퀴즈의 답 상자를 보다가 다른 곳에서 마감되면 초점이 body로 빠지지 않는다', async () => {
+		const view = showClosed([shortOpen(1, [{ text: '서울', count: 1 }])], { id: 1, result_shown: false });
+		within(rows()[0]).getByRole('group', { name: '들어온 답' }).focus();
+		await view.rerender(screenLive([closedShort(1)], { id: 1, result_shown: false }));
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
+	});
+
+	it('펼친 답 상자에 있는데 다른 퀴즈가 마감돼 접히면 그 줄의 결과 펼치기로 간다', async () => {
+		const view = showClosed([closedShort(1), answered(2)]);
+		await openPanel(rows()[0]);
+		within(rows()[0]).getByRole('group', { name: '들어온 답' }).focus();
+		await view.rerender(screenLive([closedShort(1), closedChoice(2)]));
+		await waitFor(() => expect(document.activeElement).toBe(toggle(rows()[0])));
+	});
+
+	it('목록이 바뀌어도 답 상자가 그대로면 초점을 옮기지 않는다', async () => {
+		const view = showClosed([closedShort(1), quiz(2)]);
+		await openPanel(rows()[0]);
+		const box = within(rows()[0]).getByRole('group', { name: '들어온 답' });
+		box.focus();
+		await view.rerender(screenLive([closedShort(1), quiz(2), quiz(3)]));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(document.activeElement).toBe(box);
+	});
+
+	it('열기를 놓친 채 다시 받아 준비됨에서 바로 마감이 된 퀴즈도 펼쳐진다', async () => {
+		const view = showClosed([quiz(1)], { id: 1, result_shown: false });
+		await view.rerender(screenLive([closedChoice(1)], { id: 1, result_shown: false }));
+		await waitFor(() => expect(expanded(rows()[0])).toBe(true));
+	});
+
+	it('새로 고침처럼 목록이 뒤에 와도, 화면에 있는 마감 퀴즈만 펼쳐진다', async () => {
+		const view = render(ProfessorQuiz, { ...props([]), quiz: undefined });
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)], { id: 2, result_shown: true }));
+		await waitFor(() => expect(expanded(rows()[1])).toBe(true));
+		expect(expanded(rows()[0])).toBe(false);
+	});
+
+	it('마감과 화면 퀴즈 바뀜이 한 번에 와도 둘 다 펼쳐진다', async () => {
+		const view = showClosed([closedChoice(1), answered(2)], { id: 2, result_shown: false });
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)], { id: 1, result_shown: true }));
+		await waitFor(() => expect(expanded(rows()[0])).toBe(true));
+		expect(expanded(rows()[1])).toBe(true);
+	});
+});
+
+describe('T019 변이 검사', () => {
+	const shownResult = { shown: null, version: 6 };
+
+	it('한 퀴즈의 결과를 공개해도 다른 퀴즈의 결과 보이기는 쓸 수 있다', () => {
+		showClosed([closedChoice(1), closedChoice(2)], { id: 1, result_shown: true });
+		expect(showButton(rows()[1]).getAttribute('aria-disabled')).toBe('false');
+	});
+
+	it('화면 퀴즈가 바뀌어도 펼쳐 둔 다른 결과는 접히지 않는다', async () => {
+		const view = showClosed([closedChoice(1), closedChoice(2)]);
+		await openPanel(rows()[1]);
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)], { id: 1, result_shown: false }));
+		await waitFor(() => expect(expanded(rows()[0])).toBe(true));
+		expect(expanded(rows()[1])).toBe(true);
+	});
+
+	it('펼치고 접는 버튼의 글과 문제의 줄 자름이 상태를 따른다', async () => {
+		showClosed([closedChoice(1)]);
+		const prompt = () => within(rows()[0]).getByText('문제 1');
+		expect(toggle(rows()[0]).textContent?.trim()).toBe('결과 펼치기');
+		expect(prompt().className).toContain('truncate');
+		await openPanel(rows()[0]);
+		expect(toggle(rows()[0]).textContent?.trim()).toBe('결과 접기');
+		expect(prompt().className).toContain('whitespace-pre-wrap');
+	});
+
+	it('다시 눌러 성공하면 지난 실패 안내가 걷힌다', async () => {
+		api.runQuiz.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(shownResult);
+		showClosed([closedChoice(1)]);
+		await fireEvent.click(showButton(rows()[0]));
+		await screen.findByRole('alert');
+		await fireEvent.click(showButton(rows()[0]));
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+	});
+
+	it('서버 오류(500)는 실패 문구로 보이고 다시 받지 않는다', async () => {
+		api.runQuiz.mockRejectedValue(new ApiError(500, '서버 오류'));
+		showClosed([closedChoice(1)]);
+		await fireEvent.click(showButton(rows()[0]));
+		expect((await screen.findByRole('alert')).textContent).toContain('결과를 보이지 못했습니다.');
+		expect(onChanged).not.toHaveBeenCalled();
+	});
+
+	it('열린 퀴즈 때문에 거절된 보이기의 안내는 그 퀴즈가 마감되면 걷힌다', async () => {
+		api.runQuiz.mockRejectedValue(new ApiError(409, '열린 퀴즈를 먼저 마감해 주세요.'));
+		const view = showClosed([closedChoice(1)]);
+		await fireEvent.click(showButton(rows()[0]));
+		await screen.findByRole('alert');
+		await view.rerender(screenLive([closedChoice(1), answered(2)]));
+		await view.rerender(screenLive([closedChoice(1), closedChoice(2)]));
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+	});
+
+	it('단답 스크롤 상자 안의 목록에는 이름을 겹쳐 붙이지 않는다', async () => {
+		showClosed([closedShort(1)]);
+		await openPanel(rows()[0]);
+		expect(within(rows()[0]).getByRole('group', { name: '들어온 답' }).querySelector('ul')!.hasAttribute('aria-label')).toBe(false);
 	});
 });

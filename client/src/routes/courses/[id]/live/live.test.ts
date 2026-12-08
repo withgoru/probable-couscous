@@ -1233,6 +1233,7 @@ describe('퀴즈 탭 (005 AC7, AC8)', () => {
 		expect(panel.getAttribute('tabindex')).not.toBe('-1'); // 버튼이 없을 수 있어 패널 자체가 Tab 정지점이다
 		const items = within(within(panel).getByRole('list', { name: '퀴즈 목록' })).getAllByRole('listitem');
 		expect(items.map((li) => li.textContent?.includes('마감됨'))).toEqual([true, false]);
+		expect(within(items[0]).getByRole('button', { name: '결과 보이기' })).toBeTruthy();
 	});
 
 	it('퀴즈가 없으면 빈 문구가 보인다', async () => {
@@ -1288,7 +1289,7 @@ describe('퀴즈 탭 (005 AC7, AC8)', () => {
 		const short = { ...QUIZ(2, 'open'), kind: 'short' as const, choices: [], result: { total: 1, groups: [{ text: '서울', count: 1 }] } };
 		await open(snapshot({ state: { ...STATE, quiz: { quizzes: [short], shown: null, connected: 30 } } }));
 		await openQuiz();
-		const box = screen.getByRole('region', { name: '들어온 답' });
+		const box = screen.getByRole('group', { name: '들어온 답' });
 		await fireEvent.keyDown(box, { key: ' ' });
 		expect(live.goto).not.toHaveBeenCalled();
 		await fireEvent.keyDown(box, { key: 'ArrowRight' });
