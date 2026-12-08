@@ -5,8 +5,10 @@
 	// 표기: "응답 30명", "정답률 40%", 단답 묶음 "서울 … 3명"(사용자 결정, T016).
 	import { isChoiceResult, realRows, type Quiz } from '#lib/quiz.js';
 	import QuizBars from './QuizBars.svelte';
+	import ShortGroups from './ShortGroups.svelte';
 
-	let { quiz }: { quiz: Quiz } = $props();
+	/** `scroll`: 단답 목록을 상자 안에서 스크롤한다(교수 수업 화면). */
+	let { quiz, scroll = false }: { quiz: Quiz; scroll?: boolean } = $props();
 
 	const result = $derived(quiz.result);
 </script>
@@ -25,14 +27,7 @@
 	{:else}
 		<div class="flex flex-col gap-3">
 			<p class="text-sm font-medium tabular-nums">응답 {result.total}명</p>
-			<ul role="list" aria-label="들어온 답" class="flex flex-col divide-y divide-border text-sm">
-				{#each result.groups as group (group.text)}
-					<li class="flex items-baseline gap-3 py-1.5">
-						<span class="min-w-0 flex-1 break-words">{group.text}</span>
-						<span class="flex-none tabular-nums">{group.count}명</span>
-					</li>
-				{/each}
-			</ul>
+			<ShortGroups groups={result.groups} {scroll} />
 		</div>
 	{/if}
 {/if}

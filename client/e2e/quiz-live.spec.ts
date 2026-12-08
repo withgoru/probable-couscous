@@ -4,9 +4,10 @@ import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
 import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 005 T017·T018: 실제 서버로 교수 수업 화면의 퀴즈 탭에서 목록을 보고 열고(AC7, AC8), 학생 답이 들어오는 것을 보고
-// 마감한다(AC9, AC10). 스크린숏은 notes/T017·T018에 둔다
+// 마감한다(AC9, AC10). T019: 마감한 퀴즈의 결과를 보고 보이기·내리기(AC12, AC13, AC15). 스크린숏은 notes/T017~T019에 둔다
 const SHOTS = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T017/', import.meta.url));
 const SHOTS_T018 = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T018/', import.meta.url));
+const SHOTS_T019 = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T019/', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 
 test.use({ viewport: LAPTOP });
@@ -122,14 +123,48 @@ test('열린 퀴즈에 학생 답이 들어오면 숫자가 바뀌고, 확인한
 	await dialog.getByRole('button', { name: '마감' }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(items.nth(0)).toContainText('마감됨');
-	await expect(items.nth(0)).toBeFocused();
+	const show = items.nth(0).getByRole('button', { name: '결과 보이기' });
+	const dismiss = items.nth(0).getByRole('button', { name: '내리기' });
+	// 초점은 누르면 공개되는 결과 보이기가 아니라 결과 접기에 있다(T019)
+	await expect(items.nth(0).getByRole('button', { name: '결과 접기' })).toBeFocused();
+	// 방금 마감한 퀴즈는 결과가 펼쳐지고, 카드는 아직 화면에 있다(AC12, AC13)
+	await expect(items.nth(0)).toContainText('응답 1명');
+	await expect(items.nth(0)).toContainText('정답률 100%');
+	await expect(items.nth(0)).toContainText('화면에 표시');
+	await expect(dismiss).toHaveAttribute('aria-disabled', 'false');
+	await show.click();
+	await expect(items.nth(0)).toContainText('결과 공개');
+	await expect(show).toHaveAttribute('aria-disabled', 'true');
+	await panel.screenshot({ path: `${SHOTS_T019}01-result-shown.png` });
+	await expectNoAxeViolations(page);
+	await dismiss.click();
+	await expect(items.nth(0)).not.toContainText('결과 공개');
+	await expect(dismiss).toHaveAttribute('aria-disabled', 'true');
+	await expect(dismiss).toBeFocused();
+	// 내린 퀴즈도 다시 보인다
+	await show.click();
+	await expect(items.nth(0)).toContainText('결과 공개');
 	expect((await (await room.api.get(base)).json()).quizzes[0].state).toBe('closed');
 
 	// 단답: 묶은 답이 나열된다
 	await items.nth(1).getByRole('button', { name: '열기' }).click();
 	await answer(short.id, { text: '  서울 ' });
-	await expect(items.nth(1).getByRole('region', { name: '들어온 답' })).toContainText('서울');
+	await expect(items.nth(1).getByRole('group', { name: '들어온 답' })).toContainText('서울');
 	await expect(items.nth(1)).toContainText('응답 1명 / 접속 1명');
 	await panel.screenshot({ path: `${SHOTS_T018}03-open-short.png` });
+	await expectNoAxeViolations(page);
+
+	// 다른 퀴즈를 열면 앞 카드는 내려가고, 열린 동안에는 결과를 보일 수 없다(AC13)
+	await expect(items.nth(0)).not.toContainText('결과 공개');
+	await expect(show).toHaveAttribute('aria-disabled', 'true');
+	await expect(panel.getByText('열린 퀴즈를 먼저 마감해 주세요.')).toBeVisible();
+
+	// 단답을 마감하면 묶은 답이 펼쳐지고 앞 퀴즈의 결과는 접힌다(AC15)
+	await items.nth(1).getByRole('button', { name: '마감' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: '마감' }).click();
+	await expect(items.nth(1).getByRole('group', { name: '들어온 답' })).toContainText('서울');
+	await expect(items.nth(0).getByRole('button', { name: '결과 펼치기' })).toBeVisible();
+	await items.nth(0).getByRole('button', { name: '결과 펼치기' }).click();
+	await panel.screenshot({ path: `${SHOTS_T019}02-two-closed.png` });
 	await expectNoAxeViolations(page);
 });
