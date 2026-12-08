@@ -1257,6 +1257,34 @@ describe('퀴즈 탭 (005 AC7, AC8)', () => {
 		expect(api.runQuiz).not.toHaveBeenCalled();
 	});
 
+	it('열린 퀴즈에는 응답 N명 / 접속 M명이 보이고, 마감 확인 창이 열린 동안에는 화살표로 넘기지 않는다 (005 AC9, AC10)', async () => {
+		live.goto.mockResolvedValue(4);
+		await open(snapshot({ state: withQuizzes([QUIZ(2, 'open')]) }));
+		await openQuiz();
+		expect(screen.getByRole('tabpanel', { name: '퀴즈' }).textContent?.replace(/\s+/g, ' ')).toContain('응답 0명 / 접속 30명');
+		await fireEvent.click(screen.getByRole('button', { name: '마감' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.keyDown(within(dialog).getByRole('button', { name: '취소' }), { key: 'ArrowRight' });
+		await fireEvent.keyDown(window, { key: ' ' });
+		expect(live.goto).not.toHaveBeenCalled();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await fireEvent.keyDown(window, { key: 'ArrowRight' });
+		expect(live.goto).toHaveBeenCalledTimes(1);
+	});
+
+	it('단답 답 상자에서 Space는 상자를 넘기는 것이지 슬라이드를 넘기지 않는다(←·→는 리모컨이라 넘긴다)', async () => {
+		live.goto.mockResolvedValue(4);
+		const short = { ...QUIZ(2, 'open'), kind: 'short' as const, choices: [], result: { total: 1, groups: [{ text: '서울', count: 1 }] } };
+		await open(snapshot({ state: { ...STATE, quiz: { quizzes: [short], shown: null, connected: 30 } } }));
+		await openQuiz();
+		const box = screen.getByRole('region', { name: '들어온 답' });
+		await fireEvent.keyDown(box, { key: ' ' });
+		expect(live.goto).not.toHaveBeenCalled();
+		await fireEvent.keyDown(box, { key: 'ArrowRight' });
+		expect(live.goto).toHaveBeenCalledTimes(1);
+	});
+
 	it('서버가 거절하면 수업 상태를 다시 받는다', async () => {
 		const { ApiError } = await import('#lib/api.js');
 		api.runQuiz.mockImplementation(async () => {

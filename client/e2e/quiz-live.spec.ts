@@ -1,10 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
-import { classroomWith, skipAttendance } from './helpers';
+import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
 
-// 005 T017: 실제 서버로 교수 수업 화면의 퀴즈 탭에서 목록을 보고 연다(AC7, AC8). 스크린숏은 notes/T017에 둔다
+// 005 T017·T018: 실제 서버로 교수 수업 화면의 퀴즈 탭에서 목록을 보고 열고(AC7, AC8), 학생 답이 들어오는 것을 보고
+// 마감한다(AC9, AC10). 스크린숏은 notes/T017·T018에 둔다
 const SHOTS = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T017/', import.meta.url));
+const SHOTS_T018 = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T018/', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 
 test.use({ viewport: LAPTOP });
@@ -32,7 +34,7 @@ test('교수 퀴즈 탭에서 목록을 보고, 새 퀴즈가 저절로 나타�
 	await expect(page.getByRole('tablist').getByRole('tab')).toHaveText([/^\s*채팅\s*0\s*$/, /^\s*퀴즈\s*$/, /^\s*메시지·자료 보내기\s*$/]); // 아이콘 앞 줄바꿈
 	await page.getByRole('tab', { name: '퀴즈' }).click();
 	const panel = page.getByRole('tabpanel', { name: '퀴즈' });
-	const items = panel.getByRole('list', { name: '퀴즈 목록' }).getByRole('listitem');
+	const items = panel.getByRole('list', { name: '퀴즈 목록' }).locator(':scope > li');
 	await expect(items).toHaveCount(1);
 	await expect(items.nth(0)).toContainText('준비됨');
 
@@ -46,8 +48,8 @@ test('교수 퀴즈 탭에서 목록을 보고, 새 퀴즈가 저절로 나타�
 	// 열기: 확인 없이 바로 열린다(AC8)
 	await items.nth(0).getByRole('button', { name: '열기' }).click();
 	await expect(items.nth(0)).toContainText('열림');
-	await expect(items.nth(0).getByRole('button')).toHaveCount(0);
-	await expect(items.nth(0)).toBeFocused();
+	await expect(items.nth(0).getByRole('button', { name: '마감' })).toBeFocused();
+	await expect(items.nth(0)).toContainText('응답 0명 / 접속 0명');
 	const stored = (await (await room.api.get(base)).json()).quizzes;
 	expect(stored.map((q: { state: string }) => q.state)).toEqual(['open', 'ready']);
 
@@ -58,5 +60,76 @@ test('교수 퀴즈 탭에서 목록을 보고, 새 퀴즈가 저절로 나타�
 	await other.dispatchEvent('click'); // aria-disabled라 click()은 기다리기만 한다. 눌러도 아무 일이 없는지 본다
 	expect((await (await room.api.get(base)).json()).quizzes[1].state).toBe('ready');
 	await panel.screenshot({ path: `${SHOTS}02-opened.png` });
+	await expectNoAxeViolations(page);
+});
+
+test('열린 퀴즈에 학생 답이 들어오면 숫자가 바뀌고, 확인한 뒤 마감한다 (005 AC9, AC10, AC14)', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const kim = student('quiz-tally', '김철수');
+	const room = await classroomWith([kim], `퀴즈 응답 ${Date.now()}`);
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '4주차' } })).json();
+	const base = `/api/classrooms/${room.id}/sessions/${session.id}/quizzes`;
+	const make = async (data: object) => (await (await room.api.post(base, { data })).json()).quiz;
+	const choice = await make({ kind: 'choice', prompt: 'HTTP에서 안전한 메서드는?', choices: ['GET', 'POST'], correct: 0 });
+	const short = await make({ kind: 'short', prompt: '우리나라의 수도는?' });
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+	await skipAttendance(room.api, room.id, session.id);
+
+	const page = await (await browser.newContext({ viewport: LAPTOP })).newPage();
+	await page.goto('/api/auth/github/login');
+	await page.waitForURL('**/courses');
+	await page.goto(`/courses/${room.id}/live`);
+	await noTransitions(page);
+	await page.getByRole('tab', { name: '퀴즈' }).click();
+	const panel = page.getByRole('tabpanel', { name: '퀴즈' });
+	const items = panel.getByRole('list', { name: '퀴즈 목록' }).locator(':scope > li');
+
+	const pupil = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+	await requestCode(pupil, room.token, kim.email);
+	await typeCode(pupil, await lastCode(kim.email));
+	await pupil.getByRole('button', { name: '확인하고 입장' }).click();
+	// 학생 화면 안에서 보낸다(서버는 같은 출처의 요청만 받는다)
+	const answer = async (quizId: number, data: Record<string, unknown>) => {
+		const url = `/api/class/${room.id}/sessions/${session.id}/quizzes/${quizId}/answers`;
+		const status = await pupil.evaluate(
+			async ([u, b]) => (await fetch(u as string, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).status,
+			[url, { ...data, client_key: `k-${quizId}-${Date.now()}` }] as const
+		);
+		expect(status).toBe(201);
+	};
+
+	await items.nth(0).getByRole('button', { name: '열기' }).click();
+	await expect(items.nth(0)).toContainText('응답 0명 / 접속 1명');
+	await answer(choice.id, { choice_id: choice.choices[1].id });
+	await expect(items.nth(0)).toContainText('응답 1명 / 접속 1명');
+	const bars = items.nth(0).getByRole('list', { name: '선택지별 답' }).getByRole('listitem');
+	await expect(bars.nth(1)).toContainText('1명 · 100%');
+	await answer(choice.id, { choice_id: choice.choices[0].id }); // 답 바꾸기
+	await expect(bars.nth(0)).toContainText('1명 · 100%');
+	await expect(bars.nth(1)).toContainText('0명 · 0%');
+	await expect(panel).not.toContainText('김철수'); // 누가 냈는지는 없다(AC14)
+	await panel.screenshot({ path: `${SHOTS_T018}01-open-choice.png` });
+	await expectNoAxeViolations(page);
+
+	// 마감: 확인 창, 화살표는 슬라이드를 넘기지 않는다
+	await items.nth(0).getByRole('button', { name: '마감' }).click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toContainText('퀴즈를 마감할까요?');
+	await expect(dialog).toContainText('이후에는 답을 받지 않습니다.');
+	await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused();
+	await page.screenshot({ path: `${SHOTS_T018}02-confirm.png` });
+	await expectNoAxeViolations(page);
+	await dialog.getByRole('button', { name: '마감' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(items.nth(0)).toContainText('마감됨');
+	await expect(items.nth(0)).toBeFocused();
+	expect((await (await room.api.get(base)).json()).quizzes[0].state).toBe('closed');
+
+	// 단답: 묶은 답이 나열된다
+	await items.nth(1).getByRole('button', { name: '열기' }).click();
+	await answer(short.id, { text: '  서울 ' });
+	await expect(items.nth(1).getByRole('region', { name: '들어온 답' })).toContainText('서울');
+	await expect(items.nth(1)).toContainText('응답 1명 / 접속 1명');
+	await panel.screenshot({ path: `${SHOTS_T018}03-open-short.png` });
 	await expectNoAxeViolations(page);
 });

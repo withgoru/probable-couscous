@@ -86,10 +86,16 @@ export function barText(row: BarRow): string {
 	return row.count === undefined ? `${row.percent}%` : `${row.count}명 · ${row.percent}%`;
 }
 
-/** 교수 화면·관리 페이지의 막대(AC9, AC12). 결과가 없거나, 응답이 없거나("응답이 없습니다."), 단답이면 빈 목록. */
+/** 마감한 퀴즈의 막대(AC12). 결과가 없거나, 응답이 없거나("응답이 없습니다."), 단답이면 빈 목록. */
 export function realRows(quiz: Quiz): BarRow[] {
-	if (quiz.kind !== 'choice' || !quiz.result || !isChoiceResult(quiz.result) || quiz.result.total === 0) return [];
-	const counted = new Map(quiz.result.choices.map((c) => [c.choice_id, c]));
+	if (!quiz.result || !isChoiceResult(quiz.result) || quiz.result.total === 0) return [];
+	return tallyRows(quiz);
+}
+
+/** 선택지마다 한 칸(AC9 열린 퀴즈: 답이 없거나 숫자가 아직 없어도 선택지와 정답이 0명으로 보인다). 단답이면 빈 목록. */
+export function tallyRows(quiz: Quiz): BarRow[] {
+	if (quiz.kind !== 'choice') return [];
+	const counted = new Map(quiz.result && isChoiceResult(quiz.result) ? quiz.result.choices.map((c) => [c.choice_id, c]) : []);
 	return quiz.choices.map((c) => ({
 		key: String(c.id),
 		label: c.label,
