@@ -93,6 +93,14 @@ class LocalPut {
 	) {}
 }
 
+/** 답 응답의 내 최종 답(005 setMine)을 미뤄 둔 것. */
+class LocalMine {
+	constructor(
+		readonly quizId: number,
+		readonly mine: MyAnswer | null
+	) {}
+}
+
 export const RETRY_DELAYS = [1_000, 2_000, 5_000, 10_000];
 /** 005 내 답을 모르는 마감 퀴즈가 보였을 때 다시 받기를 학생마다 흩는 폭(ms). 한꺼번에 몰리지 않게 한다. */
 export const MINE_JITTER_MS = 600;
@@ -164,7 +172,7 @@ export function connectClass(classroomId: number, options: Options) {
 	let loading: Promise<void> | null = null;
 	let again = false; // 불러오는 동안 다시 받으라는 신호가 왔다
 	// 불러오는 동안 온 발행과 보내기 응답(004 putChat). 받은 상태 위에 차례로 적용한다
-	let queued: (Incoming | LocalPut)[] = [];
+	let queued: (Incoming | LocalPut | LocalMine)[] = [];
 	// 숨김 알림을 받았고 그 뒤 복원 알림이 없는 글 번호. 숨김이 보내기 응답보다 먼저 온 내 글을 숨김 항목으로 넣는다(AC17)
 	const hiddenSeen = new Set<number>();
 	// 004 T031 이전 글 더 보기. 받은 상태가 바뀔 때마다(다시 받기) 세대가 오른다. 늦게 온 이전 글 응답은 세대로 가려 버린다
@@ -228,6 +236,7 @@ export function connectClass(classroomId: number, options: Options) {
 				queued = [];
 				for (const event of events) {
 					if (event instanceof LocalPut) putLocal(event);
+					else if (event instanceof LocalMine) putMine(event);
 					else apply(event);
 				}
 			} catch (err) {
@@ -360,6 +369,15 @@ export function connectClass(classroomId: number, options: Options) {
 				: message;
 		// 보내는 사이 다시 받아 내 글이 경계 밖이 됐으면 넣지 않는다(더 보기로 내 글 표시와 함께 온다)
 		setState({ ...state, chat: putInWindow(state.chat, item, role) });
+	}
+
+	/** 005 내 최종 답을 기억하고, 그 퀴즈가 보이고 있으면 화면에도 넣는다. */
+	function putMine({ quizId, mine }: LocalMine) {
+		mineByQuiz.set(quizId, structuredClone(mine));
+		const state = snapshot.state;
+		const quiz = state?.quiz;
+		if (!state || !quiz || isProfessorQuiz(quiz) || quiz.shown?.id !== quizId) return;
+		setState({ ...state, quiz: { shown: { ...quiz.shown, mine: structuredClone(mine) } } });
 	}
 
 	/**
@@ -673,11 +691,10 @@ export function connectClass(classroomId: number, options: Options) {
 		 * 알림에는 내 답이 없어서, 이것을 부르지 않으면 같은 퀴즈의 결과를 다시 보일 때 답이 없는 것으로 보인다.
 		 */
 		setMine(quizId: number, mine: MyAnswer | null) {
-			mineByQuiz.set(quizId, structuredClone(mine));
-			const state = snapshot.state;
-			const quiz = state?.quiz;
-			if (!state || !quiz || isProfessorQuiz(quiz) || quiz.shown?.id !== quizId) return;
-			setState({ ...state, quiz: { shown: { ...quiz.shown, mine: structuredClone(mine) } } });
+			const put = new LocalMine(quizId, mine);
+			putMine(put);
+			// 다시 받는 중이면 받은 상태 위에 한 번 더 넣는다. 서버가 답을 기록하기 전에 읽은 상태가 덮지 않게(T020 리뷰)
+			if (loading) queued.push(put);
 		},
 		reload,
 		stop() {

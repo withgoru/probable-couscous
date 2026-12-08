@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
-const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), putChat: vi.fn(), loadOlder: vi.fn(), options: null as unknown, id: 0 }));
+const live = vi.hoisted(() => ({ listener: null as ((s: unknown) => void) | null, stop: vi.fn(), setMode: vi.fn(), reload: vi.fn(), putChat: vi.fn(), loadOlder: vi.fn(), setMine: vi.fn(), options: null as unknown, id: 0 }));
 vi.mock('#lib/classLive.js', () => ({
 	connectClass: (id: number, options: unknown) => {
 		live.id = id;
@@ -19,6 +19,7 @@ vi.mock('#lib/classLive.js', () => ({
 			reload: live.reload,
 			putChat: live.putChat,
 			loadOlder: live.loadOlder,
+			setMine: live.setMine,
 			stop: live.stop
 		};
 	}
@@ -47,7 +48,8 @@ const api = vi.hoisted(() => ({
 	checkInAttendance: vi.fn(),
 	requestAttendance: vi.fn(),
 	postChat: vi.fn(),
-	fetchChatReplay: vi.fn()
+	fetchChatReplay: vi.fn(),
+	answerQuiz: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -57,11 +59,13 @@ vi.mock('#lib/api.js', async (original) => ({
 	checkInAttendance: api.checkInAttendance,
 	requestAttendance: api.requestAttendance,
 	postChat: api.postChat,
-	fetchChatReplay: api.fetchChatReplay
+	fetchChatReplay: api.fetchChatReplay,
+	answerQuiz: api.answerQuiz
 }));
 
 const prefetch = vi.hoisted(() => ({ prefetchDeck: vi.fn() }));
 vi.mock('#lib/deckPrefetch.js', () => ({ prefetchDeck: prefetch.prefetchDeck }));
+import { ApiError } from '#lib/api.js';
 import StudentClass from './StudentClass.svelte';
 
 const STATE: LiveState = {
@@ -108,6 +112,8 @@ beforeEach(() => {
 	live.listener = null;
 	live.stop.mockReset();
 	live.setMode.mockReset();
+	live.setMine.mockReset();
+	api.answerQuiz.mockReset();
 	api.fetchClassSessions.mockReset();
 	api.fetchClassSessions.mockResolvedValue({ items: PAST, live_session_id: null });
 	api.fetchDeckNotes.mockReset();
@@ -2181,5 +2187,200 @@ describe('채팅 보내기 연결 (004 T016)', () => {
 		await fireEvent.input(screen.getByRole('textbox', { name: '채팅 입력' }), { target: { value: '질문' } });
 		await fireEvent.click(screen.getByRole('button', { name: '보내기' }));
 		await waitFor(() => expect(live.reload).toHaveBeenCalledTimes(1));
+	});
+});
+
+describe('퀴즈 카드 (005 AC16, AC30)', () => {
+	const QUIZ = {
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'open' as const,
+		result_shown: false,
+		mine: null
+	};
+	const withQuiz = (shown: unknown, over: Partial<ClassSnapshot> = {}) =>
+		snapshot({ state: { ...STATE, quiz: { shown } } as LiveState, ...over });
+	const card = () => document.querySelector('[data-quiz-card]');
+	const spoken = () => document.querySelector('[data-quiz-announce]')!.textContent!.trim();
+
+	it('퀴즈가 열리면 새로 고치지 않고 밑줄 탭 위에 카드가 나타나고 한 번 알린다', async () => {
+		mount();
+		await server(withQuiz(null));
+		expect(card()).toBeNull();
+		await server(withQuiz(QUIZ));
+		expect(card()!.textContent).toContain('안전한 메서드는?');
+		expect(card()!.compareDocumentPosition(screen.getByRole('tablist')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await waitFor(() => expect(spoken()).toBe('퀴즈가 열렸습니다.'));
+		expect(document.querySelector('[data-quiz-announce]')!.getAttribute('role')).toBe('status');
+		// 같은 퀴즈의 상태가 다시 와도 알림 글은 그대로다
+		const region = document.querySelector('[data-quiz-announce]')!;
+		const changed = vi.fn();
+		const watch = new MutationObserver(changed);
+		watch.observe(region, { subtree: true, childList: true, characterData: true });
+		await server(withQuiz({ ...QUIZ }));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(changed).not.toHaveBeenCalled();
+		watch.disconnect();
+	});
+
+	it('열었을 때 이미 열려 있던 퀴즈는 알리지 않고 보인다', async () => {
+		mount();
+		await server(withQuiz(QUIZ));
+		expect(card()).toBeTruthy();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(spoken()).toBe('');
+	});
+
+	it('화면에서 내리면 카드가 사라지고 알림 글을 비운다', async () => {
+		mount();
+		await server(withQuiz(null));
+		await server(withQuiz(QUIZ));
+		await server(withQuiz(null));
+		expect(card()).toBeNull();
+		await waitFor(() => expect(spoken()).toBe(''));
+	});
+
+	it('한 번에 다른 열린 퀴즈로 바뀌어도 다시 알린다', async () => {
+		mount();
+		await server(withQuiz(null));
+		await server(withQuiz(QUIZ));
+		await waitFor(() => expect(spoken()).toBe('퀴즈가 열렸습니다.'));
+		const region = document.querySelector('[data-quiz-announce]')!;
+		const seen: string[] = [];
+		const watch = new MutationObserver(() => seen.push(region.textContent!.trim()));
+		watch.observe(region, { subtree: true, childList: true, characterData: true });
+		await server(withQuiz({ ...QUIZ, id: 32 }));
+		await waitFor(() => expect(seen).toEqual(['', '퀴즈가 열렸습니다.']));
+		watch.disconnect();
+	});
+
+	it('초점이 있던 카드가 사라지면 초점을 수업 제목으로 옮긴다', async () => {
+		mount();
+		await server(withQuiz(QUIZ));
+		screen.getByRole('radio', { name: /GET/ }).focus();
+		await server(withQuiz(null));
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
+	});
+
+	it('다시 연결해 받은 내 답이 보인다', async () => {
+		mount();
+		await server(withQuiz(QUIZ));
+		await server(withQuiz(QUIZ, { status: 'reconnecting' }));
+		expect(screen.getByRole('button', { name: '답 내기' }).getAttribute('aria-disabled')).toBe('true');
+		await server(withQuiz({ ...QUIZ, mine: { choice_id: 102, text: null } }));
+		expect((screen.getByRole('radio', { name: /POST/ }) as HTMLInputElement).checked).toBe(true);
+	});
+
+	it('선택지에서 누른 화살표 키는 슬라이드를 넘기지 않는다', async () => {
+		mount();
+		await server(withQuiz(QUIZ));
+		await fireEvent.keyDown(screen.getByRole('radio', { name: /GET/ }), { key: 'ArrowRight' });
+		expect(live.setMode).not.toHaveBeenCalled();
+	});
+
+	it('답을 내면 수업 상태에 내 답을 넣는다', async () => {
+		api.answerQuiz.mockResolvedValue({ choice_id: 101, text: null });
+		mount();
+		await server(withQuiz(QUIZ));
+		await fireEvent.click(screen.getByRole('radio', { name: /GET/ }));
+		await fireEvent.click(screen.getByRole('button', { name: '답 내기' }));
+		await waitFor(() => expect(live.setMine).toHaveBeenCalledWith(31, { choice_id: 101, text: null }));
+		expect(api.answerQuiz).toHaveBeenCalledWith(7, 5, 31, { choice_id: 101, client_key: expect.any(String) });
+	});
+
+	it('출석코드 단계에서는 퀴즈 카드가 없고, 단계가 끝나 처음 보일 때 알린다(사용자 결정: 출석 먼저)', async () => {
+		const open: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2099-01-01T00:00:00+00:00', closed_at: null };
+		const state = (status: string) =>
+			snapshot({
+				state: { ...STATE, quiz: { shown: QUIZ }, attendance: { window: open, status, request: 'none' } } as LiveState
+			});
+		mount();
+		await server(withQuiz(null));
+		await server(state('absent'));
+		expect(card()).toBeNull();
+		expect(spoken()).toBe('');
+		await server(state('present'));
+		expect(card()).toBeTruthy();
+		await waitFor(() => expect(spoken()).toBe('퀴즈가 열렸습니다.'));
+	});
+});
+
+describe('퀴즈 카드의 알림과 전달 (T020 변형 검사)', () => {
+	const Q = { id: 31, kind: 'choice' as const, prompt: '안전한 메서드는?', choices: [{ id: 101, label: 'GET' }, { id: 102, label: 'POST' }], state: 'open' as const, result_shown: false, mine: null };
+	const wq = (shown: unknown, over: Partial<ClassSnapshot> = {}) => snapshot({ state: { ...STATE, quiz: { shown } } as LiveState, ...over });
+	const ended = () => snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, quiz: { shown: null } } as LiveState });
+	const card = () => document.querySelector('[data-quiz-card]');
+	const spoken = () => document.querySelector('[data-quiz-announce]')!.textContent!.trim();
+	const settle = () => new Promise((r) => setTimeout(r, 0));
+
+	it('마감된 퀴즈도 카드가 보이고 열렸다고 알리지 않는다', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq({ ...Q, state: 'closed' }));
+		await settle();
+		expect(card()).toBeTruthy();
+		expect(spoken()).toBe('');
+	});
+	it('수업이 끝났다 다시 열릴 때 이미 열린 퀴즈는 알리지 않는다', async () => {
+		mount();
+		await server(wq(null));
+		await server(ended());
+		await server(wq(Q));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+	it('수업이 끝나면 알림 글을 비운다', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q));
+		await server(ended());
+		await settle();
+		expect(spoken()).toBe('');
+	});
+	it('내렸다 다시 보인 같은 퀴즈는 다시 알리지 않는다', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q));
+		await server(wq(null));
+		await server(wq(Q));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+	it('이미 열려 있던 퀴즈의 상태가 다시 와도 알리지 않는다', async () => {
+		mount();
+		await server(wq(Q));
+		await server(wq({ ...Q }));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+	it('다른 퀴즈로 바뀌면 앞의 고름을 가져가지 않는다', async () => {
+		mount();
+		await server(wq(Q));
+		await fireEvent.click(screen.getByRole('radio', { name: /GET/ }));
+		await server(wq({ ...Q, id: 32, choices: [{ id: 201, label: 'PUT' }, { id: 202, label: 'HEAD' }] }));
+		await fireEvent.click(screen.getByRole('button', { name: '답 내기' }));
+		await settle();
+		expect(api.answerQuiz).not.toHaveBeenCalled();
+	});
+	it('끊기면 답 내기가 맨 위 안내를 가리킨다', async () => {
+		mount();
+		await server(wq(Q));
+		await server(wq(Q, { status: 'reconnecting' }));
+		expect(screen.getByRole('button', { name: '답 내기' }).getAttribute('aria-describedby')).toBe('class-offline');
+		expect(document.getElementById('class-offline')).toBeTruthy();
+	});
+	it('서버가 거절하면 수업 상태를 다시 받는다', async () => {
+		api.answerQuiz.mockRejectedValue(new ApiError(409, '마감'));
+		mount();
+		await server(wq(Q));
+		live.reload.mockClear();
+		await fireEvent.click(screen.getByRole('radio', { name: /GET/ }));
+		await fireEvent.click(screen.getByRole('button', { name: '답 내기' }));
+		await waitFor(() => expect(live.reload).toHaveBeenCalled());
 	});
 });

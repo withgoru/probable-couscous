@@ -1431,6 +1431,29 @@ describe('퀴즈 (005 T014)', () => {
 		expect(fetchFn).toHaveBeenCalledTimes(calls);
 	});
 
+	it('setMine: 다시 받는 중에 온 답 응답은 늦게 도착한 낡은 live가 덮지 못한다 (T020 리뷰)', async () => {
+		const { now, fetchFn, live } = setup({ server: { live: studentLive({ ...open(), mine: null }) } });
+		await ready();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const real = fetchFn.getMockImplementation()!;
+		fetchFn.mockImplementation(async (...args) => {
+			if (String(args[0]).includes('/live')) await gate;
+			return real(...args);
+		});
+		live.reload(); // 서버가 답을 기록하기 전의 상태를 읽었다
+		const mine = { choice_id: 11, text: null };
+		live.setMine(1, mine);
+		expect(now().state!.quiz!.shown).toMatchObject({ mine });
+		release();
+		await vi.runAllTimersAsync();
+		expect(now().state!.quiz!.shown).toMatchObject({ mine });
+		// 기억한 답도 낡은 값으로 바뀌지 않는다
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: null });
+		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: { ...open(), state: 'closed', result_shown: true } });
+		expect(now().state!.quiz!.shown).toMatchObject({ mine });
+	});
+
 	it('프로젝터: 카드를 내리면(shown: null) 비운다', async () => {
 		const live = { ...structuredClone(LIVE), quiz: { shown: { ...open(), count: 4 } } } as LiveState;
 		const { now } = setup({ role: 'projector', server: { live } });
