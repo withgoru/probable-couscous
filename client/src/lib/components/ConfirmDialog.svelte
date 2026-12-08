@@ -58,6 +58,10 @@
 				cancelButton?.focus();
 			}}
 			onCloseAutoFocus={(e) => e.preventDefault()}
+			onEscapeKeydown={(e) => {
+				// 요청 중에는 Esc로도 닫지 않는다. 닫히면 실패 안내가 갈 곳이 없고 부른 쪽은 창이 열린 줄 안다(005 T018 리뷰)
+				if (pending) e.preventDefault();
+			}}
 		>
 			<div class="flex flex-col gap-2">
 				<AlertDialog.Title class="text-lg font-semibold">{title}</AlertDialog.Title>

@@ -158,10 +158,12 @@
 	}
 
 	function slideKey(event: KeyboardEvent) {
-		// 확인 창이 열린 동안에는 넘기지 않는다(발표용 리모컨은 화살표 키를 보낸다)
-		if (endingSessionId !== null || attendanceDialog) return;
+		// 확인 창이 열린 동안에는 넘기지 않는다(발표용 리모컨은 화살표 키를 보낸다). 칸·패널 안의 확인 창(퀴즈 마감,
+		// 보낸 자료 거두기 등)은 문서에 있는지로 본다
+		if (endingSessionId !== null || attendanceDialog || document.querySelector('[role="alertdialog"]')) return;
 		if (!showSlides || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
-		if (event.key === ' ' && (event.shiftKey || pressable(event.target))) return;
+		// 답 상자처럼 스크롤하는 곳에서 Space는 상자를 넘긴다
+		if (event.key === ' ' && (event.shiftKey || pressable(event.target) || (event.target as Element | null)?.closest?.('[data-scroll-region]'))) return;
 		if (event.key === 'ArrowRight' || event.key === ' ') {
 			event.preventDefault();
 			move(next);
