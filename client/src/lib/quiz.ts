@@ -125,3 +125,15 @@ export function protectedRows(shown: ShownQuiz): BarRow[] | null {
 	if (result.other) rows.push({ key: 'other', label: '기타', percent: result.other.percent, correct: false });
 	return rows;
 }
+
+// 한글 음절·자모, 한자, 가나, 전각, 그림 문자는 두 칸 폭으로 센다
+const WIDE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Extended_Pictographic}！-｠]/u;
+/** 반 칸(390px 휴대폰, 프로젝터 사이드바에서 약 150px)에 한 줄로 들어가는 폭: 한글 6자, 영문 12자. */
+export const SHORT_CHOICE_WIDTH = 12;
+
+/** 선택지가 모두 짧은가. 짧으면 학생 화면과 프로젝터에서 두 칸으로 보인다(T013 사용자 결정). */
+export function shortChoices(labels: string[]): boolean {
+	return labels.every(
+		(label) => [...label.normalize('NFC')].reduce((sum, ch) => sum + (WIDE.test(ch) ? 2 : 1), 0) <= SHORT_CHOICE_WIDTH
+	);
+}

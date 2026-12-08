@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandLabel, barText, protectedRows, realRows, type Quiz, type ShownQuiz } from './quiz';
+import { bandLabel, barText, protectedRows, realRows, shortChoices, type Quiz, type ShownQuiz } from './quiz';
 
 const CHOICES = [
 	{ id: 11, label: 'GET', correct: true },
@@ -149,5 +149,23 @@ describe('보호한 값의 막대(학생·프로젝터, AC22)', () => {
 			}
 		};
 		expect(protectedRows(all)!.map((r) => r.key)).toEqual(['11', '12']);
+	});
+});
+
+describe('shortChoices: 두 칸으로 보일 만큼 짧은가 (T013)', () => {
+	it('모두 폭 12 이하(한글·한자 2, 그 밖 1)면 참, 하나라도 넘으면 거짓', () => {
+		expect(shortChoices(['GET', 'DELETE', '가나다라마바', 'a'.repeat(12)])).toBe(true);
+		expect(shortChoices(['GET', 'a'.repeat(13)])).toBe(false);
+		expect(shortChoices(['가나다라마바사'])).toBe(false);
+		expect(shortChoices(['漢字漢字漢字漢'])).toBe(false);
+		expect(shortChoices(['😀'.repeat(7)])).toBe(false);
+		expect(shortChoices(['가나다라마바'.normalize('NFD')])).toBe(true);
+	});
+});
+
+describe('shortChoices의 글자 폭', () => {
+	it('가나와 전각 영문도 두 칸 폭이고, 코드 포인트로 센다', () => {
+		for (const ch of ['あ', 'ア', 'Ａ']) expect(shortChoices([ch.repeat(7)])).toBe(false);
+		expect(shortChoices(['𝐀'.repeat(12)])).toBe(true);
 	});
 });

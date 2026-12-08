@@ -9,6 +9,8 @@
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import MaterialsPanel from '#lib/components/MaterialsPanel.svelte';
 	import StudentChat from '#lib/components/StudentChat.svelte';
+	import StudentQuiz from '#lib/components/StudentQuiz.svelte';
+	import { isProfessorQuiz } from '#lib/quiz.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import type { LiveChat } from '#lib/chat.js';
 	import ReplayView from '#lib/components/ReplayView.svelte';
@@ -382,6 +384,42 @@
 		}
 	}
 
+	// 005 퀴즈 카드(AC16, AC30). 화면에 보이는 퀴즈 하나. 출석코드 단계에서는 보이지 않는다(사용자 결정, T020)
+	const shownQuiz = $derived(liveState?.quiz && !isProfessorQuiz(liveState.quiz) ? liveState.quiz.shown : null);
+	const openQuizId = $derived(!showStep && shownQuiz?.state === 'open' ? shownQuiz.id : null);
+	// 열린 퀴즈가 처음 보일 때 한 번 알린다. 화면을 열 때 이미 열려 있던 것은 알리지 않는다
+	let quizAnnouncement = $state('');
+	let spokenQuiz: number | null | undefined;
+	$effect(() => {
+		const id = openQuizId;
+		if (!liveState) {
+			spokenQuiz = undefined;
+			quizAnnouncement = '';
+			return;
+		}
+		const first = spokenQuiz === undefined;
+		if (first) spokenQuiz = null;
+		if (id === null) {
+			quizAnnouncement = '';
+		} else if (id !== spokenQuiz) {
+			spokenQuiz = id;
+			quizAnnouncement = '';
+			// 앞 퀴즈의 안내가 남아 있어도 다시 읽히게 비웠다가 쓴다
+			if (!first) void tick().then(() => spokenQuiz === id && (quizAnnouncement = '퀴즈가 열렸습니다.'));
+		}
+	});
+	// 초점이 있던 카드가 사라지거나 다른 퀴즈로 바뀌면 초점을 수업 제목으로 옮긴다
+	let quizBox = $state<HTMLElement | null>(null);
+	$effect.pre(() => {
+		void shownQuiz?.id;
+		untrack(() => {
+			if (!quizBox?.contains(document.activeElement)) return;
+			void tick().then(() => {
+				if (!document.activeElement || document.activeElement === document.body) heading?.focus();
+			});
+		});
+	});
+
 	/** 늘 있는 알림 자리에 쓴다. 같은 글이 다시 와도 바뀐 것으로 읽히게 비웠다가 쓴다. */
 	function announce(text: string) {
 		announcement = '';
@@ -577,6 +615,7 @@
 	{/if}
 </div>
 <p role="status" data-class-status class="sr-only">{announcement}</p>
+<p role="status" data-quiz-announce class="sr-only">{quizAnnouncement}</p>
 
 <!-- 출석 결과 안내: 늘 있는 알림 자리. 출석코드 단계가 사라진 뒤 수업 화면 위에 남는다(AC12, AC14, AC16) -->
 <div role="status" data-attendance-notice data-request-status class={shownNotice ? '' : 'sr-only'}>
@@ -696,6 +735,23 @@
 				</div>
 			{/if}
 		</div>
+
+		<!-- 퀴즈 카드(005 AC16): 밑줄 탭 위. 퀴즈마다 새로 그린다 -->
+		{#if shownQuiz}
+			<div class="contents" bind:this={quizBox}>
+				{#key shownQuiz.id}
+					<StudentQuiz
+						{classroomId}
+						sessionId={liveState.session.id}
+						quiz={shownQuiz}
+						{offline}
+						offlineNotice="class-offline"
+						onAnswered={(quizId, answer) => classLive?.setMine(quizId, answer)}
+						onStale={() => classLive?.reload()}
+					/>
+				{/key}
+			</div>
+		{/if}
 
 		<!-- 밑줄 탭 채팅 / 자료(004 AC1, 처음은 채팅). 두 패널 모두 그려 둔다(bits-ui는 닫힌 패널을 hidden으로 둔다):
 		     닫힌 자료 탭도 새 자료를 세고 알린다(002 AC33). 회차가 바뀌면 새로 시작한다(새 회차의 항목을 '새 자료'로 세지 않게) -->
