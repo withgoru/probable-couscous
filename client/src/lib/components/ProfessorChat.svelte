@@ -190,7 +190,8 @@
 			<div class="flex flex-col gap-0.5"><span class="font-medium">자유 모드</span><span class="break-keep">학생이 닉네임으로 자유롭게 씁니다</span></div>
 		</div>
 	{/if}
-	<!-- 낭독 자리(role="log")는 바깥 상자에, 목록 의미는 안쪽 ol에 둔다(StudentChat과 같다). 스크롤 영역이라 키보드로도 들어간다 -->
+	<!-- 낭독 자리(role="log")는 바깥 상자에, 목록 의미는 안쪽 ol에 둔다(StudentChat과 같다). 스크롤 영역이라 키보드로도 들어간다.
+	     data-scroll-region: 여기서 Space는 슬라이드가 아니라 목록을 넘긴다(수업 화면의 slideKey) -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
 		bind:this={box}
@@ -200,6 +201,7 @@
 		aria-live={active ? 'polite' : 'off'}
 		aria-relevant="additions"
 		tabindex="0"
+		data-scroll-region
 		class="flex max-h-[min(55vh,32rem)] min-h-32 flex-col overflow-y-auto rounded-md border border-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 	>
 		{#if messages.length === 0}

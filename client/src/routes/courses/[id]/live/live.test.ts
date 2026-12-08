@@ -464,6 +464,16 @@ describe('넘기기 (AC13, AC14, AC17)', () => {
 		expect(live.goto).toHaveBeenCalledTimes(1);
 	});
 
+	it('채팅 목록에서 Space는 목록을 넘기는 것이지 슬라이드를 넘기지 않는다(←·→는 리모컨이라 넘긴다)', async () => {
+		live.goto.mockResolvedValue(4);
+		await open();
+		const box = screen.getByRole('log', { name: '채팅' });
+		await fireEvent.keyDown(box, { key: ' ' });
+		expect(live.goto).not.toHaveBeenCalled();
+		await fireEvent.keyDown(box, { key: 'ArrowRight' });
+		expect(live.goto).toHaveBeenCalledTimes(1);
+	});
+
 	it('Shift+Space와 길게 눌러 반복되는 키는 넘기지 않는다', async () => {
 		await open();
 		await fireEvent.keyDown(window, { key: ' ', shiftKey: true });
