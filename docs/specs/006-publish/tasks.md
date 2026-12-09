@@ -36,7 +36,7 @@ updated: 2026-12-09
   - 완료 기준: `0008_publish.sql`이 plan의 네 표, 색인, 트리거를 만들고 `events`에 `pdf_uploaded`·`pdf_removed`를 허용한다. 기존 DB에 두 번 적용해도 같다.
   - 관련 원칙: C5, C6, C7, C13
 
-- [ ] **T002. 권한 행동 `publish.read`, `publish.run`**
+- [x] **T002. 권한 행동 `publish.read`, `publish.run`**
   - 대응 AC: AC5(권한 쪽), AC6
   - 의존: T001
   - 먼저 쓸 테스트: 두 행동의 행위자별 허용·거부 표 단위 테스트.

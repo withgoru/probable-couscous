@@ -44,6 +44,9 @@ class Action(StrEnum):
     QUIZ_MANAGE = "quiz.manage"  # 만들기·고치기·지우기, 목록과 실제 숫자 결과. 소유 교수, 보관된 강좌도 된다(AC25, AC27)
     QUIZ_RUN = "quiz.run"  # 열기·마감, 결과 보이기·내리기. 소유 교수, 진행 중인 강좌만(AC27)
     QUIZ_ANSWER = "quiz.answer"  # 답하기. 입장한 학생만, 진행 중인 강좌만. 교수는 답하지 않는다(AC28)
+    # 006 수업 후 공개. PDF 올리기·바꾸기·지우기는 session.manage를 쓴다
+    PUBLISH_READ = "publish.read"  # 공개 카드, 기록, 준비 화면의 목록. 소유 교수, 보관된 강좌도 된다(AC5, AC6)
+    PUBLISH_RUN = "publish.run"  # 연결·끊기·바꾸기, 공개·다시 공개·내리기. 소유 교수, 진행 중인 강좌만(AC5, AC6)
     # 강좌와 무관한 계정 단계 행동. 로그인한 교수만 할 수 있다
     ME_READ = "me.read"
     CLASSROOM_CREATE = "classroom.create"
@@ -105,9 +108,11 @@ _SESSION_OWNER_ONLY = {
     Action.CHAT_MANAGE,
     Action.QUIZ_MANAGE,
     Action.QUIZ_RUN,
+    Action.PUBLISH_READ,
+    Action.PUBLISH_RUN,
 }
-# 진행 중인 강좌에서만 되는 교수 전용 행동(보관된 강좌는 수업이 없다, 002 AC11)
-_ACTIVE_ONLY = {Action.SESSION_PRESENT, Action.CHAT_MODERATE, Action.QUIZ_RUN}
+# 진행 중인 강좌에서만 되는 교수 전용 행동(보관된 강좌는 수업이 없다, 002 AC11). 공개는 보관된 강좌에서 막는다(006 AC5)
+_ACTIVE_ONLY = {Action.SESSION_PRESENT, Action.CHAT_MODERATE, Action.QUIZ_RUN, Action.PUBLISH_RUN}
 
 
 _ACCOUNT_LEVEL = {Action.ME_READ, Action.CLASSROOM_CREATE, Action.CLASSROOM_LIST}
