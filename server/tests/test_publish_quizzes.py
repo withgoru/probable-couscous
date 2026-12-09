@@ -291,3 +291,41 @@ def test_c4_random_tables_never_reveal_a_small_cell_in_the_file(db, monkeypatch)
         # protect와 같은 결과다(공개 경로가 값을 다시 계산하지 않는다)
         expected = protect(counts, n - 1)
         assert [p for p, _ in (one.distribution or ())] == [cell.position for cell in (expected.distribution or ())]
+
+
+def test_creation_order_holds_even_when_ids_are_far_apart(db):
+    c, m = classroom(db)
+    s, other = session(db, c, 1), session(db, c, 2)
+    first = quiz(db, c, s, prompt="처음", picks=[0], members=m)
+    for _ in range(6):  # 번호를 벌려 놓는다(1과 8처럼 집합 순서가 달라질 수 있는 값)
+        quiz(db, c, other, state="ready")
+    last = quiz(db, c, s, prompt="나중", picks=[0], members=m)
+    assert last - first >= 7
+    assert [q.prompt for q in quiz_inputs(db, c, s, [last, first])] == ["처음", "나중"]
+    assert [q.prompt for q in quiz_inputs(db, c, s, {last, first})] == ["처음", "나중"]
+
+
+def test_choices_follow_their_position_not_the_insert_order(db):
+    c, m = classroom(db)
+    s = session(db, c)
+    q = db.execute(
+        "INSERT INTO quizzes(classroom_id, session_id, kind, prompt, created_at) VALUES (?, ?, 'choice', '순서', ?)", (c, s, NOW)
+    ).lastrowid
+    second = db.execute(
+        "INSERT INTO quiz_choices(classroom_id, quiz_id, position, label, is_correct) VALUES (?, ?, 1, '둘째', 1)", (c, q)
+    ).lastrowid
+    first = db.execute(
+        "INSERT INTO quiz_choices(classroom_id, quiz_id, position, label, is_correct) VALUES (?, ?, 0, '첫째', 0)", (c, q)
+    ).lastrowid
+    db.execute("UPDATE quizzes SET opened_at = ? WHERE id = ?", (NOW, q))
+    for i in range(12):  # 둘째(정답) 8명, 첫째 4명
+        db.execute(
+            "INSERT INTO quiz_answers(classroom_id, session_id, quiz_id, membership_id, choice_id, client_key, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (c, s, q, m[i], second if i < 8 else first, f"k{i}", ANSWER_TIME),
+        )
+    db.execute("UPDATE quizzes SET closed_at = ?, closed_by = 'professor' WHERE id = ?", (CLOSE, q))
+    [one] = quiz_inputs(db, c, s, [q])
+    assert [(ch.text, ch.correct) for ch in one.choices] == [("첫째", False), ("둘째", True)]
+    # 첫째는 4명(5명 미만)이라 "기타"로 합쳐진다. 칸 번호는 position 기준이다
+    assert one.other is not None and set(one.other[0]) == {0, 1}
