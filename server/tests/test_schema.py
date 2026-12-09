@@ -44,6 +44,11 @@ CLASSROOM_SCOPED = {
     "quizzes",
     "quiz_choices",
     "quiz_answers",
+    # 006 수업 후 공개. 학생 데이터를 담지 않는다
+    "session_pdfs",
+    "publish_links",
+    "publish_attempts",
+    "publish_results",
 }
 SESSION_TABLES = {"class_sessions", "decks", "session_items"}
 ATTENDANCE_TABLES = {"attendance_windows", "attendance_marks", "attendance_requests", "attendance_decisions"}
@@ -185,7 +190,7 @@ def test_c5_every_table_is_classified_and_classroom_tables_carry_classroom_id(db
 
 def test_migration_is_applied_once_and_recorded(db):
     versions = [r["version"] for r in db.execute("SELECT version FROM schema_migrations")]
-    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz"]
+    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish"]
 
 
 def test_login_challenges_do_not_store_the_code(db):
