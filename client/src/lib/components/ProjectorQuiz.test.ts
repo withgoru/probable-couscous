@@ -98,6 +98,12 @@ describe('마감한 퀴즈 (AC22)', () => {
 		expect(flat(c)).not.toMatch(/정답|%/);
 	});
 
+	it('"마감되었습니다"는 색과 함께 아이콘과 글로 보인다(AC30)', () => {
+		const { container } = mount(quiz({ state: 'closed', count: 1 }));
+		const line = [...container.querySelectorAll('p')].find((p) => p.textContent?.includes('마감되었습니다'))!;
+		expect(line.querySelector('svg')).not.toBeNull();
+	});
+
 	it('마감 카드도 인원을 모르면 인원 줄이 없다', () => {
 		mount(quiz({ state: 'closed', count: null }));
 		expect(flat(card())).toContain('마감되었습니다');
