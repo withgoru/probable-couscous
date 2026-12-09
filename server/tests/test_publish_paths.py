@@ -25,6 +25,8 @@ OK = [
     "published/c1/s2/.hidden",
     "published/c1/s2/gitignore",
     "published/c1/s2/x.git",
+    "published/c1/s2/.gix",
+    "published/x",
 ]
 
 
@@ -55,6 +57,8 @@ BAD = [
     "published/.git",
     "published/c1/.GIT/x",
     "published/c1/.gitmodules",
+    "published/c1/s2/.gitignore",
+    "published/c1/s2/.gitattributes",
     "published/c1/.github/workflows/x.yml",
     "published/c1/s2/a\x00b",
     "published/c1/s2/a\nb",
@@ -183,3 +187,38 @@ def test_folder_itself_must_be_a_safe_folder():
         folder_file("other/c1/s1", "a")
     with pytest.raises(UnsafePath):
         folder_file("published", "a")
+
+
+# 상수와 경계(변형 검사에서 드러난 구멍)
+
+
+def test_limits_are_pinned():
+    assert (MAX_PATH, MAX_FOLDER) == (240, 200)
+
+
+def test_slug_underscore_and_cut_rules():
+    assert session_folder(1, 2, "a_b") == "published/c1/s2-a-b"
+    assert session_folder(1, 2, "a" * 41) == "published/c1/s2-" + "a" * 40
+    assert session_folder(1, 2, "a" * 40) == "published/c1/s2-" + "a" * 40
+    cut = session_folder(1, 2, "a" * 39 + "-b")
+    assert cut == "published/c1/s2-" + "a" * 39
+
+
+def test_non_text_name_gives_no_slug():
+    assert session_folder(3, 12, None) == "published/c3/s12"  # type: ignore[arg-type]
+
+
+def test_huge_numbers_are_cut_or_refused():
+    exactly = session_folder(10**90, 10**90, "abcdef")
+    assert len(exactly) <= MAX_FOLDER
+    with pytest.raises(UnsafePath):
+        session_folder(10**150, 1, "x")
+
+
+def test_folder_file_needs_a_session_folder_and_text():
+    with pytest.raises(UnsafePath):
+        folder_file("published/c1", "a")
+    folder = session_folder(1, 2, "w")
+    for bad in (None, 3):
+        with pytest.raises(UnsafePath):
+            folder_file(folder, bad)  # type: ignore[arg-type]

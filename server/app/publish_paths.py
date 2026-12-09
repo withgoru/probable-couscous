@@ -69,10 +69,7 @@ def _positive_int(value: object) -> int:
 
 def _ascii_slug(name: str) -> str:
     """이름의 ASCII 조각만 남긴다. 한글·공백·특수문자는 `-`로 접고, 남는 것이 없으면 빈 문자열이다."""
-    try:
-        folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
-    except UnicodeError:  # 짝 없는 서로게이트 같은 값
-        folded = "".join(ch for ch in name if ch.isascii())
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     return re.sub(r"[^a-z0-9]+", "-", folded.lower())[:MAX_SLUG].strip("-")
 
 
