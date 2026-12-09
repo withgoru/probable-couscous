@@ -2,7 +2,7 @@
 id: 006-publish
 title: 수업 후 공개
 milestone: M3
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 depends_on: [001-classroom-entry, 002-slide-sync, 003-attendance, 004-chat-identity, 005-quiz-min]
 screens: [교수 관리 페이지(Admin)]
 updated: 2026-12-09
