@@ -89,7 +89,7 @@ updated: 2026-12-09
   - 완료 기준: `publish_build.build_files(PublishInputs)`가 순수 함수로 있고 모든 경로가 `safe_path`를 지난다. `constitution-tests`에 들어간다.
   - 관련 원칙: C2, C3, C15
 
-- [ ] **T007. 퀴즈 결과 후보(C4 공개 경로)**
+- [x] **T007. 퀴즈 결과 후보(C4 공개 경로)**
   - 대응 AC: AC11
   - 의존: T006
   - 먼저 쓸 테스트: (`constitution` 표시)

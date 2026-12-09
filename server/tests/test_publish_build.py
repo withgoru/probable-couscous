@@ -24,7 +24,7 @@ from app.publish_build import (
     safe_link,
 )
 from app.publish_paths import UnsafePath, session_folder
-from app.quizzes import public_result
+from app.publish_quizzes import closed_quizzes, quiz_inputs
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 FOLDER = session_folder(1, 2, "week-3")
@@ -482,9 +482,9 @@ def seeded(tmp_path):
 
 
 def collect_inputs(db, c, s):
-    """후보를 전부 고른다. 읽는 것은 교수가 만든 표와 `public_result`뿐이다.
+    """후보를 전부 고른다. 퀴즈는 실제 후보 함수(T007)를 쓰고, 보낸 항목은 교수 표를 읽는 임시 도우미다(T014가 대체).
 
-    T007·T014가 실제 후보 수집을 만들면 이 도우미 대신 그 함수로 바꾼다.
+    읽는 것은 교수가 만든 표와 `public_result`뿐이다.
     """
     session = db.execute("SELECT title, started_at FROM class_sessions WHERE id = ?", (s,)).fetchone()
     items = tuple(
@@ -493,34 +493,13 @@ def collect_inputs(db, c, s):
             "SELECT body, url FROM session_items WHERE session_id = ? AND retracted_at IS NULL ORDER BY id", (s,)
         )
     )
-    quizzes = []
-    for q in db.execute("SELECT id, kind, prompt FROM quizzes WHERE session_id = ? AND closed_at IS NOT NULL ORDER BY id", (s,)):
-        result = public_result(db, c, q["id"])
-        if q["kind"] == "short":
-            quizzes.append(ShortQuiz(q["prompt"], result["total"]))
-            continue
-        rows = db.execute("SELECT id, label, is_correct FROM quiz_choices WHERE quiz_id = ? ORDER BY position", (q["id"],)).fetchall()
-        position = {r["id"]: i for i, r in enumerate(rows)}
-        quizzes.append(
-            ChoiceQuiz(
-                prompt=q["prompt"],
-                choices=tuple(QuizChoice(r["label"], bool(r["is_correct"])) for r in rows),
-                distribution=None
-                if result["distribution"] is None
-                else tuple((position[d["choice_id"]], d["percent"]) for d in result["distribution"]),
-                other=None
-                if result["other"] is None
-                else (tuple(position[i] for i in result["other"]["choice_ids"]), result["other"]["percent"]),
-                correct_percent=result["correct_percent"],
-                correct_band=result["correct_band"],
-            )
-        )
+    quizzes = quiz_inputs(db, c, s, [q["id"] for q in closed_quizzes(db, c, s)])
     return PublishInputs(
         folder=FOLDER,
         title=session["title"],
         started_at=datetime.fromisoformat(session["started_at"]),
         items=items,
-        quizzes=tuple(quizzes),
+        quizzes=quizzes,
         deck_files=(DeckFile("index.html", b"<html>slides</html>"),),
         pdf=b"%PDF-1.7 slides",
     )
