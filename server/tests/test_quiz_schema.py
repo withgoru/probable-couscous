@@ -625,7 +625,7 @@ def test_upgrading_from_0006_keeps_existing_sessions_with_no_quiz_shown(tmp_path
     migrate(conn, old, clock)
     c = make_classroom(conn)
     s = make_session(conn, c)
-    assert migrate(conn, MIGRATIONS_DIR, clock) == ["0007_quiz"]
+    assert migrate(conn, MIGRATIONS_DIR, clock)[0] == "0007_quiz"  # 뒤 마이그레이션이 더 있어도 0007이 먼저 적용된다
     row = conn.execute("SELECT quiz_shown_id, quiz_result_shown FROM class_sessions WHERE id = ?", (s,)).fetchone()
     assert tuple(row) == (None, 0)
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
