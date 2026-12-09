@@ -70,7 +70,7 @@
 {#if visible}
 	<section
 		aria-label="출석코드"
-		class="flex w-full flex-col items-center gap-4 overflow-hidden rounded-2xl bg-background p-6 text-foreground"
+		class="flex w-full flex-none flex-col items-center gap-4 overflow-hidden rounded-2xl bg-background p-6 text-foreground"
 	>
 		<div class="flex w-full items-center justify-between">
 			{#if snap?.code}

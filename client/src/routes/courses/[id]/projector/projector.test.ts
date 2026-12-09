@@ -668,3 +668,167 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		expect(sidebar()).toBeNull();
 	});
 });
+
+describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const MESSAGES: ChatMessage[] = [{ id: 1, author: 'student', nickname: '단단한 바위', body: '질문이 있습니다.', at: '2026-03-04T05:01:00+00:00' }];
+	const SHOWN = {
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'open' as const,
+		result_shown: false,
+		count: 0
+	};
+	const state = (o: { quiz?: unknown; chat?: boolean | null; window?: AttendanceWindow | null }): ClassSnapshot =>
+		snapshot({
+			state: {
+				...STATE,
+				attendance: { window: o.window ?? null },
+				...(o.chat === null || o.chat === undefined ? {} : { chat: { read_only: false, on_projector: o.chat, messages: MESSAGES } }),
+				quiz: { shown: o.quiz ?? null }
+			} as LiveState
+		});
+	async function code() {
+		await act(() =>
+			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null })
+		);
+	}
+	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])') as HTMLElement | null;
+	const quizCard = () => screen.queryByRole('region', { name: '퀴즈' });
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.listener = null;
+	});
+
+	it('퀴즈만 열렸으면 사이드바가 생기고, 슬라이드는 남은 자리에 16:9로 맞는다', async () => {
+		await open(state({ quiz: SHOWN }));
+		const aside = sidebar()!;
+		expect(aside).not.toBeNull();
+		expect(aside.className).toContain('w-[400px]');
+		expect(within(aside).getByRole('region', { name: '퀴즈' })).toBeTruthy();
+		const slide = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
+		expect(aside.contains(slide)).toBe(false);
+		expect(slide.closest('[data-stage]')).not.toBeNull();
+	});
+
+	// 출석 × 퀴즈 × 채팅 여덟 가지. 순서는 출석 카드, 퀴즈 카드, 채팅이고 셋 다 없으면 사이드바가 없다
+	const cases: [boolean, boolean, boolean][] = [];
+	for (const a of [false, true]) for (const q of [false, true]) for (const c of [false, true]) cases.push([a, q, c]);
+	it.each(cases)('출석 %s × 퀴즈 %s × 채팅 %s', async (a, q, c) => {
+		await open(state({ quiz: q ? SHOWN : null, chat: c, window: a ? WINDOW : null }));
+		if (a) await code();
+		const want = [a && '출석코드', q && '퀴즈', c && '채팅'].filter(Boolean);
+		if (want.length === 0) {
+			expect(sidebar()).toBeNull();
+			return;
+		}
+		const aside = sidebar()!;
+		expect(aside).not.toBeNull();
+		const got = [...aside.querySelectorAll('section')].map((s) => {
+			const id = s.getAttribute('aria-labelledby');
+			return id ? document.getElementById(id)?.textContent?.trim() : s.getAttribute('aria-label');
+		});
+		expect(got).toEqual(want);
+	});
+
+	it('퀴즈 카드는 채팅 표시 스위치와 상관없다(켜도 꺼도 있다)', async () => {
+		await open(state({ quiz: SHOWN, chat: false }));
+		expect(quizCard()).not.toBeNull();
+		await server(state({ quiz: SHOWN, chat: true }));
+		expect(quizCard()).not.toBeNull();
+		await server(state({ quiz: SHOWN, chat: false }));
+		expect(quizCard()).not.toBeNull();
+	});
+
+	it('퀴즈 카드는 줄어들지 않고 채팅이 남는 높이를 쓴다. 출석코드 카드도 줄어들지 않는다', async () => {
+		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
+		await code();
+		expect(quizCard()!.className).toContain('flex-none');
+		expect(screen.getByRole('region', { name: '출석코드' }).className).toContain('flex-none');
+		expect(screen.getByRole('region', { name: '채팅' }).className).toContain('flex-1');
+	});
+
+	it('채팅은 남는 높이를 재는 상자 안에 있고, 남는 자리가 160px 이하면 가는 띠로 남지 않게 숨는다(T013 720p)', async () => {
+		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
+		await code();
+		const room = document.querySelector('[data-chat-room]') as HTMLElement;
+		expect(room.className).toContain('flex-1');
+		expect(room.className).toContain('[container-type:size]');
+		expect(room.contains(screen.getByRole('region', { name: '채팅' }))).toBe(true);
+		expect(screen.getByRole('region', { name: '채팅' }).className).toContain('[@container(max-height:160px)]:hidden');
+	});
+
+	it('내리면 카드가 사라지고, 출석도 채팅도 없으면 사이드바가 사라진다(AC23). 다시 보이면 나온다', async () => {
+		await open(state({ quiz: SHOWN }));
+		expect(quizCard()).not.toBeNull();
+		await server(state({ quiz: null }));
+		expect(quizCard()).toBeNull();
+		expect(sidebar()).toBeNull();
+		await server(state({ quiz: { ...SHOWN, state: 'closed', result_shown: true, result: { total: 3 }, kind: 'short', choices: [] } }));
+		expect(quizCard()).not.toBeNull();
+	});
+
+	it('내려도 출석코드 카드와 채팅은 남는다', async () => {
+		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
+		await code();
+		await server(state({ quiz: null, chat: true, window: WINDOW }));
+		expect(quizCard()).toBeNull();
+		expect(sidebar()).not.toBeNull();
+		expect(screen.getByRole('region', { name: '채팅' })).toBeTruthy();
+	});
+
+	it('응답 인원이 바뀌면 카드의 인원이 바뀐다', async () => {
+		await open(state({ quiz: SHOWN }));
+		expect(quizCard()!.textContent).toContain('응답 0명');
+		await server(state({ quiz: { ...SHOWN, count: 5 } }));
+		expect(quizCard()!.textContent).toContain('응답 5명');
+	});
+
+	it('수업이 끝나면 카드가 없다', async () => {
+		await open(state({ quiz: SHOWN }));
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, quiz: { shown: null } } as LiveState }));
+		expect(quizCard()).toBeNull();
+	});
+
+	it('교수용 퀴즈 상태(프로젝터에 올 수 없는 모양)가 와도 카드를 그리지 않는다', async () => {
+		await open(snapshot({ state: { ...STATE, quiz: { quizzes: [], shown: null, connected: 0 } } as unknown as LiveState }));
+		expect(quizCard()).toBeNull();
+		expect(sidebar()).toBeNull();
+	});
+
+	it('사이드바의 이름에 퀴즈가 들어간다(출석·퀴즈·채팅 조합)', async () => {
+		await open(state({ quiz: SHOWN, chat: true }));
+		expect(sidebar()!.getAttribute('aria-label')).toBe('퀴즈와 채팅');
+		await server(state({ quiz: SHOWN }));
+		expect(sidebar()!.getAttribute('aria-label')).toBe('퀴즈');
+		await server(state({ quiz: null, chat: true }));
+		expect(sidebar()!.getAttribute('aria-label')).toBeNull();
+	});
+
+	it('N50 교수용 모양이 shown 객체를 갖고 와도 카드·사이드바가 없다', async () => {
+		await open(snapshot({ state: { ...STATE, quiz: { quizzes: [], shown: { id: 31, result_shown: false }, connected: 0 } } as unknown as LiveState }));
+		expect(quizCard()).toBeNull();
+		expect(sidebar()).toBeNull();
+	});
+
+	it('N57-59 사이드바 이름: 출석+퀴즈 조합', async () => {
+		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
+		await code();
+		expect(sidebar()!.getAttribute('aria-label')).toBe('출석, 퀴즈와 채팅');
+		await server(state({ quiz: SHOWN, chat: false, window: WINDOW }));
+		expect(sidebar()!.getAttribute('aria-label')).toBe('출석과 퀴즈');
+	});
+
+	it('N75-76 채팅 상자는 세로 flex에서 줄어들 수 있다', async () => {
+		await open(state({ quiz: SHOWN, chat: true }));
+		const room = document.querySelector('[data-chat-room]') as HTMLElement;
+		expect(room.className).toContain('min-h-0');
+		expect(room.className).toContain('flex-col');
+	});
+});
