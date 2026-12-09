@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+PUBLISH_NOT_CONFIGURED = "공개 기능이 설정되지 않았습니다. 서버 설정을 확인해 주세요."
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -32,10 +34,34 @@ class Settings:
     deck_max_bytes: int = 100 * 1024 * 1024  # 올리는 zip(002 AC6)
     deck_max_unzipped_bytes: int = 300 * 1024 * 1024  # 풀었을 때(압축 폭탄 막기)
     deck_max_files: int = 5000
+    # 006 수업 후 공개: GitHub 앱. 다섯 값이 모두 있어야 공개 기능이 켜진다
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    github_app_client_id: str = ""
+    github_app_client_secret: str = field(default="", repr=False)
+    github_app_private_key: str = field(default="", repr=False)
+    pdf_max_bytes: int = 50 * 1024 * 1024  # 슬라이드 PDF(006 AC7)
 
     @property
     def deck_root(self) -> Path:
         return (self.data_dir or self.database_path.parent) / "decks"
+
+    @property
+    def publish_configured(self) -> bool:
+        return all(
+            v.strip()
+            for v in (
+                self.github_app_id,
+                self.github_app_slug,
+                self.github_app_client_id,
+                self.github_app_client_secret,
+                self.github_app_private_key,
+            )
+        )
+
+    def publish_setup_problem(self) -> str | None:
+        """공개 기능을 쓸 수 없으면 화면에 보일 문구, 쓸 수 있으면 None. 수업 기능에는 영향이 없다."""
+        return None if self.publish_configured else PUBLISH_NOT_CONFIGURED
 
     @classmethod
     def env_names(cls) -> list[str]:
@@ -65,6 +91,13 @@ def _to_int(key: str, value: str) -> int:
         raise ConfigError(f"{key}는 숫자여야 합니다. 현재 값: {value!r}") from None
 
 
+def _to_positive_int(key: str, value: str) -> int:
+    number = _to_int(key, value)
+    if number <= 0:
+        raise ConfigError(f"{key}는 0보다 큰 숫자여야 합니다. 현재 값: {value!r}")
+    return number
+
+
 def _to_id_list(key: str, value: str) -> tuple[int, ...]:
     parts = [p.strip() for p in value.split(",") if p.strip()]
     try:
@@ -90,6 +123,15 @@ def load_settings(
             kwargs[f.name] = _to_id_list(key, raw)
         elif f.name in ("mail_rate_per_sec", "deck_max_bytes", "deck_max_unzipped_bytes", "deck_max_files"):
             kwargs[f.name] = _to_int(key, raw)
+        elif f.name == "pdf_max_bytes":
+            kwargs[f.name] = _to_positive_int(key, raw)
+        elif f.name == "github_app_id":
+            if not raw.strip().isdigit():
+                raise ConfigError(f"{key}는 숫자여야 합니다(GitHub 앱 설정 화면의 App ID).")
+            kwargs[f.name] = raw.strip()
+        elif f.name == "github_app_private_key":
+            # .env에서는 한 줄로 쓸 수 있게 글자 그대로의 \n을 줄바꿈으로 바꾼다
+            kwargs[f.name] = raw.replace("\\n", "\n")
         elif f.name in ("database_path", "client_dist", "data_dir"):
             kwargs[f.name] = Path(raw)
         else:

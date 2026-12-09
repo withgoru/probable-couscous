@@ -14,6 +14,17 @@ from app.config import Settings
 from app.db import connect
 from app.main import create_app
 
+
+@pytest.fixture
+def fake_github():
+    """가짜 GitHub 서버(006). 끝날 때 규칙 위반(published/ 밖 트리 항목, force, 한정 없는 토큰)이 없는지 검사한다."""
+    from fake_github import FakeGitHub
+
+    with FakeGitHub() as server:
+        yield server
+        server.assert_clean()
+
+
 BASE = "http://localhost:8000"
 ORIGIN = {"Origin": BASE}
 PROFILES = {
