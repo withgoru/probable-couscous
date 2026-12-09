@@ -6,6 +6,8 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.165.1",
     "uvicorn==0.55.0",
+    "PyJWT[crypto]==2.15.1",  # 006 공개: 앱 비밀키(RS256)로 GitHub 앱 JWT 서명
+    "cryptography==51.0.1",  # 006 공개: PyJWT의 RS256이 요구. 서명에만 쓴다
     "websockets==17.4",  # uvicorn이 WebSocket(교수 화면 실시간)을 서비스하려면 필요하다. 없으면 연결이 거부된다
 ]
 
