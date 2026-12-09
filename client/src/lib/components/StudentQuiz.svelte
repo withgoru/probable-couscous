@@ -2,12 +2,14 @@
 	import { tick, untrack } from 'svelte';
 	import { ApiError, answerQuiz } from '#lib/api.js';
 	import { chatLength } from '#lib/chat.js';
-	import { shortChoices, type MyAnswer, type ShownQuiz } from '#lib/quiz.js';
+	import { shortChoices, verdict as verdictOf, type MyAnswer, type ShownQuiz } from '#lib/quiz.js';
 	import Icon from './Icon.svelte';
+	import PublicQuizResult from './PublicQuizResult.svelte';
 
 	// 학생 수업 화면의 퀴즈 카드(005 T020, AC16, AC17). 밑줄 탭 위에 놓인다. 퀴즈마다 새로 그린다(부모가 퀴즈 번호로 키를 둔다).
 	// 낸 답의 진실은 서버에서 받은 `quiz.mine` 하나다. 이 컴포넌트는 고르는 중인 답(draft)만 들고 있다.
-	// 응답 수와 분포는 없다(AC20). 마감 뒤의 내 답 안내와 결과는 T021
+	// 응답 수와 분포는 없다(AC20). 마감하면 입력이 막히고 내 최종 답이 보인다(AC18, T021). 교수가 결과를 보이면 고르기와 버튼을 거두고
+	// 정답과 보호한 결과(`PublicQuizResult`), 내 답과 맞음·틀림이 보인다(AC19). 내 답을 아직 모르면(`mine` undefined) 그 줄들은 그리지 않는다
 	let {
 		classroomId,
 		sessionId,
@@ -39,7 +41,12 @@
 
 	const tidy = (value: string) => value.normalize('NFC').trim();
 	const closed = $derived(quiz.state !== 'open');
+	const resultView = $derived(closed && quiz.result_shown && !!quiz.result);
+	const verdict = $derived(verdictOf(quiz));
 	const mine = $derived(quiz.mine ?? null);
+	const mineLabel = $derived(
+		quiz.kind === 'short' ? (mine?.text ?? '') : (quiz.choices.find((c) => c.id === mine?.choice_id)?.label ?? '')
+	);
 	const twoColumns = $derived(shortChoices(quiz.choices.map((c) => c.label)));
 
 	let picked = $state<number | null>(untrack(() => quiz.mine?.choice_id ?? null));
@@ -66,6 +73,7 @@
 	// 답을 보냈는데 서버가 받았는지 모르는 때가 있었다
 	let unsure = false;
 	let title = $state<HTMLElement | null>(null);
+	let card = $state<HTMLElement | null>(null);
 	let choices = $state<HTMLFieldSetElement | null>(null);
 	// 마감되는 순간. DOM이 바뀌기 전이라 초점이 어디 있었는지 알 수 있다
 	let wasClosed = untrack(() => closed);
@@ -84,6 +92,18 @@
 			}
 			// 선택지가 막히면 초점이 본문으로 빠져 화살표 키가 슬라이드를 넘긴다. 카드 제목으로 옮긴다
 			if (choices?.contains(document.activeElement)) void tick().then(() => title?.focus());
+		});
+	});
+
+	// 결과가 나타나면 고르기와 버튼이 사라진다. 초점이 거기 있었으면 카드 제목으로 옮긴다
+	let wasResult = untrack(() => resultView);
+	$effect.pre(() => {
+		const now = resultView;
+		const before = wasResult;
+		wasResult = now;
+		if (!now || before) return;
+		untrack(() => {
+			if (card?.contains(document.activeElement)) void tick().then(() => title?.focus());
 		});
 	});
 
@@ -163,10 +183,37 @@
 	}
 </script>
 
-<section data-quiz-card aria-labelledby="{uid}-title" class="flex flex-col gap-2 rounded-lg border border-border p-3">
+<section bind:this={card} data-quiz-card aria-labelledby="{uid}-title" class="flex flex-col gap-2 rounded-lg border border-border p-3">
 	<h2 bind:this={title} id="{uid}-title" tabindex="-1" class="flex items-center gap-1.5 text-sm font-semibold outline-none">
 		<Icon name="help-circle" class="size-4" />퀴즈
 	</h2>
+	{#snippet myAnswer()}
+		<!-- 내 최종 답(AC18, AC19). 아직 모르면(undefined) 아무것도 그리지 않는다. 답을 내지 않았다고 잘못 알리지 않게 -->
+		{#if quiz.mine === null}
+			<p data-quiz-none class="text-sm">답을 내지 않았습니다.</p>
+		{/if}
+	{/snippet}
+	{#if resultView}
+		<p class="font-medium break-words">{quiz.prompt}</p>
+		<PublicQuizResult {quiz} />
+		{#if mine}
+			<p data-quiz-mine class="flex items-start gap-1.5 text-sm">
+				<Icon name="user" class="mt-0.5 size-4 shrink-0" />
+				<span class="min-w-0 break-words"><span class="font-medium">내 답:</span> {mineLabel}</span>
+			</p>
+		{/if}
+		{@render myAnswer()}
+		{#if verdict === 'correct' || verdict === 'wrong'}
+			<p
+				data-quiz-verdict
+				class="flex items-center gap-1 text-sm font-semibold {verdict === 'correct' ? 'text-success-text' : 'text-destructive-strong'}"
+			>
+				<Icon name={verdict === 'correct' ? 'check' : 'xmark'} class="size-4" />{verdict === 'correct' ? '맞았습니다' : '틀렸습니다'}
+			</p>
+		{/if}
+		<!-- 결과가 나타나는 순간의 낭독은 수업 화면의 알림 자리가 한다. 여기는 글만 보인다(글이 든 채 새로 생긴 알림 자리가 겹쳐 읽히지 않게) -->
+		<p data-quiz-status class="text-sm font-medium">{status}</p>
+	{:else}
 	<form class="flex flex-col gap-2" novalidate onsubmit={submit}>
 		{#if quiz.kind === 'choice'}
 			<fieldset bind:this={choices} class="min-w-0" disabled={closed} aria-describedby="{uid}-error">
@@ -221,12 +268,13 @@
 			</p>
 			{#if mine?.text}
 				<p data-quiz-mine class="flex items-start gap-1.5 text-sm">
-					<Icon name="check" class="mt-0.5 size-4 shrink-0" />
+					<Icon name="user" class="mt-0.5 size-4 shrink-0" />
 					<span class="min-w-0 break-words"><span class="font-medium">내 답:</span> {mine.text}</span>
 				</p>
 			{/if}
 		{/if}
 		<!-- 상태 줄과 오류는 늘 있는 알림 자리다. 비어 있으면 화면 흐름을 차지하지 않는다 -->
+		{#if closed}{@render myAnswer()}{/if}
 		<p role="status" data-quiz-status class={status ? 'text-sm font-medium' : 'sr-only'}>{status}</p>
 		<p id="{uid}-error" role="alert" class={error ? 'text-sm font-medium text-destructive-strong' : 'sr-only'}>{error}</p>
 		<button
@@ -238,4 +286,5 @@
 			{changed ? '답 바꾸기' : '답 내기'}
 		</button>
 	</form>
+	{/if}
 </section>
