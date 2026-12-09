@@ -656,6 +656,19 @@ describe('마감과 결과 (T021, AC18~AC20)', () => {
 		expect(mark.outerHTML).not.toBe(container.querySelector('[data-quiz-correct] svg')!.outerHTML);
 	});
 
+	it('마감 문구는 색과 함께 아이콘과 글로 보인다(AC30): 마감 카드와 결과 카드 모두', () => {
+		const closed = mount({ ...CLOSED_QUIZ, mine: null });
+		expect(closed.container.querySelector('[data-quiz-status] svg')).not.toBeNull();
+		closed.unmount();
+		const result = mount(withResult(101));
+		expect(result.container.querySelector('[data-quiz-status] svg')).not.toBeNull();
+	});
+
+	it('열린 카드의 상태 줄에는 아이콘이 없다(마감일 때만)', () => {
+		const { container } = mount({ ...CHOICE, mine: { choice_id: 101, text: null } });
+		expect(container.querySelector('[data-quiz-status] svg')).toBeNull();
+	});
+
 	it('결과 보기의 마감 문구는 알림 자리가 아니다(낭독이 겹치지 않게)', () => {
 		const { container } = mount(withResult(101));
 		expect(container.querySelector('[data-quiz-status]')!.getAttribute('role')).toBeNull();

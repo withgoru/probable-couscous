@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { shortChoices, type ShownQuiz } from '#lib/quiz.js';
+	import Icon from './Icon.svelte';
 	import PublicQuizResult from './PublicQuizResult.svelte';
 
 	// 프로젝터 오른쪽 사이드바의 퀴즈 카드(005 AC21~AC24, T022). 출석코드 카드 아래, 채팅 위에 있다.
@@ -38,7 +39,7 @@
 			</ul>
 		{/if}
 		<div class="flex flex-col gap-1 text-xl">
-			{#if quiz.state === 'closed'}<p class="font-semibold">마감되었습니다</p>{/if}
+			{#if quiz.state === 'closed'}<p class="flex items-center gap-2 font-semibold"><Icon name="lock" class="size-6" />마감되었습니다</p>{/if}
 			{#if count !== null}<p class="tabular-nums">응답 {count}명</p>{/if}
 		</div>
 	{/if}

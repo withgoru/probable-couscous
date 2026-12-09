@@ -1002,3 +1002,335 @@ test.describe('004 채팅 (AC33)', () => {
 		await room.context.close();
 	});
 });
+
+test.describe('005 퀴즈 (AC30)', () => {
+	const LIVE = '[role="status"], [role="alert"], [role="log"], [aria-live="polite"], [aria-live="assertive"]';
+
+	/** 진행 중 회차(출석은 건너뜀), 명단 학생 하나, 준비된 퀴즈. 학생은 자기 컨텍스트로 들어와 둔다. */
+	async function quizClass(browser: Browser, prefix: string, quizzes: object[] = []) {
+		const one = student(prefix, '박지우', '20246666');
+		const room = await classroomWith([one], `접근성 퀴즈 ${Date.now()}`);
+		const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '11주차' } })).json();
+		const base = `/api/classrooms/${room.id}/sessions/${session.id}`;
+		const made: { id: number; prompt: string; choices: { id: number; label: string }[] }[] = [];
+		for (const q of quizzes) {
+			const res = await room.api.post(`${base}/quizzes`, { data: q });
+			expect(res.status(), await res.text()).toBe(201);
+			made.push((await res.json()).quiz);
+		}
+		const upload = await room.api.put(`${base}/deck?filename=deck.zip`, { headers: { 'Content-Type': 'application/zip' }, data: readFileSync(DECK_ZIP) });
+		expect(upload.status(), await upload.text()).toBe(200);
+		expect((await room.api.post(`${base}/start`)).status()).toBe(200);
+		await skipAttendance(room.api, room.id, session.id);
+		const run = async (id: number, action: string) => expect((await room.api.post(`${base}/quizzes/${id}/${action}`)).status()).toBe(200);
+		const enterAs = async (viewport = PHONE) => {
+			const context = await browser.newContext({ viewport });
+			const phone = await context.newPage();
+			await requestCode(phone, room.token, one.email);
+			await typeCode(phone, await lastCode(one.email));
+			await phone.getByRole('button', { name: '확인하고 입장' }).click();
+			await expect(phone.getByTitle('수업 슬라이드')).toBeVisible();
+			await noTransitions(phone);
+			return { phone, context };
+		};
+		return { ...room, sessionId: session.id as number, base, made, run, enterAs };
+	}
+
+	/** 상태는 색만이 아니라 아이콘과 글로 보인다. */
+	async function expectIconAndText(node: Locator, text: string | RegExp) {
+		await expect(node).toBeVisible();
+		await expect(node).toContainText(text);
+		expect(await node.locator('svg').count(), `${text}: 아이콘이 있다`).toBeGreaterThan(0);
+	}
+
+	async function tabBackTo(page: Page, target: Locator, issues: FocusIssue[], max = 30) {
+		for (let i = 0; i < max; i++) {
+			await page.keyboard.press('Shift+Tab');
+			issues.push(...(await checkFocused(page)));
+			if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
+		}
+		throw new Error(`Shift+Tab을 ${max}번 눌러도 닿지 않았습니다: ${target}`);
+	}
+
+	/** 낭독 자리(`[data-quiz-announce]`, 카드 상태 줄)에 쓰인 글을 차례로 모은다. 비웠다 쓰는 것은 한 번으로 센다. */
+	async function recordSpeech(page: Page) {
+		await page.evaluate(() => {
+			const w = window as unknown as { __spoken: string[] };
+			w.__spoken = [];
+			const last = new WeakMap<Element, string>();
+			const watch = (el: Element) => {
+				const take = () => {
+					const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+					if (text && last.get(el) !== text) w.__spoken.push(text);
+					last.set(el, text);
+				};
+				new MutationObserver(take).observe(el, { subtree: true, childList: true, characterData: true });
+				take();
+			};
+			watch(document.querySelector('[data-quiz-announce]')!);
+			// 카드는 나중에 생기므로 body에서 상태 줄(role=status)이 생기는 대로 본다
+			const seen = new WeakSet<Element>();
+			const scan = () => document.querySelectorAll('[data-quiz-card] [role="status"]').forEach((el) => !seen.has(el) && (seen.add(el), watch(el)));
+			scan();
+			new MutationObserver(scan).observe(document.body, { subtree: true, childList: true });
+		});
+		return () => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken);
+	}
+
+	const LONG = 'ㄱ'.repeat(100);
+
+	test('학생(390px): 키보드만으로 고르고 답하며, 마감·결과에서도 초점이 남고, 상태는 아이콘과 글, 낭독은 한 번씩', async ({ browser }) => {
+		test.setTimeout(180_000);
+		const issues: FocusIssue[] = [];
+		const room = await quizClass(browser, 'a11y-quiz-s', [
+			{ kind: 'choice', prompt: '안전한 메서드는?', choices: ['GET', 'POST', 'PUT'], correct: 0 },
+			{ kind: 'choice', prompt: '멱등하지 않은 메서드는?', choices: ['GET', 'POST', 'PUT'], correct: 1 },
+			{ kind: 'choice', prompt: '가장 알맞은 것은?', choices: ['가', '나'], correct: 0 },
+			{ kind: 'short', prompt: '우리나라의 수도는?' },
+			{ kind: 'choice', prompt: '아주 긴 문제 '.repeat(25).trim(), choices: [LONG, LONG.replace(/ㄱ/g, 'ㄴ')], correct: 0 }
+		]);
+		const [right, wrong, silent, short, long] = room.made;
+		const { phone, context } = await room.enterAs();
+		const card = phone.locator('[data-quiz-card]');
+		const heading = card.getByRole('heading', { name: '퀴즈' });
+		const spoken = await recordSpeech(phone);
+		const submit = card.getByRole('button', { name: /^답 (내기|바꾸기)$/ });
+
+		// 열림: 선택지는 한 묶음(라디오 그룹)이고 문제가 이름이다. Tab으로 들어가 화살표로 고르고 Enter로 낸다
+		await room.run(right.id, 'open');
+		const group = card.getByRole('group', { name: '안전한 메서드는?' });
+		await expect(group).toBeVisible();
+		await expectNoAxeViolations(phone, '열린 학생 퀴즈 카드');
+		await expectNoHorizontalScroll(phone, '열린 학생 퀴즈 카드(390px)');
+		await tabTo(phone, card.getByRole('radio').first(), issues);
+		await phone.keyboard.press('ArrowDown'); // POST
+		await phone.keyboard.press('ArrowUp'); // GET
+		await expect(card.getByRole('radio', { name: 'GET' })).toBeChecked();
+		await tabTo(phone, submit, issues, 5);
+		await phone.keyboard.press('Enter');
+		await expect(card.getByRole('radio', { name: /^GET.*내 답/ })).toBeChecked();
+		await expectIconAndText(card.getByRole('radio', { name: /^GET.*내 답/ }).locator('xpath=ancestor::label'), '내 답');
+		await expect(card.locator('[data-quiz-count]')).toHaveCount(0); // 객관식에는 글자 수 줄이 없다
+
+		// 마감: 선택지에 초점이 있어도 사라지지 않고 카드 제목으로 옮겨진다(초점이 body로 떨어지지 않는다)
+		await card.getByRole('radio', { name: /^GET/ }).focus();
+		await room.run(right.id, 'close');
+		await expect(card.locator('[data-quiz-status]')).toHaveText('퀴즈가 마감되었습니다.');
+		await expect(heading).toBeFocused();
+		await expectIconAndText(card.locator('[data-quiz-status]'), '퀴즈가 마감되었습니다.'); // 마감 상태는 아이콘과 글
+		await expect(submit).toHaveAttribute('aria-disabled', 'true');
+		await expectNoAxeViolations(phone, '마감된 학생 퀴즈 카드');
+		await expectNoHorizontalScroll(phone, '마감된 학생 퀴즈 카드(390px)');
+
+		// 결과: 초점이 흐린 버튼에 있었으면 카드 제목으로 옮겨진다. 정답·맞았습니다는 아이콘과 글
+		await tabTo(phone, submit, issues, 5);
+		await room.run(right.id, 'show');
+		await expectIconAndText(card.locator('[data-quiz-correct]'), '정답: GET');
+		await expectIconAndText(card.locator('[data-quiz-verdict]'), '맞았습니다');
+		await expectIconAndText(card.locator('[data-quiz-mine]'), '내 답: GET');
+		await expect(heading).toBeFocused();
+		await expectNoAxeViolations(phone, '맞은 결과 학생 퀴즈 카드');
+		await expectNoHorizontalScroll(phone, '맞은 결과 학생 퀴즈 카드(390px)');
+		const firstRound = await spoken(); // 첫 퀴즈(열림→답→마감→결과)까지 읽힌 글을 그때 한 번 받아 둔다
+
+		// 결과 카드에서 Tab으로 닿는 요소(없으면 채팅 탭 등 다음 요소)도 링과 크기를 본다
+		for (let i = 0; i < 3; i++) {
+			await phone.keyboard.press('Tab');
+			issues.push(...(await checkFocused(phone)));
+		}
+
+		// 틀린 답, 답 없음
+		await room.run(wrong.id, 'open');
+		await expect(card.getByRole('group', { name: '멱등하지 않은 메서드는?' })).toBeVisible();
+		await tabTo(phone, card.getByRole('radio').first(), issues);
+		await phone.keyboard.press('ArrowDown');
+		await phone.keyboard.press('ArrowDown'); // PUT
+		await tabTo(phone, submit, issues, 5);
+		await phone.keyboard.press('Enter');
+		await expect(card.getByRole('radio', { name: /^PUT.*내 답/ })).toBeChecked();
+		await room.run(wrong.id, 'close');
+		await room.run(wrong.id, 'show');
+		await expectIconAndText(card.locator('[data-quiz-verdict]'), '틀렸습니다');
+		await expectNoAxeViolations(phone, '틀린 결과 학생 퀴즈 카드');
+		await expectNoHorizontalScroll(phone, '틀린 결과 학생 퀴즈 카드(390px)');
+		await room.run(silent.id, 'open');
+		await expect(card.getByRole('group', { name: '가장 알맞은 것은?' })).toBeVisible();
+		await room.run(silent.id, 'close');
+		await room.run(silent.id, 'show');
+		await expect(card.locator('[data-quiz-none]')).toHaveText('답을 내지 않았습니다.');
+		await expect(card.locator('[data-quiz-verdict]')).toHaveCount(0);
+		await expectNoAxeViolations(phone, '답 없음 결과 학생 퀴즈 카드');
+		await expectNoHorizontalScroll(phone, '답 없음 결과 학생 퀴즈 카드(390px)');
+
+		// 단답: 글자 수 줄은 알림 자리가 아니고(쓸 때마다 읽지 않는다), 키보드로 쓰고 Enter로 낸다
+		await room.run(short.id, 'open');
+		const box = card.getByRole('textbox', { name: '우리나라의 수도는?' });
+		await expect(box).toBeVisible();
+		await tabTo(phone, box, issues);
+		await phone.keyboard.type('서울');
+		const counter = card.locator('[data-quiz-count]');
+		await expect(counter).toHaveText('98자 남음');
+		expect(await counter.evaluate((el, live) => el.closest(live) === null, LIVE), '글자 수는 알림 자리 밖').toBe(true);
+		await expect(box).toHaveAttribute('aria-describedby', /count/);
+		await phone.keyboard.press('Enter');
+		await expect(card.locator('[data-quiz-mine]')).toContainText('서울');
+		await expectIconAndText(card.locator('[data-quiz-mine]'), '내 답: 서울');
+		await expectNoAxeViolations(phone, '답을 낸 단답 카드');
+		await expectNoHorizontalScroll(phone, '답을 낸 단답 카드(390px)');
+		await room.run(short.id, 'close');
+		await room.run(short.id, 'show');
+		await expect(card).toContainText('응답 1명');
+		await expect(card).toContainText('내 답: 서울');
+		await expectNoAxeViolations(phone, '단답 결과 학생 퀴즈 카드');
+		await expectNoHorizontalScroll(phone, '단답 결과 학생 퀴즈 카드(390px)');
+
+		// 100자 선택지와 긴 문제도 390px에서 가로로 넘치지 않는다(열림·마감·결과)
+		await room.run(long.id, 'open');
+		await expect(card.getByRole('radio')).toHaveCount(2);
+		await expectNoHorizontalScroll(phone, '긴 선택지 열린 카드');
+		await expectNoAxeViolations(phone, '긴 선택지 열린 카드');
+		await room.run(long.id, 'close');
+		await expect(card.locator('[data-quiz-status]')).toHaveText('퀴즈가 마감되었습니다.');
+		await expectNoHorizontalScroll(phone, '긴 선택지 마감 카드');
+		await room.run(long.id, 'show');
+		await expect(card.locator('[data-quiz-correct]')).toBeVisible();
+		await expectNoHorizontalScroll(phone, '긴 선택지 결과 카드');
+		await expectNoAxeViolations(phone, '긴 선택지 결과 카드');
+
+		// 낭독: 앞의 두 퀴즈(맞은 쪽)에서 열림·답·마감·결과가 각각 정확히 한 번씩 읽힌다
+		const said = await spoken();
+		expect(firstRound[0]).toBe('퀴즈가 열렸습니다.');
+		expect(firstRound.filter((t) => t === '퀴즈가 열렸습니다.')).toHaveLength(1);
+		expect(firstRound.filter((t) => t.startsWith('답을 냈습니다.'))).toHaveLength(1);
+		expect(firstRound.filter((t) => t === '퀴즈가 마감되었습니다.')).toHaveLength(1);
+		expect(firstRound.filter((t) => t === '결과가 공개되었습니다. 맞았습니다.')).toHaveLength(1);
+		expect(firstRound.indexOf('퀴즈가 열렸습니다.')).toBeLessThan(firstRound.findIndex((t) => t.startsWith('답을 냈습니다.')));
+		expect(firstRound.findIndex((t) => t.startsWith('답을 냈습니다.'))).toBeLessThan(firstRound.indexOf('퀴즈가 마감되었습니다.'));
+		expect(firstRound.indexOf('퀴즈가 마감되었습니다.')).toBeLessThan(firstRound.indexOf('결과가 공개되었습니다. 맞았습니다.'));
+		expect(said.join('|'), '응답 수나 글자 수 숫자는 읽지 않는다').not.toMatch(/\d+명|\d+자 남음/);
+		// 틀림·답 없음·단답 결과도 각각 한 번씩 읽힌다
+		expect(said.filter((t) => t === '결과가 공개되었습니다. 틀렸습니다.')).toHaveLength(1);
+		expect(said.filter((t) => t === '결과가 공개되었습니다. 답을 내지 않았습니다.'), '답 없는 퀴즈 둘(가장 알맞은 것은?, 긴 선택지)').toHaveLength(2);
+		expect(said.filter((t) => t === '결과가 공개되었습니다.')).toHaveLength(1);
+
+		expect(unique(issues), '학생 퀴즈 카드의 포커스 링·크기 문제').toEqual([]);
+		await context.close();
+	});
+
+	test('교수: 키보드만으로 관리 페이지에서 퀴즈 만들기 → 수업 화면에서 열기·마감·결과 보이기·내리기, 프로젝터 카드 점검', async ({ browser }) => {
+		test.setTimeout(180_000);
+		const issues: FocusIssue[] = [];
+		const room = await quizClass(browser, 'a11y-quiz-p');
+		const { phone, context: phoneContext } = await room.enterAs();
+		const profContext = await browser.newContext({ viewport: DESKTOP });
+		const admin = await profContext.newPage();
+		await admin.goto('/api/auth/github/login');
+		await admin.waitForURL('**/courses');
+		await admin.goto(`/courses/${room.id}/admin`);
+		await noTransitions(admin);
+
+		// 1) 관리 페이지: 키보드만으로 객관식과 단답을 만든다(AC1~AC3). 작은 단추와 정답 라디오의 크기·링을 지나가며 본다
+		const card = admin.locator('section', { has: admin.getByRole('heading', { name: '퀴즈', exact: true }) });
+		await tabTo(admin, card.getByRole('button', { name: '퀴즈 만들기' }), issues, 120);
+		await admin.keyboard.press('Enter');
+		const form = card.getByRole('form', { name: '새 퀴즈' });
+		await expect(form.getByRole('textbox', { name: '문제' })).toBeFocused();
+		await admin.keyboard.type('안전한 HTTP 메서드는?');
+		await tabTo(admin, form.getByRole('textbox', { name: '선택지 1' }), issues);
+		await admin.keyboard.type('GET');
+		await tabTo(admin, form.getByRole('textbox', { name: '선택지 2' }), issues);
+		await admin.keyboard.type('POST');
+		await tabTo(admin, form.getByRole('radio', { name: /^1\. GET$/ }), issues);
+		await admin.keyboard.press('Space');
+		await expect(form.getByRole('radio', { name: /^1\. GET$/ })).toBeChecked();
+		await expectNoAxeViolations(admin, '관리 페이지 퀴즈 만들기 폼');
+		await tabTo(admin, form.getByRole('button', { name: '저장' }), issues);
+		await admin.keyboard.press('Enter');
+		const adminItems = card.getByRole('list', { name: '퀴즈 목록' }).getByRole('listitem');
+		await expect(adminItems).toHaveCount(1);
+		await tabTo(admin, card.getByRole('button', { name: '퀴즈 만들기' }), issues, 60);
+		await admin.keyboard.press('Enter');
+		const shortForm = card.getByRole('form', { name: '새 퀴즈' });
+		await tabTo(admin, shortForm.getByRole('radio', { name: '객관식' }), issues);
+		await admin.keyboard.press('ArrowRight'); // 단답
+		await expect(shortForm.getByRole('radio', { name: '단답' })).toBeChecked();
+		await tabTo(admin, shortForm.getByRole('textbox', { name: '문제' }), issues);
+		await admin.keyboard.type('우리나라의 수도는?');
+		await tabTo(admin, shortForm.getByRole('button', { name: '저장' }), issues);
+		await admin.keyboard.press('Enter');
+		await expect(adminItems).toHaveCount(2);
+		await expectNoAxeViolations(admin, '퀴즈를 만든 관리 페이지');
+
+		// 2) 수업 화면(교수)과 프로젝터
+		const teacher = await profContext.newPage();
+		await teacher.goto(`/courses/${room.id}/live`);
+		await noTransitions(teacher);
+		const projector = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
+		await projector.goto('/api/auth/github/login');
+		await projector.waitForURL('**/courses');
+		await projector.goto(`/courses/${room.id}/projector`);
+		await noTransitions(projector);
+		await tabTo(teacher, teacher.getByRole('tab', { name: /^채팅/ }), issues, 60);
+		await teacher.keyboard.press('ArrowRight');
+		await expect(teacher.getByRole('tab', { name: '퀴즈' })).toHaveAttribute('aria-selected', 'true');
+		const panel = teacher.getByRole('tabpanel', { name: '퀴즈' });
+		const items = panel.getByRole('list', { name: '퀴즈 목록' }).locator(':scope > li');
+		await expect(items).toHaveCount(2);
+		const first = items.nth(0);
+		const badge = first.locator('.badge', { hasText: /준비됨|열림|마감됨/ });
+		await expectIconAndText(badge, '준비됨');
+		await expectNoAxeViolations(teacher, '교수 퀴즈 탭(준비됨)');
+
+		// 3) 열기(Enter): 초점은 마감으로. 학생 답이 들어와 숫자가 바뀌어도 초점이 남고, 숫자는 알림 자리가 아니다(AC30)
+		await tabTo(teacher, first.getByRole('button', { name: '열기' }), issues, 60);
+		await teacher.keyboard.press('Enter');
+		await expect(first.getByRole('button', { name: '마감' })).toBeFocused();
+		await expectIconAndText(badge, '열림');
+		const countLine = first.getByText(/응답 \d+명 \/ 접속 \d+명/);
+		expect(await countLine.evaluate((el, live) => el.closest(live) === null, LIVE), '응답 수는 알림 자리 밖').toBe(true);
+		await expectNoAxeViolations(teacher, '교수 퀴즈 탭(열림)');
+		await expect(projector.getByRole('region', { name: '퀴즈' })).toBeVisible({ timeout: 5_000 });
+		await expectNoAxeViolations(projector, '프로젝터(열림)');
+		const listed = (await (await room.api.get(`${room.base}/quizzes`)).json()).quizzes as { id: number; choices: { id: number }[] }[];
+		const answered = await phone.evaluate(
+			async ([url, body]) => (await fetch(url as string, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status,
+			[`/api/class/${room.id}/sessions/${room.sessionId}/quizzes/${listed[0].id}/answers`, { choice_id: listed[0].choices[0].id, client_key: `a11y-${Date.now()}` }] as const
+		);
+		expect(answered).toBe(201);
+		await expect(first).toContainText('응답 1명 / 접속 1명');
+		await expect(first.getByRole('button', { name: '마감' })).toBeFocused(); // 숫자가 바뀌어도 초점이 남는다
+
+		// 4) 마감(Enter) → 확인 창(초점은 취소) → Tab → 마감(Enter) → 초점은 결과 접기
+		await teacher.keyboard.press('Enter');
+		const dialog = teacher.getByRole('alertdialog');
+		await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused();
+		await expectNoAxeViolations(teacher, '마감 확인 창');
+		await teacher.keyboard.press('Tab');
+		await expect(dialog.getByRole('button', { name: '마감' })).toBeFocused();
+		issues.push(...(await checkFocused(teacher)));
+		await teacher.keyboard.press('Enter');
+		await expect(dialog).toHaveCount(0);
+		await expect(first.getByRole('button', { name: '결과 접기' })).toBeFocused();
+		await expectIconAndText(badge, '마감됨');
+		await expectNoAxeViolations(teacher, '교수 퀴즈 탭(마감, 결과 펼침)');
+		await expect(projector.getByRole('region', { name: '퀴즈' })).toContainText('마감되었습니다', { timeout: 5_000 });
+		await expectIconAndText(projector.getByRole('region', { name: '퀴즈' }).locator('p', { hasText: '마감되었습니다' }), '마감되었습니다');
+		await expectNoAxeViolations(projector, '프로젝터(마감)');
+
+		// 5) 결과 보이기(Enter) → 내리기(Enter): Shift+Tab으로 거꾸로 닿는다
+		await tabBackTo(teacher, first.getByRole('button', { name: '결과 보이기' }), issues);
+		await teacher.keyboard.press('Enter');
+		await expect(first).toContainText('결과 공개');
+		await expect(projector.getByRole('region', { name: '퀴즈' }).locator('[data-quiz-correct]')).toBeVisible({ timeout: 5_000 });
+		await expectNoAxeViolations(projector, '프로젝터(결과)');
+		await expectNoAxeViolations(teacher, '교수 퀴즈 탭(결과 공개)');
+		await tabTo(teacher, first.getByRole('button', { name: '내리기' }), issues, 10);
+		await teacher.keyboard.press('Enter');
+		await expect(first).not.toContainText('결과 공개');
+		await expect(projector.getByRole('region', { name: '퀴즈' })).toHaveCount(0, { timeout: 5_000 });
+
+		expect(unique(issues), '관리 페이지와 교수 퀴즈 탭의 포커스 링·크기 문제').toEqual([]);
+		await phoneContext.close();
+		await profContext.close();
+	});
+});

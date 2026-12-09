@@ -212,7 +212,7 @@
 			</p>
 		{/if}
 		<!-- 결과가 나타나는 순간의 낭독은 수업 화면의 알림 자리가 한다. 여기는 글만 보인다(글이 든 채 새로 생긴 알림 자리가 겹쳐 읽히지 않게) -->
-		<p data-quiz-status class="text-sm font-medium">{status}</p>
+		<p data-quiz-status class="flex items-center gap-1 text-sm font-medium"><Icon name="lock" class="size-4 shrink-0" />{status}</p>
 	{:else}
 	<form class="flex flex-col gap-2" novalidate onsubmit={submit}>
 		{#if quiz.kind === 'choice'}
@@ -275,7 +275,9 @@
 		{/if}
 		<!-- 상태 줄과 오류는 늘 있는 알림 자리다. 비어 있으면 화면 흐름을 차지하지 않는다 -->
 		{#if closed}{@render myAnswer()}{/if}
-		<p role="status" data-quiz-status class={status ? 'text-sm font-medium' : 'sr-only'}>{status}</p>
+		<p role="status" data-quiz-status class={status ? 'flex items-center gap-1 text-sm font-medium' : 'sr-only'}>
+			{#if closed && status}<Icon name="lock" class="size-4 shrink-0" />{/if}{status}
+		</p>
 		<p id="{uid}-error" role="alert" class={error ? 'text-sm font-medium text-destructive-strong' : 'sr-only'}>{error}</p>
 		<button
 			type="submit"

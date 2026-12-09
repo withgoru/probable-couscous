@@ -40,7 +40,12 @@ export async function checkFocused(page: Page): Promise<FocusIssue[]> {
 		const element = `<${el.tagName.toLowerCase()}${el.getAttribute('type') ? ` type=${el.getAttribute('type')}` : ''}> ${name}`;
 		// 슬라이드 iframe의 링은 옆의 덮개가 그린다(보이지 않으면 링이 없는 것이다)
 		const ringBox = el.tagName === 'IFRAME' ? el.parentElement?.querySelector<HTMLElement>('[data-frame-ring]') : null;
-		const style = getComputedStyle(ringBox && getComputedStyle(ringBox).display !== 'none' ? ringBox : el);
+		// 라디오·체크 상자는 입력 자체에는 링이 없고 감싼 label이 링을 그리는 것도 허용한다(has-focus-visible, 005 학생 퀴즈 선택지)
+		const own = getComputedStyle(el);
+		const inputType = (el.getAttribute('type') || '').toLowerCase();
+		const label = el.tagName === 'INPUT' && (inputType === 'radio' || inputType === 'checkbox') ? el.closest('label') : null;
+		const ownRing = own.boxShadow !== 'none' || (own.outlineStyle !== 'none' && parseFloat(own.outlineWidth) >= 2);
+		const style = label && !ownRing ? getComputedStyle(label) : getComputedStyle(ringBox && getComputedStyle(ringBox).display !== 'none' ? ringBox : el);
 
 		// 링: box-shadow 중 링 색이고 퍼짐이 2px 이상인 것, 또는 2px 이상 실선 outline
 		const RING = 'rgb(10, 36, 99)';
