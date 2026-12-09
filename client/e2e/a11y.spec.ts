@@ -1111,6 +1111,7 @@ test.describe('005 퀴즈 (AC30)', () => {
 		await expect(card.getByRole('radio', { name: /^GET.*내 답/ })).toBeChecked();
 		await expectIconAndText(card.getByRole('radio', { name: /^GET.*내 답/ }).locator('xpath=ancestor::label'), '내 답');
 		await expect(card.locator('[data-quiz-count]')).toHaveCount(0); // 객관식에는 글자 수 줄이 없다
+		await expectIconAndText(card.locator('[data-quiz-status]'), '답을 냈습니다. 마감 전까지 바꿀 수 있습니다.'); // 열림 상태의 답 낸 줄도 아이콘과 글
 
 		// 마감: 선택지에 초점이 있어도 사라지지 않고 카드 제목으로 옮겨진다(초점이 body로 떨어지지 않는다)
 		await card.getByRole('radio', { name: /^GET/ }).focus();

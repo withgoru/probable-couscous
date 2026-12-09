@@ -276,7 +276,7 @@
 		<!-- 상태 줄과 오류는 늘 있는 알림 자리다. 비어 있으면 화면 흐름을 차지하지 않는다 -->
 		{#if closed}{@render myAnswer()}{/if}
 		<p role="status" data-quiz-status class={status ? 'flex items-center gap-1 text-sm font-medium' : 'sr-only'}>
-			{#if closed && status}<Icon name="lock" class="size-4 shrink-0" />{/if}{status}
+			{#if status}<Icon name={closed ? 'lock' : 'check'} class="size-4 shrink-0" />{/if}{status}
 		</p>
 		<p id="{uid}-error" role="alert" class={error ? 'text-sm font-medium text-destructive-strong' : 'sr-only'}>{error}</p>
 		<button

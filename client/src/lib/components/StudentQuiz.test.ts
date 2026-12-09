@@ -664,9 +664,20 @@ describe('마감과 결과 (T021, AC18~AC20)', () => {
 		expect(result.container.querySelector('[data-quiz-status] svg')).not.toBeNull();
 	});
 
-	it('열린 카드의 상태 줄에는 아이콘이 없다(마감일 때만)', () => {
+	it('답을 낸 열린 카드의 상태 줄도 아이콘과 글이다(AC30), 답이 없으면 줄이 비어 아이콘도 없다', () => {
+		const sent = mount({ ...CHOICE, mine: { choice_id: 101, text: null } });
+		expect(status(sent.container)).toBe('답을 냈습니다. 마감 전까지 바꿀 수 있습니다.');
+		expect(sent.container.querySelector('[data-quiz-status] svg')).not.toBeNull();
+		sent.unmount();
+		const none = mount({ ...CHOICE, mine: null });
+		expect(status(none.container)).toBe('');
+		expect(none.container.querySelector('[data-quiz-status] svg')).toBeNull();
+	});
+
+	it('아이콘은 낭독에서 빠진다(상태 줄은 글만 읽힌다)', () => {
 		const { container } = mount({ ...CHOICE, mine: { choice_id: 101, text: null } });
-		expect(container.querySelector('[data-quiz-status] svg')).toBeNull();
+		const icon = container.querySelector('[data-quiz-status] svg')!;
+		expect(icon.closest('[aria-hidden="true"]')).not.toBeNull();
 	});
 
 	it('결과 보기의 마감 문구는 알림 자리가 아니다(낭독이 겹치지 않게)', () => {
