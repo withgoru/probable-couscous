@@ -17,7 +17,7 @@
 
 <section
 	aria-labelledby="{uid}-title"
-	class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-background text-foreground"
+	class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-background text-foreground [@container(max-height:160px)]:hidden"
 >
 	<h2 id="{uid}-title" class="px-5 pt-4 pb-2 text-[22px] font-bold">채팅</h2>
 	<div class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-5 pb-3">

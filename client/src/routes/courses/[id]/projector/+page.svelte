@@ -4,6 +4,8 @@
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import ProjectorChat from '#lib/components/ProjectorChat.svelte';
 	import ProjectorCodeCard from '#lib/components/ProjectorCodeCard.svelte';
+	import ProjectorQuiz from '#lib/components/ProjectorQuiz.svelte';
+	import { isProfessorQuiz } from '#lib/quiz.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import { connectDeck } from '#lib/deckBridge.js';
 	import type { PageProps } from './$types';
@@ -13,7 +15,8 @@
 	// 슬라이드 왼쪽 위에는 아무것도 얹지 않는다(슬라이드의 중요한 정보가 있다, screens.md). 오른쪽 사이드바(400px)는
 	// 출석을 받는 동안 출석코드 카드가 있다(003 AC8, AC9). 교수가 "프로젝터에 채팅 표시"를 켜면 그 아래(카드가 없으면 전체)에
 	// 채팅이 있다(004 AC20~AC22). 둘 다 없으면 사이드바가 없다. 그동안 슬라이드는 남은 자리에 16:9로 맞춘다(T014 결정).
-	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(AC22)
+	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(AC22). 퀴즈가 보이는 동안(005 AC21~AC23) 퀴즈 카드가 출석코드 카드 아래, 채팅 위에 있다.
+	// 퀴즈 카드는 채팅 표시 스위치와 상관없다. 출석·퀴즈·채팅이 모두 없으면 사이드바가 없다
 	let { data }: PageProps = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
@@ -39,6 +42,14 @@
 	const ended = $derived(liveState ? liveState.session.status !== 'live' : hadClass);
 	const showButton = $derived(!fullscreen && (!idle || buttonFocused));
 	const chat = $derived(liveState?.chat?.on_projector ? liveState.chat : null);
+	const shownQuiz = $derived(liveState?.quiz && !isProfessorQuiz(liveState.quiz) ? liveState.quiz.shown : null);
+	// 사이드바의 이름: 채팅만 있으면 이름이 없다(004와 같다). 둘 이상이면 "출석과 채팅"처럼 읽는다
+	const sidebarLabel = $derived.by(() => {
+		if (!cardVisible && !shownQuiz) return undefined;
+		const first = cardVisible ? '출석' : '퀴즈';
+		if (cardVisible && shownQuiz) return chat ? '출석, 퀴즈와 채팅' : '출석과 퀴즈';
+		return chat ? `${first}${cardVisible ? '과' : '와'} 채팅` : first;
+	});
 
 	$effect(() => {
 		if (liveState?.session.status === 'live') hadClass = true;
@@ -177,9 +188,9 @@
 		{#if liveState && !ended && data.classroom}
 			<aside
 				data-attendance-sidebar
-				aria-label={cardVisible ? (chat ? '출석과 채팅' : '출석') : undefined}
+				aria-label={sidebarLabel}
 				class="flex w-[400px] flex-none flex-col gap-4 border-l border-white/10 p-6"
-				hidden={!cardVisible && !chat}
+				hidden={!cardVisible && !shownQuiz && !chat}
 			>
 				<ProjectorCodeCard
 					classroomId={data.classroom.id}
@@ -189,7 +200,14 @@
 					onClosed={() => classLive?.reload()}
 					onVisibleChange={(v) => (cardVisible = v)}
 				/>
-				{#if chat}<ProjectorChat {chat} />{/if}
+				{#if shownQuiz}<ProjectorQuiz quiz={shownQuiz} />{/if}
+				{#if chat}
+					<!-- 출석·퀴즈 카드가 높이를 차지하고 남는 자리가 채팅 제목 정도밖에 없으면 채팅은 가늘게 남지 않고 사라진다(T013: 720p에서 출석과 퀴즈가 함께 있을 때).
+					     남는 자리의 높이를 재는 상자가 채팅과 별개로 자리를 지킨다 -->
+					<div data-chat-room class="flex min-h-0 flex-1 flex-col [container-type:size]">
+						<ProjectorChat {chat} />
+					</div>
+				{/if}
 			</aside>
 		{/if}
 
