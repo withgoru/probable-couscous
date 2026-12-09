@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandLabel, barText, protectedRows, realRows, shortChoices, type Quiz, type ShownQuiz } from './quiz';
+import { bandLabel, barText, protectedRows, realRows, shortChoices, verdict, type Quiz, type ShownQuiz } from './quiz';
 
 const CHOICES = [
 	{ id: 11, label: 'GET', correct: true },
@@ -167,5 +167,30 @@ describe('shortChoices의 글자 폭', () => {
 	it('가나와 전각 영문도 두 칸 폭이고, 코드 포인트로 센다', () => {
 		for (const ch of ['あ', 'ア', 'Ａ']) expect(shortChoices([ch.repeat(7)])).toBe(false);
 		expect(shortChoices(['𝐀'.repeat(12)])).toBe(true);
+	});
+});
+
+describe('verdict: 내 답이 맞았는가 (T021)', () => {
+	const base: ShownQuiz = {
+		id: 1,
+		kind: 'choice',
+		prompt: 'q',
+		choices: [
+			{ id: 11, label: 'GET' },
+			{ id: 12, label: 'POST' }
+		],
+		state: 'closed',
+		result_shown: true,
+		result: { correct_choice_id: 11, distribution: null, other: null, correct_percent: null, correct_band: 25 }
+	};
+	it('정답이면 correct, 다른 선택지면 wrong, 답이 없으면 none', () => {
+		expect(verdict({ ...base, mine: { choice_id: 11, text: null } })).toBe('correct');
+		expect(verdict({ ...base, mine: { choice_id: 12, text: null } })).toBe('wrong');
+		expect(verdict({ ...base, mine: null })).toBe('none');
+	});
+	it('내 답을 모르거나(확인 중) 결과가 없거나 단답이면 null', () => {
+		expect(verdict({ ...base, mine: undefined })).toBeNull();
+		expect(verdict({ ...base, result: undefined, mine: { choice_id: 11, text: null } })).toBeNull();
+		expect(verdict({ ...base, kind: 'short', result: { total: 2 }, mine: { choice_id: null, text: 'a' } })).toBeNull();
 	});
 });

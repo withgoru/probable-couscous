@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
@@ -2382,5 +2383,229 @@ describe('퀴즈 카드의 알림과 전달 (T020 변형 검사)', () => {
 		await fireEvent.click(screen.getByRole('radio', { name: /GET/ }));
 		await fireEvent.click(screen.getByRole('button', { name: '답 내기' }));
 		await waitFor(() => expect(live.reload).toHaveBeenCalled());
+	});
+});
+
+describe('퀴즈 결과 낭독 (005 AC30, T021)', () => {
+	const RESULT = { correct_choice_id: 101, distribution: null, other: null, correct_percent: null, correct_band: 25 };
+	const quiz = (over: Record<string, unknown> = {}) => ({
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'closed' as const,
+		result_shown: false,
+		mine: { choice_id: 101, text: null } as { choice_id: number | null; text: string | null } | null | undefined,
+		...over
+	});
+	const shownResult = (over: Record<string, unknown> = {}) => quiz({ result_shown: true, result: RESULT, ...over });
+	const withQuiz = (shown: unknown, over: Partial<ClassSnapshot> = {}) =>
+		snapshot({ state: { ...STATE, quiz: { shown } } as LiveState, ...over });
+	const spoken = () => document.querySelector('[data-quiz-announce]')!.textContent!.trim();
+	const settle = () => new Promise((r) => setTimeout(r, 0));
+	/** 퀴즈가 마감된 모습으로 시작하고 결과가 나타난다. */
+	async function toResult(result: unknown) {
+		mount();
+		await server(withQuiz(null));
+		await server(withQuiz(quiz()));
+		await server(withQuiz(result));
+	}
+
+	it('맞았으면 "결과가 공개되었습니다. 맞았습니다."', async () => {
+		await toResult(shownResult());
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+	});
+
+	it('틀렸으면 "틀렸습니다", 답이 없으면 "답을 내지 않았습니다."', async () => {
+		await toResult(shownResult({ mine: { choice_id: 102, text: null } }));
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 틀렸습니다.'));
+		cleanup();
+		await toResult(shownResult({ mine: null }));
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 답을 내지 않았습니다.'));
+	});
+
+	it('단답은 맞음·틀림 없이 "결과가 공개되었습니다."', async () => {
+		mount();
+		await server(withQuiz(null));
+		await server(withQuiz(quiz({ kind: 'short', choices: [], mine: { choice_id: null, text: '서울' } })));
+		await server(withQuiz(quiz({ kind: 'short', choices: [], mine: { choice_id: null, text: '서울' }, result_shown: true, result: { total: 3 } })));
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다.'));
+	});
+
+	it('열었을 때 이미 결과가 보이던 카드는 알리지 않는다', async () => {
+		mount();
+		await server(withQuiz(shownResult()));
+		await settle();
+		expect(document.querySelector('[data-quiz-card]')).toBeTruthy();
+		expect(spoken()).toBe('');
+	});
+
+	it('내 답을 아직 모르면 알리지 않다가, 알게 되면 맞음·틀림까지 한 번 알린다', async () => {
+		await toResult(shownResult({ mine: undefined }));
+		await settle();
+		expect(spoken()).toBe('');
+		await server(withQuiz(shownResult()));
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+	});
+
+	it('그 뒤의 다른 수업 상태(채팅 등)가 와도 알림 글이 지워지거나 다시 쓰이지 않는다', async () => {
+		await toResult(shownResult());
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+		const region = document.querySelector('[data-quiz-announce]')!;
+		const changed = vi.fn();
+		const watch = new MutationObserver(changed);
+		watch.observe(region, { subtree: true, childList: true, characterData: true });
+		await server(withQuiz(shownResult(), { state: { ...STATE, current: { slide: 3, click: 0 }, quiz: { shown: shownResult() } } as LiveState }));
+		await server(withQuiz(shownResult()));
+		await settle();
+		expect(changed).not.toHaveBeenCalled();
+		expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.');
+		watch.disconnect();
+	});
+
+	it('내렸다가 다시 보이면 다시 알리고, 내리면 비운다', async () => {
+		await toResult(shownResult());
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+		await server(withQuiz(null));
+		await waitFor(() => expect(spoken()).toBe(''));
+		await server(withQuiz(shownResult()));
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+	});
+
+	it('다른 퀴즈의 결과가 바로 나타나도 알린다', async () => {
+		await toResult(shownResult());
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+		const region = document.querySelector('[data-quiz-announce]')!;
+		const seen: string[] = [];
+		const watch = new MutationObserver(() => seen.push(region.textContent!.trim()));
+		watch.observe(region, { subtree: true, childList: true, characterData: true });
+		await server(withQuiz(shownResult({ id: 32, mine: { choice_id: 102, text: null } })));
+		await waitFor(() => expect(seen).toEqual(['', '결과가 공개되었습니다. 틀렸습니다.']));
+		watch.disconnect();
+	});
+
+	it('결과가 보이던 중 다음 퀴즈가 열리면 "퀴즈가 열렸습니다."를 읽는다', async () => {
+		await toResult(shownResult());
+		await waitFor(() => expect(spoken()).toBe('결과가 공개되었습니다. 맞았습니다.'));
+		await server(withQuiz(quiz({ id: 32, state: 'open', mine: null })));
+		await waitFor(() => expect(spoken()).toBe('퀴즈가 열렸습니다.'));
+	});
+
+	it('마감만 됐을 때는 결과를 알리지 않는다', async () => {
+		mount();
+		await server(withQuiz(null));
+		await server(withQuiz(quiz()));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+});
+
+describe('퀴즈 낭독 틈', () => {
+	const RESULT = { correct_choice_id: 101, distribution: null, other: null, correct_percent: null, correct_band: 25 };
+	const Q = (over: Record<string, unknown> = {}) => ({
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'closed' as const,
+		result_shown: false,
+		mine: { choice_id: 101, text: null } as { choice_id: number | null; text: string | null } | null | undefined,
+		...over
+	});
+	const R = (over: Record<string, unknown> = {}) => Q({ result_shown: true, result: RESULT, ...over });
+	const wq = (shown: unknown, over: Partial<ClassSnapshot> = {}) => snapshot({ state: { ...STATE, quiz: { shown } } as LiveState, ...over });
+	const ended = () => snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, quiz: { shown: null } } as LiveState });
+	const spoken = () => document.querySelector('[data-quiz-announce]')!.textContent!.trim();
+	const settle = () => new Promise((r) => setTimeout(r, 0));
+
+	it('출석코드 단계에서는 결과가 나타나도 알리지 않는다 (resultQuizId의 !showStep)', async () => {
+		const open: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2099-01-01T00:00:00+00:00', closed_at: null };
+		mount();
+		await server(wq(null));
+		await server(snapshot({ state: { ...STATE, quiz: { shown: R() }, attendance: { window: open, status: 'absent', request: 'none' } } as LiveState }));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('마감인데 result_shown이 아니면(결과가 실려 있어도) 결과를 알리지 않는다', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q()));
+		await server(wq(Q({ result: RESULT })));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('result_shown이어도 결과 본문이 없으면 알리지 않는다(단답)', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q({ kind: 'short', choices: [], mine: { choice_id: null, text: 'a' } })));
+		await server(wq(Q({ kind: 'short', choices: [], mine: { choice_id: null, text: 'a' }, result_shown: true })));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('수업이 끝났다 다시 열려도, 기다리던 결과는 이미 있던 것이라 알리지 않는다', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q()));
+		await server(wq(R({ mine: undefined }))); // 내 답을 몰라 기다리는 중
+		await server(ended());
+		await server(wq(R({ mine: undefined }))); // 화면을 다시 열 때 이미 있던 결과
+		await server(wq(R())); // 내 답을 알게 됨
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('처음부터 열려 있던 퀴즈는 내렸다 다시 보여도 알리지 않는다', async () => {
+		mount();
+		await server(wq(Q({ state: 'open' })));
+		await server(wq(null));
+		await server(wq(Q({ state: 'open' })));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('처음부터 결과가 보이던 카드는 내 답이 뒤늦게 와도 알리지 않는다', async () => {
+		mount();
+		await server(wq(R({ mine: undefined })));
+		await server(wq(R()));
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('알림을 쓰기 전에 내려가면 낡은 글을 쓰지 않는다 (say의 번호 확인과 hush의 번호 올림)', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q()));
+		live.listener!(wq(R()));
+		flushSync(); // 효과가 돌아 say가 예약된다
+		live.listener!(wq(Q())); // 결과가 내려가 hush
+		flushSync();
+		await settle();
+		expect(spoken()).toBe('');
+	});
+
+	it('알림이 연달아 예약되면 앞의 것은 쓰지 않는다 (say의 번호 올림)', async () => {
+		mount();
+		await server(wq(null));
+		await server(wq(Q()));
+		const region = document.querySelector('[data-quiz-announce]')!;
+		const seen: string[] = [];
+		const watch = new MutationObserver(() => seen.push(region.textContent!.trim()));
+		watch.observe(region, { subtree: true, childList: true, characterData: true });
+		live.listener!(wq(R()));
+		flushSync(); // 31번: 맞았습니다 예약
+		live.listener!(wq(R({ id: 32, mine: { choice_id: 102, text: null } })));
+		flushSync(); // 32번: 틀렸습니다 예약
+		await settle();
+		watch.disconnect();
+		expect(seen.filter((t) => t !== '')).toEqual(['결과가 공개되었습니다. 틀렸습니다.']);
 	});
 });

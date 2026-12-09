@@ -10,7 +10,7 @@
 	import MaterialsPanel from '#lib/components/MaterialsPanel.svelte';
 	import StudentChat from '#lib/components/StudentChat.svelte';
 	import StudentQuiz from '#lib/components/StudentQuiz.svelte';
-	import { isProfessorQuiz } from '#lib/quiz.js';
+	import { isProfessorQuiz, verdict } from '#lib/quiz.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import type { LiveChat } from '#lib/chat.js';
 	import ReplayView from '#lib/components/ReplayView.svelte';
@@ -387,26 +387,74 @@
 	// 005 퀴즈 카드(AC16, AC30). 화면에 보이는 퀴즈 하나. 출석코드 단계에서는 보이지 않는다(사용자 결정, T020)
 	const shownQuiz = $derived(liveState?.quiz && !isProfessorQuiz(liveState.quiz) ? liveState.quiz.shown : null);
 	const openQuizId = $derived(!showStep && shownQuiz?.state === 'open' ? shownQuiz.id : null);
-	// 열린 퀴즈가 처음 보일 때 한 번 알린다. 화면을 열 때 이미 열려 있던 것은 알리지 않는다
+	// 결과가 보이는 카드의 번호와 그때 읽어 줄 글(AC30, 사용자 결정): 객관식은 맞음·틀림까지. 내 답을 모르면 알 때까지 기다린다
+	const resultQuizId = $derived(
+		!showStep && shownQuiz?.state === 'closed' && shownQuiz.result_shown && shownQuiz.result ? shownQuiz.id : null
+	);
+	const resultText = $derived.by(() => {
+		if (resultQuizId === null || !shownQuiz) return null;
+		if (shownQuiz.kind === 'short') return '결과가 공개되었습니다.';
+		const v = verdict(shownQuiz);
+		if (v === null) return null;
+		return `결과가 공개되었습니다. ${v === 'correct' ? '맞았습니다.' : v === 'wrong' ? '틀렸습니다.' : '답을 내지 않았습니다.'}`;
+	});
+	// 퀴즈 낭독. 결과가 거두어지는 것과 다음 퀴즈가 열리는 것이 한 번에 오므로 결과를 먼저 처리한다(열림 안내가 지워지지 않게).
+	// 단계에 가려진 카드는 보이게 될 때 새로 나타난 것으로 읽는다. 바뀌는 순간에만 쓰고 지운다(다른 수업 상태가 와도 글을 건드리지 않는다). 화면을 열 때 이미 보이던 것은 알리지 않는다.
+	// 열림은 퀴즈 번호로 한 번만(내렸다 다시 보여도 다시 읽지 않는다), 결과는 나타날 때마다 한 번
 	let quizAnnouncement = $state('');
-	let spokenQuiz: number | null | undefined;
+	let speech = 0;
+	function say(text: string) {
+		const mine = ++speech;
+		quizAnnouncement = '';
+		// 앞의 안내가 남아 있어도 다시 읽히게 비웠다가 쓴다
+		void tick().then(() => mine === speech && (quizAnnouncement = text));
+	}
+	function hush() {
+		speech += 1;
+		quizAnnouncement = '';
+	}
+	let seeded = false;
+	let seenOpen: number | null = null;
+	let spokenOpen: number | null = null;
+	let seenResult: number | null = null;
+	let waitingResult = false;
 	$effect(() => {
-		const id = openQuizId;
-		if (!liveState) {
-			spokenQuiz = undefined;
-			quizAnnouncement = '';
-			return;
-		}
-		const first = spokenQuiz === undefined;
-		if (first) spokenQuiz = null;
-		if (id === null) {
-			quizAnnouncement = '';
-		} else if (id !== spokenQuiz) {
-			spokenQuiz = id;
-			quizAnnouncement = '';
-			// 앞 퀴즈의 안내가 남아 있어도 다시 읽히게 비웠다가 쓴다
-			if (!first) void tick().then(() => spokenQuiz === id && (quizAnnouncement = '퀴즈가 열렸습니다.'));
-		}
+		const open = openQuizId;
+		const result = resultQuizId;
+		const text = resultText;
+		const live = !!liveState;
+		untrack(() => {
+			if (!live) {
+				seeded = false;
+				seenOpen = spokenOpen = seenResult = null;
+				waitingResult = false;
+				hush();
+				return;
+			}
+			if (!seeded) {
+				seeded = true;
+				seenOpen = spokenOpen = open;
+				seenResult = result;
+				return;
+			}
+			if (result !== seenResult) {
+				seenResult = result;
+				waitingResult = result !== null;
+				if (result === null) hush();
+			}
+			if (open !== seenOpen) {
+				seenOpen = open;
+				if (open === null) hush();
+				else if (open !== spokenOpen) {
+					spokenOpen = open;
+					say('퀴즈가 열렸습니다.');
+				}
+			}
+			if (waitingResult && text !== null) {
+				waitingResult = false;
+				say(text);
+			}
+		});
 	});
 	// 초점이 있던 카드가 사라지거나 다른 퀴즈로 바뀌면 초점을 수업 제목으로 옮긴다
 	let quizBox = $state<HTMLElement | null>(null);

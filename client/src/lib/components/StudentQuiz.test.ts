@@ -559,3 +559,162 @@ describe('누름 번호의 모양', () => {
 		spy.mockRestore();
 	});
 });
+
+describe('마감과 결과 (T021, AC18~AC20)', () => {
+	const CLOSED_QUIZ: ShownQuiz = { ...CHOICE, state: 'closed' };
+	const UNDER10 = '응답이 10명 미만이라 선택지 분포는 보이지 않습니다.';
+	const withResult = (mineChoice: number | null | undefined, over: Partial<ShownQuiz> = {}): ShownQuiz => ({
+		...CLOSED_QUIZ,
+		result_shown: true,
+		result: { correct_choice_id: 101, distribution: null, other: null, correct_percent: null, correct_band: 25 },
+		mine: mineChoice === undefined ? undefined : mineChoice === null ? null : { choice_id: mineChoice, text: null },
+		...over
+	});
+	const flat = (c: HTMLElement) => c.textContent!.replace(/\s+/g, ' ');
+
+	it('마감되면 내 최종 답이 "내 답"으로 보이고, 고르기와 버튼은 쓸 수 없다 (AC18)', () => {
+		const { container } = mount({ ...CLOSED_QUIZ, mine: { choice_id: 102, text: null } });
+		expect(radio(/POST/).closest('label')!.textContent).toContain('내 답');
+		expect(status(container)).toBe('퀴즈가 마감되었습니다.');
+		expect(button().getAttribute('aria-disabled')).toBe('true'); // 흐리게 남김(사용자 결정)
+		expect((screen.getByRole('group', { name: CHOICE.prompt }) as HTMLFieldSetElement).disabled).toBe(true);
+		expect(flat(container)).not.toContain('답을 내지 않았습니다.');
+	});
+
+	it('답을 내지 않았으면 그렇게 알린다 (AC18)', () => {
+		const { container } = mount({ ...CLOSED_QUIZ, mine: null });
+		expect(flat(container)).toContain('답을 내지 않았습니다.');
+	});
+
+	it('단답도 답을 내지 않았으면 그렇게 알리고, 냈으면 내 답이 보인다', () => {
+		const none = mount({ ...SHORT, state: 'closed', mine: null });
+		expect(flat(none.container)).toContain('답을 내지 않았습니다.');
+		cleanup();
+		const some = mount({ ...SHORT, state: 'closed', mine: { choice_id: null, text: '서울' } });
+		expect(flat(some.container)).toContain('내 답: 서울');
+		expect(flat(some.container)).not.toContain('답을 내지 않았습니다.');
+	});
+
+	it('내 답을 아직 모르면(확인 중) 답을 내지 않았다고 하지 않는다', () => {
+		const { container } = mount({ ...CLOSED_QUIZ, mine: undefined });
+		expect(flat(container)).not.toContain('답을 내지 않았습니다.');
+		expect(flat(container)).not.toMatch(/맞았습니다|틀렸습니다/);
+	});
+
+	it('열려 있는 동안에는 "답을 내지 않았습니다."가 없다', () => {
+		const { container } = mount(CHOICE);
+		expect(flat(container)).not.toContain('답을 내지 않았습니다.');
+	});
+
+	it('결과 보이기 전의 마감 카드에는 분포·응답 수·정답이 없다 (AC20)', () => {
+		const { container } = mount({ ...CLOSED_QUIZ, mine: { choice_id: 102, text: null } });
+		expect(flat(container)).not.toMatch(/\d+%|\d+명|정답|맞았습니다|틀렸습니다/);
+		expect(screen.queryByRole('list', { name: '선택지별 결과' })).toBeNull();
+	});
+
+	it('결과를 보이면 정답과 "맞았습니다"가 아이콘과 함께 보인다 (AC19)', () => {
+		const { container } = mount(withResult(101));
+		expect(flat(container)).toContain('정답: GET');
+		const verdict = container.querySelector('[data-quiz-verdict]')!;
+		expect(verdict.textContent!.trim()).toBe('맞았습니다');
+		expect(verdict.querySelector('svg')).toBeTruthy();
+		expect(flat(container)).toContain('내 답: GET');
+		expect(flat(container)).toContain(UNDER10);
+		expect(flat(container)).toContain('정답률 25~50%');
+	});
+
+	it('틀렸으면 "틀렸습니다"와 내 답이 보인다', () => {
+		const { container } = mount(withResult(102));
+		expect(container.querySelector('[data-quiz-verdict]')!.textContent!.trim()).toBe('틀렸습니다');
+		expect(flat(container)).toContain('내 답: POST');
+		expect(flat(container)).toContain('정답: GET');
+	});
+
+	it('답을 내지 않았으면 맞음·틀림 없이 "답을 내지 않았습니다."만 보인다 (사용자 결정)', () => {
+		const { container } = mount(withResult(null));
+		expect(container.querySelector('[data-quiz-verdict]')).toBeNull();
+		expect(flat(container)).toContain('답을 내지 않았습니다.');
+		expect(flat(container)).toContain('정답: GET');
+	});
+
+	it('내 답을 모르면(확인 중) 맞음·틀림도 "답을 내지 않았습니다."도 그리지 않고, 결과는 보인다', () => {
+		const { container } = mount(withResult(undefined));
+		expect(container.querySelector('[data-quiz-verdict]')).toBeNull();
+		expect(flat(container)).not.toContain('답을 내지 않았습니다.');
+		expect(flat(container)).toContain('정답: GET');
+	});
+
+	it('나중에 내 답을 알게 되면 맞음·틀림이 나타난다', async () => {
+		const { container, update } = mount(withResult(undefined));
+		await update({ quiz: withResult(101) });
+		expect(container.querySelector('[data-quiz-verdict]')!.textContent!.trim()).toBe('맞았습니다');
+	});
+
+	it('내 답 줄은 정답 표시처럼 보이는 체크 아이콘을 쓰지 않는다', () => {
+		const { container } = mount(withResult(102));
+		const mark = container.querySelector('[data-quiz-mine] svg')!;
+		expect(mark.outerHTML).not.toBe(container.querySelector('[data-quiz-correct] svg')!.outerHTML);
+	});
+
+	it('결과 보기의 마감 문구는 알림 자리가 아니다(낭독이 겹치지 않게)', () => {
+		const { container } = mount(withResult(101));
+		expect(container.querySelector('[data-quiz-status]')!.getAttribute('role')).toBeNull();
+	});
+
+	it('결과 보기에는 고르기와 답 내기가 없고, 마감 문구는 남는다', () => {
+		const { container } = mount(withResult(101));
+		expect(screen.queryAllByRole('radio')).toHaveLength(0);
+		expect(screen.queryByRole('button', { name: /^답 (내기|바꾸기)$/ })).toBeNull();
+		expect(status(container)).toBe('퀴즈가 마감되었습니다.');
+		expect(flat(container)).toContain(CHOICE.prompt);
+	});
+
+	it('10명 이상이면 비율 막대가 보이고 응답 수는 없다', () => {
+		const { container } = mount(
+			withResult(101, {
+				result: {
+					correct_choice_id: 101,
+					distribution: [
+						{ choice_id: 101, percent: 60 },
+						{ choice_id: 102, percent: 40 }
+					],
+					other: null,
+					correct_percent: 60,
+					correct_band: null
+				}
+			})
+		);
+		const rows = screen.getAllByRole('listitem').map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual(['GET 정답 60%', 'POST 40%']);
+		expect(flat(container)).toContain('정답률 60%');
+		expect(flat(container)).not.toMatch(/\d+명/);
+	});
+
+	it('단답 결과는 응답 인원과 내 답만 보인다 (AC19)', () => {
+		const { container } = mount({
+			...SHORT,
+			state: 'closed',
+			result_shown: true,
+			result: { total: 12 },
+			mine: { choice_id: null, text: '서울' }
+		});
+		expect(flat(container)).toContain('응답 12명');
+		expect(flat(container)).toContain('내 답: 서울');
+		expect(container.querySelector('[data-quiz-verdict]')).toBeNull();
+		expect(flat(container)).not.toContain('정답');
+	});
+
+	it('결과가 나타날 때 초점이 사라지는 버튼에 있었으면 카드 제목으로 옮긴다', async () => {
+		const { update } = mount({ ...CLOSED_QUIZ, mine: { choice_id: 101, text: null } });
+		button().focus();
+		await update({ quiz: withResult(101) });
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '퀴즈' })));
+	});
+
+	it('결과를 내리면(다시 마감 카드) 고르기 없이 마감 모습으로 돌아온다', async () => {
+		const { container, update } = mount(withResult(101));
+		await update({ quiz: { ...CLOSED_QUIZ, mine: { choice_id: 101, text: null } } });
+		expect(radio(/GET/).closest('label')!.textContent).toContain('내 답');
+		expect(flat(container)).not.toContain('정답:');
+	});
+});

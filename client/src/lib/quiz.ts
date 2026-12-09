@@ -137,3 +137,14 @@ export function shortChoices(labels: string[]): boolean {
 		(label) => [...label.normalize('NFC')].reduce((sum, ch) => sum + (WIDE.test(ch) ? 2 : 1), 0) <= SHORT_CHOICE_WIDTH
 	);
 }
+
+/**
+ * 학생 카드: 내 답이 맞았는가(AC19). 객관식 결과가 있고 내 답을 알 때만 값이 있다.
+ * `none`: 답을 내지 않았다. `null`: 아직 모른다(내 답을 확인하는 중, `mine`이 undefined)이거나 맞음·틀림이 없는 카드(단답, 결과 전).
+ */
+export function verdict(shown: ShownQuiz): 'correct' | 'wrong' | 'none' | null {
+	const result = shown.result;
+	if (shown.kind !== 'choice' || !result || !isChoicePublic(result) || shown.mine === undefined) return null;
+	if (shown.mine === null) return 'none';
+	return shown.mine.choice_id === result.correct_choice_id ? 'correct' : 'wrong';
+}
