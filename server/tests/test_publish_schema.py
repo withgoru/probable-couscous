@@ -211,6 +211,17 @@ def test_c6_the_publish_row_scan_catches_what_it_should():
         ("publish.py", "db.execute('REPLACE INTO publish_attempts(id) VALUES (1)')"),
         ("publish.py", "db.execute('UPDATE publish_results SET outcome = ?')"),
         ("publish.py", "db.execute('UPDATE session_pdfs SET original_name = ?')"),
+        ("publish.py", "db.execute('DELETE FROM publish_links WHERE id = ?')"),
+        ("publish.py", "db.execute('DELETE FROM publish_attempts WHERE id = ?')"),
+        ("publish.py", "db.execute('UPDATE publish_attempts SET folder = ?')"),
+        ("publish.py", "db.execute('INSERT  OR  REPLACE INTO session_pdfs(id) VALUES (1)')"),
+        ("publish.py", "db.execute('delete from publish_results where id = 1')"),
+        ("publish.py", "db.execute('update session_pdfs set size_bytes=1')"),
+        ("publish.py", "db.execute('Update publish_links set x=1')"),
+        ("publish.py", "db.execute('UPDATE session_pdfs SET removed_at_x = 1')"),
+        ("publish.py", 'TABLES = ("session_pdfs",)\nfor t in TABLES:\n    db.execute(f"delete from {t}")'),
+        ("publish.py", 'TABLES = ("publish_results",)\nfor t in TABLES:\n    db.execute(f"DELETE FROM {t}")'),
+        ("purge.py", "db.execute('UPDATE session_pdfs SET original_name = ?')"),
         ("publish.py", dynamic),
         ("purge.py", "db.execute('UPDATE publish_links SET repo_name = NULL')"),
     ]
@@ -219,10 +230,19 @@ def test_c6_the_publish_row_scan_catches_what_it_should():
         ("purge.py", "db.execute('DELETE FROM publish_attempts WHERE classroom_id = ?')"),
         ("publish.py", "db.execute('UPDATE session_pdfs SET removed_at = ? WHERE id = ?')"),
         ("publish.py", "db.execute('SELECT * FROM publish_results')"),
+        ("publish.py", "db.execute('UPDATE session_pdfs SET removed_at=? WHERE id = ?')"),
+        ("publish.py", 'TABLES = ("chat_messages",)\nfor t in TABLES:\n    db.execute(f"DELETE FROM {t}")'),
+        ("publish.py", 'NAME = "publish_links"\ndb.execute("SELECT 1")'),
         ("chat.py", "db.execute('DELETE FROM chat_messages WHERE id = ?')"),
     ]
     assert [(n, t) for n, t in caught if not publish_row_offender(n, t)] == []
     assert [(n, t) for n, t in allowed if publish_row_offender(n, t)] == []
+
+
+def test_the_source_scan_reaches_subdirectories():
+    assert len(list(APP_DIR.rglob("*.py"))) >= len(list(APP_DIR.glob("*.py")))
+    # 하위 폴더가 생기면 같은 검사가 그 안도 훑는다(glob이 아니라 rglob을 쓴다)
+    assert "rglob" in Path(__file__).read_text(encoding="utf-8").split("def test_c6_only_the_purge")[1][:400]
 
 
 # --- 공통 규칙 -------------------------------------------------------------------------
@@ -442,3 +462,141 @@ def test_upgrading_from_0007_keeps_existing_data(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM class_sessions WHERE id = ?", (s,)).fetchone()[0] == 1
     add_pdf(conn, c, s)
     conn.close()
+
+
+# --- 경계값과 빠뜨리기 쉬운 규칙(변형 검사에서 살아남은 것) ------------------------------------
+
+
+def test_pdf_value_boundaries(db):
+    c = make_classroom(db)
+    sessions = [make_session(db, c, i) for i in range(1, 6)]
+    add_pdf(db, c, sessions[0], size=0)  # 빈 파일 크기도 값으로는 허용(검사는 앱이 한다)
+    add_pdf(db, c, sessions[1], name="a" * 255)
+    for bad in ("   ", "", "a" * 256):
+        with pytest.raises(sqlite3.IntegrityError):
+            add_pdf(db, c, sessions[2], name=bad)
+    with pytest.raises(sqlite3.IntegrityError):
+        add_pdf(db, c, sessions[3], name=sqlite3.Binary(b"x\x00"))
+
+
+def test_link_repo_name_boundaries(db):
+    c = make_classroom(db)
+    add_link(db, c, repo="a/b")
+    add_link(db, c, repo="a/" + "b" * 198)  # 200자
+    for bad in ("a/", "/b", "ab", "a/" + "b" * 199, "/", sqlite3.Binary(b"a/b")):
+        with pytest.raises(sqlite3.IntegrityError):
+            add_link(db, c, repo=bad)
+
+
+def test_attempt_folder_and_token_boundaries(db):
+    c = make_classroom(db)
+    link = add_link(db, c)
+    ok = "published/" + "a" * 190  # 200자
+    for i, (folder, token) in enumerate(((ok, "t" * 16), ("published/a-b.c", "t" * 64))):
+        s = make_session(db, c, i + 1)
+        add_attempt(db, c, s, link, folder=folder, token=token + str(i) if len(token) < 64 else token)
+    s = make_session(db, c, 9)
+    for bad in (
+        "published/", "xpublished/a", "publishedx/a", "published/a..", "published/..x", "published\\a",
+        "published/a\\b", "published/" + "a" * 191,
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            add_attempt(db, c, s, link, folder=bad)
+    for bad in ("t" * 15, "t" * 65):
+        with pytest.raises(sqlite3.IntegrityError):
+            add_attempt(db, c, s, link, token=bad)
+    add_attempt(db, c, s, link, token="u" * 16)
+
+
+def test_result_error_kind_shape_and_files_default(db):
+    c = make_classroom(db)
+    s = make_session(db, c)
+    link = add_link(db, c)
+    a1, a2 = add_attempt(db, c, s, link), add_attempt(db, c, s, link)
+    for bad in ("", "RateLimit", "err2", "rate-limit"):
+        with pytest.raises(sqlite3.IntegrityError):
+            add_result(db, c, a1, "failed", sha=None, error=bad)
+    db.execute(
+        "INSERT INTO publish_results(classroom_id, attempt_id, outcome, commit_sha, created_at) VALUES (?, ?, 'succeeded', ?, ?)",
+        (c, a2, "c" * 40, NOW),
+    )
+    assert db.execute("SELECT files FROM publish_results WHERE attempt_id = ?", (a2,)).fetchone()[0] == "[]"
+
+
+def test_pdf_identity_columns_cannot_change(db):
+    c = make_classroom(db)
+    other = make_classroom(db, "B")
+    s, s2 = make_session(db, c, 1), make_session(db, c, 2)
+    pdf = add_pdf(db, c, s)
+    for sql, args in (
+        ("UPDATE session_pdfs SET id = ? WHERE id = ?", (pdf + 50, pdf)),
+        ("UPDATE session_pdfs SET classroom_id = ? WHERE id = ?", (other, pdf)),
+        ("UPDATE session_pdfs SET session_id = ? WHERE id = ?", (s2, pdf)),  # 같은 강좌의 다른 회차
+    ):
+        with pytest.raises(sqlite3.DatabaseError, match="바꿀 수 없"):
+            db.execute(sql, args)
+
+
+def test_pdf_removed_at_may_be_set_to_its_current_value(db):
+    c = make_classroom(db)
+    pdf = add_pdf(db, c, make_session(db, c))
+    db.execute("UPDATE session_pdfs SET removed_at = ? WHERE id = ?", (NOW, pdf))
+    db.execute("UPDATE session_pdfs SET removed_at = ? WHERE id = ?", (NOW, pdf))  # 같은 값 다시 쓰기는 바뀌는 것이 아니다
+
+
+def test_replace_by_id_is_refused_even_when_nothing_else_collides(db):
+    c = make_classroom(db)
+    s = make_session(db, c)
+    pdf = add_pdf(db, c, s)
+    db.execute("UPDATE session_pdfs SET removed_at = ? WHERE id = ?", (NOW, pdf))  # 살아 있는 PDF가 없어도
+    with pytest.raises(sqlite3.IntegrityError, match="덮어쓸"):
+        db.execute(
+            "INSERT OR REPLACE INTO session_pdfs(id, classroom_id, session_id, original_name, size_bytes, uploaded_at) "
+            "VALUES (?, ?, ?, 'n.pdf', 1, ?)",
+            (pdf, c, s, NOW),
+        )
+    link = add_link(db, c)
+    a1, a2 = add_attempt(db, c, s, link), add_attempt(db, c, s, link)
+    result = add_result(db, c, a1)
+    with pytest.raises(sqlite3.IntegrityError, match="덮어쓸"):  # 다른 시도의 결과로 같은 번호 바꿔치기
+        db.execute(
+            "INSERT OR REPLACE INTO publish_results(id, classroom_id, attempt_id, outcome, commit_sha, created_at) "
+            "VALUES (?, ?, ?, 'succeeded', ?, ?)",
+            (result, c, a2, "d" * 40, NOW),
+        )
+    assert db.execute("SELECT attempt_id FROM publish_results WHERE id = ?", (result,)).fetchone()[0] == a1
+
+
+def test_unknown_classroom_is_refused_by_every_table(db):
+    c = make_classroom(db)
+    s = make_session(db, c)
+    link = add_link(db, c)
+    attempt = add_attempt(db, c, s, link)
+    for sql, args in (
+        (
+            "INSERT INTO session_pdfs(classroom_id, session_id, original_name, size_bytes, uploaded_at) VALUES (99999, ?, 'a', 1, ?)",
+            (s, NOW),
+        ),
+        (
+            ("INSERT INTO publish_links(classroom_id, kind, installation_id, repo_id, repo_name, created_at) "
+            "VALUES (99999, 'connect', 1, 2, 'a/b', ?)"),
+            (NOW,),
+        ),
+        (
+            ("INSERT INTO publish_attempts(classroom_id, session_id, kind, link_id, folder, selection, token, created_at) "
+            "VALUES (99999, ?, 'publish', ?, 'published/x', '[]', 'zzzzzzzzzzzzzzzzzz', ?)"),
+            (s, link, NOW),
+        ),
+        (
+            ("INSERT INTO publish_results(classroom_id, attempt_id, outcome, commit_sha, created_at) "
+            "VALUES (99999, ?, 'succeeded', ?, ?)"),
+            (attempt, "e" * 40, NOW),
+        ),
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(sql, args)
+
+
+def test_lookup_indexes_exist(db):
+    names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"publish_links_by_classroom", "publish_attempts_by_session", "session_pdfs_one_live"} <= names
