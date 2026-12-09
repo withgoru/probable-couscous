@@ -48,5 +48,34 @@ def test_bad_key_gives_an_error_that_does_not_echo_the_key():
 
 
 def test_app_id_must_be_present(key):
-    with pytest.raises(AppKeyError):
-        app_jwt("", key.private_pem, NOW)
+    for blank in ("", "  "):
+        with pytest.raises(AppKeyError, match="GITHUB_APP_ID"):
+            app_jwt(blank, key.private_pem, NOW)
+
+
+def test_blank_key_says_it_is_empty(key):
+    for blank in ("", "  \n"):
+        with pytest.raises(AppKeyError, match="비어 있습니다"):
+            app_jwt("1", blank, NOW)
+
+
+def test_bad_key_error_says_how_to_fix_and_hides_the_cause():
+    with pytest.raises(AppKeyError, match="PEM") as err:
+        app_jwt("1", "not a pem", NOW)
+    assert err.value.__cause__ is None and err.value.__suppress_context__ is True
+
+
+def test_fake_server_checks_issue_time_expiry_and_ten_minute_limit(key):
+    def token(iat, exp):
+        return jwt.encode({"iss": "123456", "iat": iat, "exp": exp}, key.private_pem, algorithm="RS256")
+
+    with FakeGitHub(app_id="123456", key=key, now=NOW) as gh:
+        url = gh.url + "/app/installations/777/access_tokens"
+        assert call("POST", url, token(NOW + 1, NOW + 100))[0] == 401  # 미래에 발급
+        assert call("POST", url, token(NOW, NOW + 100))[0] == 201  # 발급 시각과 같은 순간은 통과
+        assert call("POST", url, token(NOW - 100, NOW))[0] == 401  # 만료 순간은 거절
+        assert call("POST", url, token(NOW - 100, NOW + 1))[0] == 201
+        assert call("POST", url, token(NOW - 60, NOW + 540))[0] == 201
+        assert call("POST", url, token(NOW - 1, NOW + 599))[0] == 201  # 정확히 600초
+        assert call("POST", url, token(NOW - 1, NOW + 600))[0] == 401  # 601초
+        assert call("POST", gh.url + "/app/installations/999/access_tokens", token(NOW - 60, NOW + 540))[0] == 404

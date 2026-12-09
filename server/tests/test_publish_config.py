@@ -127,3 +127,25 @@ def test_env_example_has_no_values_for_the_new_keys():
     for key in KEYS:
         match = re.search(rf"^{key}=(.*)$", text, flags=re.MULTILINE)
         assert match and match.group(1).strip() == ""
+
+
+def test_blank_key_after_unescaping_is_not_configured(tmp_path):
+    assert load({**FULL, "GITHUB_APP_PRIVATE_KEY": "\\n"}, tmp_path).publish_configured is False
+
+
+def test_pdf_limit_boundary_and_app_id_whitespace(tmp_path):
+    assert load({"PDF_MAX_BYTES": "1"}, tmp_path).pdf_max_bytes == 1
+    assert load({**FULL, "GITHUB_APP_ID": " 123 "}, tmp_path).github_app_id == "123"
+
+
+def test_error_messages_say_how_to_fix(tmp_path):
+    with pytest.raises(ConfigError, match="App ID"):
+        load({**FULL, "GITHUB_APP_ID": "x"}, tmp_path)
+    with pytest.raises(ConfigError, match="0보다 큰"):
+        load({"PDF_MAX_BYTES": "0"}, tmp_path)
+
+
+def test_login_oauth_secret_is_also_hidden_from_repr():
+    s = Settings(github_client_secret="login-oauth-secret", server_secret="srv-secret", resend_api_key="re_key")
+    shown = repr(s)
+    assert "login-oauth-secret" not in shown and "srv-secret" not in shown and "re_key" not in shown

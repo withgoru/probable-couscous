@@ -189,3 +189,30 @@ def test_concurrent_blob_uploads_are_safe(gh, key):
 def test_conftest_fixture_checks_cleanliness_at_teardown(fake_github):
     # 아무것도 어기지 않으면 teardown의 assert_clean이 통과한다
     assert fake_github.url.startswith("http://127.0.0.1:")
+
+
+def test_prefix_lookalike_folder_is_a_violation(gh, key):
+    tok = token(gh, key)
+    commit_files(gh, tok, {"published-evil/x": "1"})
+    with pytest.raises(AssertionError):
+        gh.assert_clean()
+
+
+def test_other_repository_is_hidden_even_without_a_limit(gh, key):
+    tok = token(gh, key, ids=())
+    assert call("GET", gh.url + "/repos/owner/other", tok)[0] == 404
+    assert call("GET", gh.url + "/repos/nobody/none", tok)[0] == 404
+
+
+def test_missing_objects_are_refused(gh, key):
+    tok = token(gh, key)
+    head = gh.head
+    tree = gh.commits[head]["tree"]
+    assert call("POST", gh.url + REPO + "/git/trees", tok, {"base_tree": tree, "tree": [{"path": "published/a", "mode": "100644", "type": "blob", "sha": "0" * 40}]})[0] == 422
+    assert call("POST", gh.url + REPO + "/git/commits", tok, {"message": "m", "tree": tree, "parents": ["f" * 40]})[0] == 422
+
+
+def test_rate_limit_reset_header_is_a_timestamp(gh, key):
+    tok = token(gh, key)
+    gh.rate_limit("GET", r"/commits")
+    assert call("GET", gh.url + REPO + "/commits", tok)[2]["X-RateLimit-Reset"].isdigit()
