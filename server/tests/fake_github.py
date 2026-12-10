@@ -22,7 +22,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self
-from urllib.parse import unquote
+from urllib.parse import parse_qs, parse_qsl, unquote
 
 import jwt
 from cryptography.hazmat.primitives import serialization
@@ -113,6 +113,14 @@ class FakeGitHub:
         self._inject: list[_Injection] = []
         self._lose: list[list] = []  # [method, pattern, times]
         self._clock = 0
+        self.private = True
+        # 006 T012: 사용자 인증(OAuth)과 설치 목록
+        self.oauth_codes: set[str] = {"good-code"}
+        self.user_tokens: set[str] = set()
+        self.user_installations: list[int] = [self.installation_id]
+        self.readonly_tokens: set[str] = set()
+        self.read_only_repos: set[str] = set()  # 사용자가 읽기만 할 수 있는 저장소 이름
+        self.other_installations: list[dict] = []  # 다른 앱의 설치
         self.pages: dict | None = None  # None이면 Pages가 꺼져 있다(404)
         self.before_ref_update: list = []  # ref 갱신 직전에 한 번씩 부른다(다른 사람이 먼저 커밋하는 상황)
         self.blob_delay = 0.0
@@ -227,6 +235,8 @@ class FakeGitHub:
             def _body(self) -> Any:
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
+                if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
+                    return dict(parse_qsl(raw.decode()))
                 return json.loads(raw) if raw else None
 
             def _send(self, status: int, payload: Any, headers: dict[str, str] | None = None) -> None:
@@ -289,7 +299,26 @@ class FakeGitHub:
 
     def _route(self, method: str, path: str, body: Any, auth: str) -> tuple[int, Any]:
         bearer = auth[7:] if auth.startswith("Bearer ") else None
-        route = path.split("?", 1)[0]
+        route, _, query = path.partition("?")
+        params = {k: v[0] for k, v in parse_qs(query).items()}
+
+        def page(items: list) -> list:
+            size, number = int(params.get("per_page", 30)), int(params.get("page", 1))
+            return items[(number - 1) * size : number * size]
+
+        if route == "/login/oauth/access_token" and method == "POST":
+            if (body or {}).get("code") not in self.oauth_codes:
+                return 200, {"error": "bad_verification_code"}
+            self.oauth_codes.discard(body["code"])  # 코드는 한 번만 쓴다
+            token = f"ghu_fake_{len(self.user_tokens) + 1}"
+            self.user_tokens.add(token)
+            return 200, {"access_token": token, "token_type": "bearer"}
+
+        if route == "/user/installations" and method == "GET":
+            if bearer not in self.user_tokens:
+                return 401, {"message": "Bad credentials"}
+            found = self.other_installations + [{"id": i, "app_id": int(self.app_id)} for i in self.user_installations]
+            return 200, {"total_count": len(found), "installations": page(found)}
 
         m = re.fullmatch(r"/app/installations/(\d+)/access_tokens", route)
         if m and method == "POST":
@@ -302,20 +331,38 @@ class FakeGitHub:
                 return 422, {"message": "There is at least one repository that does not exist or is not accessible to the parent installation."}
             token = f"ghs_fake_{len(self.tokens) + 1}"
             self.tokens[token] = list(ids) if ids else None
-            if not ids:
+            if not ids and (body or {}).get("permissions") == {"metadata": "read"}:
+                self.readonly_tokens.add(token)  # 저장소 목록만 읽는 토큰은 한정이 없어도 된다
+            elif not ids:
                 self.violations.append("설치 토큰이 저장소 한정(repository_ids) 없이 발급됐다")
             return 201, {"token": token, "expires_at": "2099-01-01T00:00:00Z", "permissions": {"contents": "write", "metadata": "read"}}
+
+        m = re.fullmatch(r"/user/installations/(\d+)/repositories", route)
+        if m and method == "GET":
+            if bearer not in self.user_tokens or int(m.group(1)) not in self.user_installations:
+                return 404, {"message": "Not Found"}
+            repos = [
+                {"id": i, "full_name": n, "permissions": {"pull": True, "push": n not in self.read_only_repos}}
+                for n, i in self._all_repos().items()
+            ]
+            return 200, {"total_count": len(repos), "repositories": page(repos)}
 
         if bearer is None or bearer not in self.tokens:
             return 401, {"message": "Bad credentials"}
         allowed = self.tokens[bearer]
+        if bearer in self.readonly_tokens and not (method == "GET" and route == "/installation/repositories"):
+            self.violations.append(f"목록용 토큰을 다른 요청에 썼다: {method} {route}")
 
         def visible(full: str) -> bool:
             return allowed is None or self._all_repos()[full] in allowed
 
         if route == "/installation/repositories" and method == "GET":
-            repos = [{"id": i, "full_name": n, "default_branch": self.branch} for n, i in self._all_repos().items() if visible(n)]
-            return 200, {"total_count": len(repos), "repositories": repos}
+            repos = [
+                {"id": i, "full_name": n, "default_branch": self.branch, "private": self.private}
+                for n, i in self._all_repos().items()
+                if visible(n)
+            ]
+            return 200, {"total_count": len(repos), "repositories": page(repos)}
 
         m = re.fullmatch(r"/repos/([^/]+/[^/]+)(/.*)?", route)
         if not m:
@@ -335,6 +382,9 @@ class FakeGitHub:
             return 200, {"ref": f"refs/heads/{self.branch}", "object": {"sha": self.head, "type": "commit"}}
 
         m = re.fullmatch(r"/contents/(.+)", rest)
+        if m and method == "GET":
+            sha = self.trees[self.commits[self.head]["tree"]].get(unquote(m.group(1))) if self.head else None
+            return (404, {"message": "Not Found"}) if sha is None else (200, {"type": "file", "sha": sha})
         if m and method == "PUT":
             target = unquote(m.group(1))
             if not target.startswith("published/"):
