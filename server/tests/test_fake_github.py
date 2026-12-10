@@ -216,3 +216,14 @@ def test_rate_limit_reset_header_is_a_timestamp(gh, key):
     tok = token(gh, key)
     gh.rate_limit("GET", r"/commits")
     assert call("GET", gh.url + REPO + "/commits", tok)[2]["X-RateLimit-Reset"].isdigit()
+
+
+def test_the_contents_pages_and_empty_checks_of_the_fake(key):
+    with FakeGitHub(app_id="123456", key=key, now=NOW, empty=True) as gh:
+        tok = token(gh, key)
+        content = base64.b64encode(b"x").decode()
+        assert call("POST", gh.url + REPO + "/git/blobs", tok, {"content": content, "encoding": "base64"})[0] == 409
+        gh.assert_clean()
+        call("PUT", gh.url + REPO + "/contents/outside.md", tok, {"message": "m", "content": content})
+        call("PATCH", gh.url + REPO + "/pages", tok, {})
+        assert any("내용 API" in v for v in gh.violations) and any("Pages" in v for v in gh.violations)
