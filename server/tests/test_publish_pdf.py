@@ -20,7 +20,7 @@ from app.publish_pdf import PdfChoiceError, resolve_pdf
 
 PDF = b"%PDF-1.7\n%fake slides\n" + b"x" * 100
 HEADERS = {"Content-Type": "application/pdf", **ORIGIN}
-NOT_PDF = "PDF 파일만 올릴 수 있습니다(최대 50MB)."
+NOT_PDF = "PDF 파일만 올릴 수 있습니다(최대 30MB)."
 NO_PERMISSION = "이 강좌에 대한 권한이 없습니다."
 
 
@@ -120,6 +120,15 @@ def test_size_limit_boundary_and_message(world, tmp_path):
         assert len(rows(small, sid)) == 1
         assert [p.name for p in (tmp_path / "pdfs").rglob("*") if p.is_file()] == [f"{rows(small, sid)[0]['id']}.pdf"]
         assert not (tmp_path / "pdfs" / ".uploads").exists()  # 임시 파일 폴더도 남지 않는다
+
+
+def test_default_limit_is_exactly_30mb(world):
+    prof, cid, sid = setup(world)
+    exact = b"%PDF-" + b"x" * (30 * 1024 * 1024 - 5)
+    assert put(prof, cid, sid, data=exact).status_code == 200
+    res = put(prof, cid, sid, data=exact + b"x")
+    assert res.status_code == 413 and res.json()["detail"] == NOT_PDF
+    assert len(rows(world, sid)) == 1
 
 
 def test_default_limit_is_shown_in_megabytes(world):

@@ -40,7 +40,7 @@ class Settings:
     github_app_client_id: str = ""
     github_app_client_secret: str = field(default="", repr=False)
     github_app_private_key: str = field(default="", repr=False)
-    pdf_max_bytes: int = 50 * 1024 * 1024  # 슬라이드 PDF(006 AC7)
+    pdf_max_bytes: int = 30 * 1024 * 1024  # 슬라이드 PDF(006 AC7)
 
     @property
     def deck_root(self) -> Path:
