@@ -339,3 +339,104 @@ def test_the_store_uses_no_path_made_of_user_input(world):
     assert [p.relative_to(pdf_root(world)).parts[0] for p in files(world)] == [str(cid)]
     assert all(p.suffix == ".pdf" and p.stem.isdigit() for p in files(world))
     assert os.listdir(pdf_root(world)) == [str(cid)]
+
+
+# ---- 변형 검사에서 드러난 경계
+
+
+def test_filename_edges(world):
+    prof, cid, sid = setup(world)
+
+    def name(raw):
+        return put(prof, cid, sid, filename=raw).json()["pdf"]["original_name"]
+
+    assert name("a\\b.pdf") == "b.pdf"
+    assert name("  a.pdf  ") == "a.pdf"
+    assert name("   ") == "slides.pdf"
+    assert put(prof, cid, sid, filename=None).json()["pdf"]["original_name"] == "slides.pdf"
+    assert name("x" * 120) == "x" * 120
+    cut = name("y" * 121)
+    assert cut == "y" * 120
+    assert name("가" * 130 + ".PDF") == "가" * 116 + ".pdf"  # 대문자 접미사도 PDF 이름으로 남는다
+    assert name("나" * 130 + ".txt") == "나" * 120  # 다른 접미사는 붙이지 않는다
+
+
+def test_cut_name_does_not_end_with_a_space(world):
+    prof, cid, sid = setup(world)
+    raw = "a" * 115 + " " + "b" * 30 + ".pdf"  # 116번째 글자(공백)에서 잘린다
+    name = put(prof, cid, sid, filename=raw).json()["pdf"]["original_name"]
+    assert name == "a" * 115 + ".pdf" and not name.endswith(" ")
+
+
+def test_chunked_upload_without_a_length_is_stopped_at_the_limit(world, tmp_path):
+    settings = dataclasses.replace(world.settings, pdf_max_bytes=1000)
+    app = create_app(settings, clock=world.clock, auth_provider=FakeProvider(), start_mail_worker=False)
+    with TestClient(app, base_url=BASE):
+        small = World(app=app, clock=world.clock, settings=settings)
+        prof, cid, sid = setup(small)
+
+        def chunks(total):
+            yield b"%PDF-"
+            for _ in range(total // 100):
+                yield b"x" * 100
+
+        res = prof.put(url(cid, sid), content=chunks(2000), headers=HEADERS)
+        assert res.status_code == 413
+        assert res.json()["detail"] == "PDF 파일만 올릴 수 있습니다(최대 1000바이트)."
+        assert rows(small, sid) == [] and files(small) == [] and not (tmp_path / "pdfs" / ".uploads").exists()
+        ok = prof.put(url(cid, sid), content=chunks(800), headers=HEADERS)
+        assert ok.status_code == 200
+
+
+def test_delete_removes_the_empty_classroom_folder(world):
+    prof, cid, sid = setup(world)
+    put(prof, cid, sid)
+    prof.delete(url(cid, sid), headers=ORIGIN)
+    assert not (pdf_root(world) / str(cid)).exists()
+
+
+def test_a_failure_after_the_file_was_moved_leaves_no_file_and_keeps_the_old_pdf(world, monkeypatch):
+    prof, cid, sid = setup(world)
+    first = put(prof, cid, sid, data=PDF + b"A").json()["pdf"]
+
+    def boom(*_args, **_kw):
+        raise RuntimeError("event failed")
+
+    monkeypatch.setattr(publish_pdf, "record_event", boom)
+    res = put(prof, cid, sid, data=PDF + b"B")
+    assert res.status_code == 500
+    [row] = rows(world, sid)
+    assert row["id"] == first["id"] and row["removed_at"] is None
+    assert [p.name for p in files(world)] == [f"{first['id']}.pdf"]  # 옮겨 둔 새 파일은 지워졌다
+
+
+def test_events_name_the_professor(world):
+    prof, cid, sid = setup(world)
+    put(prof, cid, sid)
+    prof.delete(url(cid, sid), headers=ORIGIN)
+    for kind in ("pdf_uploaded", "pdf_removed"):
+        [event] = events(world, cid, kind)
+        assert (event["actor_kind"], event["actor_ref"]) == ("professor", 101)
+
+
+def test_confirmation_must_be_exactly_true_and_current_is_checked_first(world):
+    prof, cid, sid = setup(world)
+    old = put(prof, cid, sid, data=PDF + b"A").json()["pdf"]
+    new = put(prof, cid, sid, data=PDF + b"B").json()["pdf"]
+    with world.db() as db:
+        with pytest.raises(PdfChoiceError) as err:
+            resolve_pdf(db, cid, sid, new["id"], 1)  # type: ignore[arg-type]
+        assert err.value.kind == "not_confirmed"
+        with pytest.raises(PdfChoiceError) as err:
+            resolve_pdf(db, cid, sid, old["id"], False)  # 바뀐 PDF이고 확인도 없으면 먼저 "지금 PDF가 아님"
+        assert err.value.kind == "not_current"
+
+
+def test_pdf_root_follows_data_dir(tmp_path):
+    assert Settings(data_dir=tmp_path / "d").pdf_root == tmp_path / "d" / "pdfs"
+    assert Settings(database_path=tmp_path / "x" / "app.db").pdf_root == tmp_path / "x" / "pdfs"
+
+
+def test_a_missing_session_gets_the_session_message(world):
+    prof, cid, _ = setup(world)
+    assert prof.get(url(cid, 999_999)).json()["detail"] == "찾을 수 없는 회차입니다."
