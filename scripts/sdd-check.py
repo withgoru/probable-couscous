@@ -110,7 +110,7 @@ def check_branch(info, head_ref, allow_draft):
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def check_history(base_ref):
