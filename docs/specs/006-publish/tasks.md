@@ -67,7 +67,7 @@ updated: 2026-12-10
   - 완료 기준: `PyJWT[crypto]`와 `cryptography`가 정확한 버전으로 `pyproject.toml`에 들어가고 CI에서 설치된다. 설치 용량과 시작 시간을 `notes/T004.md`에 적는다.
   - 관련 원칙: C11, C17, C18
 
-- [ ] **T005. 실제 GitHub·정적 묶음 실험(plan 위험 1, 3, 5)**
+- [x] **T005. 실제 GitHub·정적 묶음 실험(plan 위험 1, 3, 5)**
   - 대응 AC: 없음 (검증). 000 표에 8번(정적 저장소에서 슬라이드 묶음 열기)과 9번(한 커밋의 크기·시간 한도)을 더한다.
   - 의존: 없음. **사용자가 테스트용 GitHub 앱과 저장소를 준비해야 한다.**
   - 먼저 쓸 테스트: 실험 스크립트의 합격 기준을 `docs/specs/000-prototype-validation/README.md`에 먼저 적는다.
