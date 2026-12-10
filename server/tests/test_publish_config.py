@@ -42,10 +42,10 @@ def test_every_key_is_a_setting_and_listed_in_env_example():
     assert listed == names
 
 
-def test_defaults_mean_not_configured_with_a_50mb_pdf_limit(tmp_path):
+def test_defaults_mean_not_configured_with_a_30mb_pdf_limit(tmp_path):
     s = load({}, tmp_path)
     assert s.github_app_id == "" and s.github_app_slug == ""
-    assert s.pdf_max_bytes == 50 * 1024 * 1024
+    assert s.pdf_max_bytes == 30 * 1024 * 1024
     assert s.publish_configured is False
     assert s.publish_setup_problem() == PUBLISH_NOT_CONFIGURED
 
@@ -149,3 +149,8 @@ def test_login_oauth_secret_is_also_hidden_from_repr():
     s = Settings(github_client_secret="login-oauth-secret", server_secret="srv-secret", resend_api_key="re_key")
     shown = repr(s)
     assert "login-oauth-secret" not in shown and "srv-secret" not in shown and "re_key" not in shown
+
+
+def test_env_example_describes_the_default_pdf_limit():
+    text = (Path(__file__).resolve().parents[2] / ".env.example").read_text(encoding="utf-8")
+    assert "# 올리는 슬라이드 PDF의 최대 크기(바이트). 비우면 30MB\nPDF_MAX_BYTES=\n" in text
