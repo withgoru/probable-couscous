@@ -86,7 +86,7 @@ def whoami() -> None:
     for inst in installs if status == 200 else []:
         print(" installation", inst["id"], inst["account"]["login"], inst["repository_selection"], inst["permissions"])
         token = installation_token(env, inst["id"])
-        s, repos, _ = call("GET", "/installation/repositories", token)
+        _, repos, _ = call("GET", "/installation/repositories", token)
         for repo in repos.get("repositories", []):
             print("  repo", repo["id"], repo["full_name"], "private" if repo["private"] else "public", repo["default_branch"], "size_kb", repo["size"])
 
