@@ -334,7 +334,7 @@ ALLOWED_TABLES = {
     "publish_links", "publish_attempts", "publish_results", "events",
 }  # fmt: skip
 # 모듈마다 더 허용하는 표. 개인 정보 경고(T010)는 명단·닉네임을 읽지만 그 낱말은 파일로 나가지 않는다.
-EXTRA_TABLES: dict[str, set[str]] = {}
+EXTRA_TABLES: dict[str, set[str]] = {"publish_privacy.py": {"roster_entries", "memberships"}}
 
 
 @pytest.fixture(scope="module")
