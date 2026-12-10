@@ -1,7 +1,7 @@
 ---
 spec: 006-publish
-status: stale              # draft | approved | stale
-updated: 2026-12-09
+status: stale        # draft | approved | stale
+updated: 2026-12-10
 ---
 
 # 작업: 수업 후 공개
