@@ -1,6 +1,6 @@
 ---
 spec: 006-publish
-status: stale           # draft | approved | stale
+status: aproved           # draft | approved | stale
 updated: 2026-12-09
 ---
 
