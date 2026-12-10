@@ -64,7 +64,8 @@ def _parse_meta(raw: bytes) -> DeckMeta:
     count = meta.get("slide_count") if isinstance(meta, dict) else None
     slides = meta.get("slides") if isinstance(meta, dict) else None
     if (
-        meta.get("format") != 1
+        not isinstance(meta, dict)
+        or meta.get("format") != 1
         or not isinstance(count, int)
         or isinstance(count, bool)
         or count < 1

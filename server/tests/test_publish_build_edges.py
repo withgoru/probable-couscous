@@ -20,7 +20,7 @@ FOLDER = session_folder(1, 2, "week-3")
 
 
 def mk(**kw):
-    base = {"folder": FOLDER, "title": "3주차", "started_at": datetime(2026, 2, 28, 15, 30, tzinfo=UTC)}
+    base = {"folder": FOLDER, "title": "3주차", "started_at": datetime(2026, 2, 28, 15, 30, tzinfo=UTC), "deck_base": "/repo/deck/"}
     return PublishInputs(**{**base, **kw})
 
 
