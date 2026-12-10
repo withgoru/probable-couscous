@@ -16,11 +16,13 @@ import hashlib
 import json
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self
+from urllib.parse import unquote
 
 import jwt
 from cryptography.hazmat.primitives import serialization
@@ -111,6 +113,12 @@ class FakeGitHub:
         self._inject: list[_Injection] = []
         self._lose: list[list] = []  # [method, pattern, times]
         self._clock = 0
+        self.pages: dict | None = None  # None이면 Pages가 꺼져 있다(404)
+        self.before_ref_update: list = []  # ref 갱신 직전에 한 번씩 부른다(다른 사람이 먼저 커밋하는 상황)
+        self.blob_delay = 0.0
+        self.blob_peak = 0
+        self._blobs_in_flight = 0
+        self._flight_lock = threading.Lock()
         if not self.empty:
             self.advance_head({"README.md": b"# repo\n"}, "initial")
 
@@ -234,6 +242,15 @@ class FakeGitHub:
             def _serve(self, method: str) -> None:
                 path = self.path
                 body = self._body()
+                if method == "POST" and path.endswith("/git/blobs"):
+                    with outer._flight_lock:
+                        outer._blobs_in_flight += 1
+                        outer.blob_peak = max(outer.blob_peak, outer._blobs_in_flight)
+                    time.sleep(outer.blob_delay)
+                    with outer._flight_lock:
+                        outer._blobs_in_flight -= 1
+                if method == "PATCH" and outer.before_ref_update:
+                    outer.before_ref_update.pop(0)()
                 with outer._lock:
                     outer.requests.append((method, path, body))
                     for inj in outer._inject:
@@ -262,6 +279,9 @@ class FakeGitHub:
             def do_PATCH(self) -> None:
                 self._serve("PATCH")
 
+            def do_PUT(self) -> None:
+                self._serve("PUT")
+
             def do_DELETE(self) -> None:
                 self._serve("DELETE")
 
@@ -278,6 +298,8 @@ class FakeGitHub:
             if int(m.group(1)) != self.installation_id:
                 return 404, {"message": "Not Found"}
             ids = (body or {}).get("repository_ids")
+            if ids and not set(ids) <= set(self._all_repos().values()):
+                return 422, {"message": "There is at least one repository that does not exist or is not accessible to the parent installation."}
             token = f"ghs_fake_{len(self.tokens) + 1}"
             self.tokens[token] = list(ids) if ids else None
             if not ids:
@@ -312,7 +334,32 @@ class FakeGitHub:
                 return 409, {"message": "Git Repository is empty."}
             return 200, {"ref": f"refs/heads/{self.branch}", "object": {"sha": self.head, "type": "commit"}}
 
+        m = re.fullmatch(r"/contents/(.+)", rest)
+        if m and method == "PUT":
+            target = unquote(m.group(1))
+            if not target.startswith("published/"):
+                self.violations.append(f"내용 API 경로가 published/ 밖이다: {target}")
+            if self.head is not None and target in self.trees[self.commits[self.head]["tree"]]:
+                return 422, {"message": 'Invalid request. "sha" wasn\'t supplied.'}
+            raw = base64.b64decode(body["content"])
+            blob_sha = _sha("blob", hashlib.sha1(raw).hexdigest())
+            self.blobs[blob_sha] = raw
+            files = dict(self.trees[self.commits[self.head]["tree"]]) if self.head else {}
+            files[target] = blob_sha
+            tree_sha = _sha("tree", json.dumps(files, sort_keys=True))
+            self.trees[tree_sha] = files
+            sha = self._add_commit(body["message"], tree_sha, [self.head] if self.head else [])
+            return 201, {"content": {"sha": blob_sha}, "commit": {"sha": sha}}
+
+        if rest == "/pages" and method == "GET":
+            return (404, {"message": "Not Found"}) if self.pages is None else (200, self.pages)
+        if rest == "/pages":
+            self.violations.append(f"Pages 설정을 바꾸려 했다: {method}")
+            return 403, {"message": "Resource not accessible by integration"}
+
         if rest == "/git/blobs" and method == "POST":
+            if self.head is None:
+                return 409, {"message": "Git Repository is empty."}
             content = body["content"]
             raw = base64.b64decode(content) if body.get("encoding") == "base64" else content.encode()
             sha = _sha("blob", hashlib.sha1(raw).hexdigest())
@@ -326,7 +373,9 @@ class FakeGitHub:
                 if not p.startswith("published/"):
                     self.violations.append(f"트리 항목이 published/ 밖이다: {p}")
                 if entry.get("sha") is None:
-                    base_files.pop(p, None)
+                    if p not in base_files:
+                        return 422, {"message": "GitRPC::BadObjectState"}
+                    del base_files[p]
                 elif entry["sha"] not in self.blobs:
                     return 422, {"message": "GitRPC::BadObjectState"}
                 else:
