@@ -17,6 +17,7 @@ MAX_SEGMENT = 120
 # publish_attempts.folder의 길이 제한과 같다
 MAX_FOLDER = 200
 MAX_SLUG = 40
+_BASE_SEGMENT = re.compile(r"[A-Za-z0-9._~%-]+")
 
 
 class UnsafePath(ValueError):
@@ -92,3 +93,13 @@ def folder_file(folder: str, relative: str) -> str:
     if not isinstance(relative, str):
         raise UnsafePath("경로가 글자가 아닙니다")
     return safe_path(f"{folder}/{relative}")
+
+
+def safe_base(path: str) -> str:
+    """파일 안에 써 넣을 사이트 경로(`/…/`). 따옴표·공백·`..`처럼 코드를 깨거나 벗어날 수 있는 것은 거절한다."""
+    if not isinstance(path, str) or not path.startswith("/") or not path.endswith("/") or len(path) > MAX_PATH * 2:
+        raise UnsafePath("사이트 경로가 아닙니다")
+    for segment in path[1:-1].split("/") if path != "/" else []:
+        if segment in (".", "..") or not _BASE_SEGMENT.fullmatch(segment):
+            raise UnsafePath("사이트 경로에 쓸 수 없는 조각이 있습니다")
+    return path

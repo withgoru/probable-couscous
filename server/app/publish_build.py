@@ -14,12 +14,15 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from app.publish_paths import UnsafePath, folder_file, safe_path
+from app.publish_paths import UnsafePath, folder_file, safe_base, safe_path
 
 KST = timezone(timedelta(hours=9))  # 한국은 서머타임이 없다
 README = "README.md"
 PDF_NAME = "slides.pdf"
 DECK_DIR = "deck"
+# 묶음 안의 고정 표시. 올릴 때 이 문자열을 `deck_base`로 바꾼다(`deck_store`의 값과 같다)
+DECK_SENTINEL = b"/__deck__/"
+DECK_REWRITE_SUFFIXES = (".html", ".js", ".css", ".json")
 URL_MAX = 2000
 BAND_LABELS = {0: "25% 미만", 25: "25~50%", 50: "50~75%", 75: "75% 이상"}
 
@@ -79,6 +82,7 @@ class PublishInputs:
     quizzes: tuple[ChoiceQuiz | ShortQuiz, ...] = ()
     deck_files: tuple[DeckFile, ...] = ()
     pdf: bytes | None = field(default=None, repr=False)
+    deck_base: str | None = None  # 묶음이 열릴 사이트 경로(`/<저장소>/published/c…/s…/deck/`). 묶음이 있으면 필요하다
 
 
 @dataclass(frozen=True)
@@ -199,11 +203,19 @@ def build_files(inputs: PublishInputs) -> list[File]:
     files = [File(folder_file(inputs.folder, README), _readme(inputs).encode("utf-8"))]
     if inputs.pdf is not None:
         files.append(File(folder_file(inputs.folder, PDF_NAME), inputs.pdf))
+    base = None
+    if inputs.deck_files:
+        if inputs.deck_base is None:
+            raise ValueError("묶음을 올리려면 열릴 경로가 있어야 합니다")
+        base = safe_base(inputs.deck_base).encode("ascii")
     seen = set()
     for deck_file in inputs.deck_files:
         path = folder_file(inputs.folder, f"{DECK_DIR}/{deck_file.path}")
         if path in seen:
             raise UnsafePath("같은 경로의 파일이 둘 이상입니다")
         seen.add(path)
-        files.append(File(path, deck_file.data))
+        data = deck_file.data
+        if path.endswith(DECK_REWRITE_SUFFIXES):
+            data = data.replace(DECK_SENTINEL, base)
+        files.append(File(path, data))
     return files

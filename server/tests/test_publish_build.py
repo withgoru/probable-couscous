@@ -32,7 +32,7 @@ STARTED = datetime(2026, 2, 28, 15, 30, tzinfo=UTC)  # 한국 시간 2026-03-01 
 
 
 def inputs(**kw):
-    base = {"folder": FOLDER, "title": "3주차", "started_at": STARTED}
+    base = {"folder": FOLDER, "title": "3주차", "started_at": STARTED, "deck_base": f"/repo/{FOLDER}/deck/"}
     return PublishInputs(**{**base, **kw})
 
 
@@ -316,6 +316,12 @@ def all_field_names(cls):
     return names
 
 
+def test_input_fields_are_exactly_these():
+    assert {f.name for f in dataclasses.fields(PublishInputs)} == {
+        "folder", "title", "started_at", "items", "quizzes", "deck_files", "pdf", "deck_base",
+    }  # fmt: skip
+
+
 def test_input_shape_has_only_plain_values_and_no_student_field_names():
     types = field_types(PublishInputs)
     plain = {t for t in types if not dataclasses.is_dataclass(t)}
@@ -501,6 +507,7 @@ def collect_inputs(db, c, s):
         items=items,
         quizzes=quizzes,
         deck_files=(DeckFile("index.html", b"<html>slides</html>"),),
+        deck_base=f"/repo/{FOLDER}/deck/",
         pdf=b"%PDF-1.7 slides",
     )
 
