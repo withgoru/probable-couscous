@@ -47,6 +47,11 @@ class Settings:
         return (self.data_dir or self.database_path.parent) / "decks"
 
     @property
+    def pdf_root(self) -> Path:
+        """회차 슬라이드 PDF(006)를 둘 폴더. 묶음과 같은 자료 폴더 아래에 따로 둔다(`/decks`로는 나가지 않는다)."""
+        return (self.data_dir or self.database_path.parent) / "pdfs"
+
+    @property
     def publish_configured(self) -> bool:
         return all(
             v.strip()
