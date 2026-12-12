@@ -83,6 +83,8 @@ def create_app(
     bus: RoomBus | None = None,
     start_purge_job: bool | None = None,
     start_chat_releaser: bool | None = None,
+    start_publish_recovery: bool | None = None,
+    publish_recovery_interval: float = 60.0,
     github_api_url: str = API_URL,
     github_web_url: str = WEB_URL,
     publish_sleep: Callable[[float], None] = time.sleep,
@@ -103,6 +105,7 @@ def create_app(
     # 버스는 그때그때 앱에서 읽는다(테스트가 바꿔 끼운다. app은 아래에서 만들어진다)
     chat_releaser = ChatReleaser(lambda: connect(settings.database_path), lambda: app.state.bus, clock)
     run_chat_releaser = start_mail_worker if start_chat_releaser is None else start_chat_releaser
+    run_publish_recovery = start_mail_worker if start_publish_recovery is None else start_publish_recovery
     # 005 퀴즈 응답 수 알림(200ms 묶음). 채팅 공개 작업과 같이 켜고 끈다(테스트는 끄고 flush_due()를 직접 부른다)
     quiz_notifier = QuizTallyNotifier(lambda: connect(settings.database_path), lambda: app.state.bus, clock)
 
@@ -125,6 +128,8 @@ def create_app(
             quiz_notifier.start()
         if run_purge:
             purge_job.start()
+        if run_publish_recovery and app.state.publish_runner is not None:
+            app.state.publish_runner.start_recovery()  # 올렸는지 모르는 시도를 확인한다(006 T016)
         try:
             yield
         finally:
@@ -169,6 +174,7 @@ def create_app(
                 clock=clock, api_url=github_api_url, sleep=publish_sleep,
             ),
             clock,
+            recovery_interval=publish_recovery_interval,
         )
         app.state.publish_oauth = AppOAuth(
             settings.github_app_client_id, settings.github_app_client_secret,

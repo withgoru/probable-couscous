@@ -43,7 +43,7 @@ from app.publish_paths import UnsafePath, session_folder
 from app.publish_pdf import live_pdf
 from app.publish_privacy import candidate_warnings
 from app.publish_quizzes import closed_quizzes, quiz_inputs
-from app.publish_state import session_states
+from app.publish_state import checking_ids, session_states
 from app.sessions import load_session
 
 router = APIRouter()
@@ -254,7 +254,7 @@ def publish_preview(session_id: int, request: Request, granted: ReadGuard, db: D
         (session_id, classroom_id),
     ).fetchone()
     link = current_link(db, classroom_id)
-    state = session_states(db, classroom_id, None if link is None else link["id"]).get(session_id)
+    state = session_states(db, classroom_id, None if link is None else link["id"], checking_ids(request)).get(session_id)
     published_before = state is not None and state.last_published_at is not None
     check_ready(session["status"], published_before, link)
 

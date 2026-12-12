@@ -461,13 +461,26 @@ class FakeGitHub:
             return 200, {"ref": f"refs/heads/{self.branch}", "object": {"sha": sha}}
 
         if rest == "/commits" and method == "GET":
-            per_page = int(re.search(r"per_page=(\d+)", path).group(1)) if "per_page=" in path else 30
+            per_page = int(params.get("per_page", 30))
+            number = int(params.get("page", 1))
             chain, sha = [], self.head
-            while sha is not None and len(chain) < per_page:
+            while sha is not None and len(chain) < per_page * number:
                 chain.append({"sha": sha, "commit": {"message": self.commits[sha]["message"], "committer": {"date": f"2026-12-09T00:{self.commits[sha]['n'] % 60:02d}:00Z"}}})
                 parents = self.commits[sha]["parents"]
                 sha = parents[0] if parents else None
-            return 200, chain
+            return 200, chain[(number - 1) * per_page :]
+
+        m = re.fullmatch(r"/commits/([0-9a-f]+)", rest)
+        if m and method == "GET":  # 올렸는지 모를 때 그 커밋이 바꾼 파일을 읽는다
+            c = self.commits.get(m.group(1))
+            if c is None:
+                return 404, {"message": "Not Found"}
+            after = self.trees[c["tree"]]
+            before = self.trees[self.commits[c["parents"][0]]["tree"]] if c["parents"] else {}
+            changed = [{"filename": p, "sha": s, "status": "modified" if p in before else "added"}
+                       for p, s in sorted(after.items()) if before.get(p) != s]
+            changed += [{"filename": p, "sha": before[p], "status": "removed"} for p in sorted(before) if p not in after]
+            return 200, {"sha": m.group(1), "files": changed}
 
         return 404, {"message": "Not Found"}
 
