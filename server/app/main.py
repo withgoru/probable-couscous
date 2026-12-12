@@ -31,6 +31,9 @@ from app.join import router as join_router
 from app.join_requests import router as join_requests_router
 from app.mail import Mailer, MailWorker, OutboxMailer
 from app.pending_auth import router as pending_auth_router
+from app.publish_connect import router as publish_connect_router
+from app.publish_github import API_URL, GitHubClient
+from app.publish_oauth import WEB_URL, AppOAuth
 from app.publish_pdf import PdfStore
 from app.publish_pdf import router as publish_pdf_router
 from app.purge import PurgeJob
@@ -76,6 +79,8 @@ def create_app(
     bus: RoomBus | None = None,
     start_purge_job: bool | None = None,
     start_chat_releaser: bool | None = None,
+    github_api_url: str = API_URL,
+    github_web_url: str = WEB_URL,
 ) -> FastAPI:
     settings = settings or load_settings()
     clock = clock or SystemClock()
@@ -141,6 +146,19 @@ def create_app(
         settings.deck_root, settings.deck_max_unzipped_bytes, settings.deck_max_files
     )  # 슬라이드 묶음 파일(002)
     app.state.pdf_store = PdfStore(settings.pdf_root)  # 회차 슬라이드 PDF(006)
+    # 006 공개용 GitHub 앱. 설정이 없으면 None이고 수업 기능에는 영향이 없다. 화면 앞에서 기다리는 요청이라 다시 보내지 않는다
+    app.state.publish_github = app.state.publish_oauth = None
+    app.state.publish_grants = {}  # 연결할 때 확인한 저장소(메모리, 10분)
+    if settings.publish_configured:
+        app.state.publish_github = GitHubClient(
+            settings.github_app_id, settings.github_app_private_key,
+            clock=clock, api_url=github_api_url, timeout=15, retries=False,
+        )
+        app.state.publish_oauth = AppOAuth(
+            settings.github_app_client_id, settings.github_app_client_secret,
+            app_id=settings.github_app_id, slug=settings.github_app_slug,
+            api_url=github_api_url, web_url=github_web_url,
+        )
     app.state.auth_provider = auth_provider  # 설정이 없으면 None. 로그인 시작이 안내와 함께 503을 준다
     allowed_origin = _origin_of(settings.base_url)
     app.state.allowed_origin = allowed_origin
@@ -171,6 +189,7 @@ def create_app(
     app.include_router(decks_router)
     app.include_router(deck_files_router)
     app.include_router(publish_pdf_router)
+    app.include_router(publish_connect_router)
     app.include_router(ws_admin_router)
 
     @app.get("/api/health")

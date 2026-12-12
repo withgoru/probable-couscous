@@ -58,6 +58,13 @@ class Committed:
 
 
 @dataclass(frozen=True)
+class RepoInfo:
+    id: int
+    name: str  # 소유자/이름
+    private: bool | None  # 모르면 None
+
+
+@dataclass(frozen=True)
 class Pages:
     state: str  # "on" | "off" | "unknown"
     url: str | None = None
@@ -83,6 +90,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+def _items(body: dict) -> list[dict]:
+    """저장소 목록 응답의 항목들. 모양이 다르면 `unknown`이다."""
+    items = body.get("repositories")
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise PublishError("unknown")
+    return items
+
+
+def _private(item: dict) -> bool | None:
+    value = item.get("private")
+    return value if isinstance(value, bool) else None
+
+
 def _text(body: Any, *keys: str, uncertain: bool = False) -> str:
     """응답에서 글자 값을 꺼낸다. 성공 상태인데 모양이 다르면 `unknown`으로 알린다."""
     for key in keys:
@@ -102,40 +122,58 @@ class GitHubClient:
         api_url: str = API_URL,
         sleep: Callable[[float], None] = time.sleep,
         timeout: float = 60,
+        retries: bool = True,
     ) -> None:
+        """`retries`가 거짓이면 기다리거나 다시 보내지 않는다(사람이 화면 앞에서 기다리는 요청)."""
         self._app_id = app_id
         self._private_key = private_key
         self._clock = clock
         self._api_url = api_url.rstrip("/")
         self._sleep = sleep
         self._timeout = timeout
+        self._retries = retries
 
     def __repr__(self) -> str:
         return "GitHubClient()"
 
     def open(self, installation_id: int, repo_id: int) -> Repo:
         """저장소 하나짜리 설치 토큰을 받고, 지금 이름과 기본 브랜치를 번호로 찾는다(이름이 바뀌어도 따라간다)."""
+        token = self._token(installation_id, {"repository_ids": [int(repo_id)]})
+        listed = self._expect(self._send("GET", "/installation/repositories?per_page=100", token), 200)
+        for item in _items(listed):
+            name, branch = item.get("full_name"), item.get("default_branch")
+            if item.get("id") == repo_id and isinstance(name, str) and _FULL_NAME.fullmatch(name) \
+                    and isinstance(branch, str) and branch:
+                if any(part in (".", "..") for part in name.split("/")):
+                    break
+                return Repo(self, token, name, branch, _private(item))
+        raise PublishError("no_access")
+
+    def installation_repos(self, installation_id: int) -> list[RepoInfo]:
+        """이 설치에서 고를 수 있는 저장소 전부(연결 화면). 토큰은 `metadata` 읽기만 되고 여기서만 쓴다."""
+        token = self._token(installation_id, {"permissions": {"metadata": "read"}})
+        found: list[RepoInfo] = []
+        page = 1
+        while True:
+            reply = self._send("GET", f"/installation/repositories?per_page=100&page={page}", token)
+            items = _items(self._expect(reply, 200))
+            for item in items:
+                number, name = item.get("id"), item.get("full_name")
+                if isinstance(number, int) and isinstance(name, str) and _FULL_NAME.fullmatch(name):
+                    found.append(RepoInfo(number, name, _private(item)))
+            if len(items) < 100:
+                return found
+            page += 1
+
+    def _token(self, installation_id: int, body: dict) -> str:
         try:
             jwt_token = app_jwt(self._app_id, self._private_key, int(self._clock.now().timestamp()))
         except AppKeyError:
             raise PublishError("no_access") from None
-        reply = self._send(
-            "POST",
-            f"/app/installations/{int(installation_id)}/access_tokens",
-            jwt_token,
-            {"repository_ids": [int(repo_id)]},
-        )
+        reply = self._send("POST", f"/app/installations/{int(installation_id)}/access_tokens", jwt_token, body)
         if reply.status == 422:  # 설치에서 뺀 저장소는 토큰 발급이 422다
             raise PublishError("no_access")
-        token = _text(self._expect(reply, 201), "token")
-        listed = self._expect(self._send("GET", "/installation/repositories?per_page=100", token), 200)
-        for item in listed.get("repositories", []):
-            name, branch = item.get("full_name"), item.get("default_branch")
-            if item.get("id") == repo_id and isinstance(name, str) and _FULL_NAME.fullmatch(name) and branch:
-                if any(part in (".", "..") for part in name.split("/")):
-                    break
-                return Repo(self, token, name, branch)
-        raise PublishError("no_access")
+        return _text(self._expect(reply, 201), "token")
 
     # ---- 요청 하나
 
@@ -148,7 +186,7 @@ class GitHubClient:
             except Exception:  # noqa: BLE001 (연결 실패·끊김·읽을 수 없는 응답. 원인 문구는 싣지 않는다)
                 reply = None
             if reply is None or reply.status in (502, 503):
-                if retry_broken and broken < SERVER_RETRIES:
+                if self._retries and retry_broken and broken < SERVER_RETRIES:
                     broken += 1
                     self._sleep(2**broken)
                     continue
@@ -158,7 +196,7 @@ class GitHubClient:
             wait = self._rate_wait(reply)
             if wait is None:
                 return reply
-            if limited >= RATE_RETRIES or wait > MAX_WAIT:
+            if not self._retries or limited >= RATE_RETRIES or wait > MAX_WAIT:
                 raise PublishError("rate_limit")
             limited += 1
             self._sleep(wait)
@@ -220,11 +258,14 @@ class GitHubClient:
 class Repo:
     """`GitHubClient.open()`이 준 저장소 하나. 시도 하나 동안만 쓴다."""
 
-    def __init__(self, client: GitHubClient, token: str, full_name: str, default_branch: str) -> None:
+    def __init__(
+        self, client: GitHubClient, token: str, full_name: str, default_branch: str, private: bool | None = None
+    ) -> None:
         self._client = client
         self._token = token
         self.full_name = full_name
         self.default_branch = default_branch
+        self.private = private
 
     def __repr__(self) -> str:
         return f"Repo({self.full_name!r}, {self.default_branch!r})"
@@ -258,6 +299,15 @@ class Repo:
             return Pages("off")
         url = reply.body.get("html_url") if reply.status == 200 and isinstance(reply.body, dict) else None
         return Pages("on", url) if isinstance(url, str) and url else Pages("unknown")
+
+    def has_readme(self) -> bool:
+        """`published/README.md`가 있는가. 첫 커밋의 응답이 사라졌을 때 확인한다."""
+        path = safe_path(README_PATH)
+        reply = self._send("GET", f"/contents/{quote(path, safe='/')}")
+        if reply.status == 404:
+            return False
+        self._client._expect(reply, 200)
+        return True
 
     def create_readme(self, content: str) -> str:
         """빈 저장소의 첫 커밋: 내용 API로 `published/README.md` 하나만 만든다. 이미 있으면 실패한다."""
