@@ -8,8 +8,10 @@ notes/T012). 연결 기록은 `publish_links`에 추가만 한다(C6). GitHub �
 from __future__ import annotations
 
 import hmac
+import re
 import sqlite3
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -21,7 +23,8 @@ from app.classrooms import load_classroom
 from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db, transaction
 from app.publish_github import GitHubClient, PublishError, Repo
-from app.publish_oauth import COOKIE_SECONDS, AppOAuth, sign, unsign
+from app.publish_oauth import COOKIE_SECONDS, WEB_URL, AppOAuth, sign, unsign
+from app.publish_state import SessionState, session_states
 
 router = APIRouter()
 
@@ -286,16 +289,38 @@ def _connection(github: GitHubClient | None, link: sqlite3.Row) -> dict:
     return {"repo": name, "status": status, "visibility": visibility, "message": message}
 
 
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _session_card(web: str, link: sqlite3.Row | None, session_id: int, got: SessionState) -> dict:
+    """회차 한 줄. 주소는 공개 상태가 있고 지금 연결이 있을 때만 만든다(저장소 이름은 연결 때 적은 값)."""
+    commit_url = folder_url = None
+    if got.commit_sha is not None and got.folder is not None and link is not None and SHA.fullmatch(got.commit_sha):
+        base = f"{web}/{quote(link['repo_name'], safe='/')}"
+        commit_url = f"{base}/commit/{got.commit_sha}"
+        folder_url = f"{base}/tree/{got.commit_sha}/{quote(got.folder, safe='/')}"
+    return {
+        "session_id": session_id,
+        "state": got.state,
+        "last_published_at": got.last_published_at,
+        "commit_url": commit_url,
+        "folder_url": folder_url,
+    }
+
+
 @router.get("/api/classrooms/{classroom_id}/publish")
 def publish_card(request: Request, granted: ReadGuard, db: Db):
     github, oauth = request.app.state.publish_github, request.app.state.publish_oauth
     link = current_link(db, granted.resource.id)
+    web = WEB_URL if oauth is None else oauth.web_url
+    states = session_states(db, granted.resource.id, None if link is None else link["id"])
     return JSONResponse(
         {
             "configured": github is not None,
             "message": None if github is not None else PUBLISH_NOT_CONFIGURED,
             "connection": None if link is None else _connection(github, link),
             "settings_url": None if oauth is None else oauth.settings_url,
+            "sessions": [_session_card(web, link, sid, got) for sid, got in states.items()],
         },
         headers={"Cache-Control": "no-store"},
     )
