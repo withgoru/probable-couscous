@@ -72,7 +72,7 @@ def compute_snapshot(
     db: sqlite3.Connection, classroom_id: int, session_id: int, link_id: int | None
 ) -> str:
     """목록이 바뀌었는지 알아보는 값. 후보 번호(거두지 않은 항목, 마감한 퀴즈, 살아 있는 PDF·묶음), 회차 `version`과 진행 상태,
-    지금 연결 번호로 만든다. 글 내용은 넣지 않는다."""
+    마지막으로 성공한 공개 시도 번호, 지금 연결 번호로 만든다. 글 내용은 넣지 않는다."""
     session = db.execute(
         "SELECT status, version FROM class_sessions WHERE id = ? AND classroom_id = ?",
         (session_id, classroom_id),
@@ -82,6 +82,12 @@ def compute_snapshot(
         "SELECT id FROM session_items WHERE classroom_id = ? AND session_id = ? AND retracted_at IS NULL ORDER BY id",
         (classroom_id, session_id),
     ).fetchall()
+    done = db.execute(  # 올리기를 마친 시도가 생기면 그 전 화면의 요청은 낡은 것이다(AC17)
+        "SELECT MAX(a.id) AS id FROM publish_attempts a JOIN publish_results r "
+        "ON r.attempt_id = a.id AND r.classroom_id = a.classroom_id "
+        "WHERE a.classroom_id = ? AND a.session_id = ? AND r.outcome = 'succeeded'",
+        (classroom_id, session_id),
+    ).fetchone()
     parts = {
         "session": None if session is None else [session["status"], session["version"]],
         "link": link_id,
@@ -89,6 +95,7 @@ def compute_snapshot(
         "quizzes": [row["id"] for row in closed_quizzes(db, classroom_id, session_id)],
         "pdf": None if pdf is None else pdf["id"],
         "deck": None if deck is None else deck["id"],
+        "published": done["id"],
     }
     return hashlib.sha256(
         json.dumps(parts, sort_keys=True, separators=(",", ":")).encode()
