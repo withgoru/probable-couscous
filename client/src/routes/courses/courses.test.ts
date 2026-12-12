@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()) }));
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
 const api = vi.hoisted(() => ({ createClassroom: vi.fn(), cloneClassroom: vi.fn(), archiveClassroom: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('#lib/api.js', async (original) => ({
@@ -29,6 +29,8 @@ const DATA = {
 
 beforeEach(() => {
 	nav.invalidate.mockClear();
+	nav.replaceState.mockClear();
+	window.history.replaceState(null, '', '/courses');
 	api.createClassroom.mockReset();
 	api.cloneClassroom.mockReset();
 	api.archiveClassroom.mockReset();
@@ -533,5 +535,21 @@ describe('강좌 보관 (AC9)', () => {
 		const alert = await within(dialog).findByRole('alert');
 		expect(alert.textContent).toContain('강좌를 보관하지 못했습니다.');
 		expect(alert.textContent).toContain('네트워크 연결을 확인하고 다시 시도해 주세요.');
+	});
+});
+
+describe('GitHub 확인 시간이 지났을 때(006 AC2, ?publish=expired)', () => {
+	it('이유와 다시 하는 길을 알리고 주소에서 publish를 지운다', () => {
+		window.history.replaceState(null, '', '/courses?publish=expired');
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(screen.getByRole('alert').textContent).toContain("GitHub 확인 시간이 지났습니다. '저장소 연결'을 다시 눌러 주세요.");
+		expect(nav.replaceState).toHaveBeenCalledWith('/courses', {});
+	});
+
+	it('다른 값이나 값이 없으면 아무것도 보이지 않는다', () => {
+		window.history.replaceState(null, '', '/courses?publish=x');
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(nav.replaceState).not.toHaveBeenCalled();
 	});
 });

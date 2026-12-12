@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({ fetchPdfInfo: vi.fn(async () => null) }));
+vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), fetchPdfInfo: api.fetchPdfInfo }));
+
+import type { PublishConnection, PublishSessionState } from '#lib/api.js';
+import PublishSessionRow from './PublishSessionRow.svelte';
+
+const CONNECTED: PublishConnection = { repo: 'me/notes', status: 'connected', visibility: 'public', message: null };
+const NONE: PublishSessionState = { session_id: 3, state: 'none', last_published_at: null, commit_url: null, folder_url: null };
+const PUBLISHED: PublishSessionState = {
+	...NONE,
+	state: 'published',
+	last_published_at: new Date(2026, 11, 3, 16, 42).toISOString(),
+	commit_url: 'https://github.com/me/notes/commit/' + 'a'.repeat(40),
+	folder_url: 'https://github.com/me/notes/tree/' + 'a'.repeat(40) + '/published/c7-s3'
+};
+
+type Props = Partial<{
+	status: 'scheduled' | 'live' | 'ended';
+	card: PublishSessionState | null;
+	connection: PublishConnection | null;
+	configured: boolean;
+	archived: boolean;
+}>;
+function setup(props: Props = {}) {
+	const onPublish = vi.fn();
+	const onNeedConnect = vi.fn();
+	render(PublishSessionRow, {
+		classroomId: 7,
+		session: { id: 3, title: '3주차 1회차', status: props.status ?? 'ended' },
+		card: props.card === undefined ? NONE : props.card,
+		connection: props.connection === undefined ? CONNECTED : props.connection,
+		configured: props.configured ?? true,
+		archived: props.archived ?? false,
+		onPublish,
+		onNeedConnect
+	});
+	return { onPublish, onNeedConnect };
+}
+const publishButton = () => screen.queryByRole('button', { name: /^공개$|^공개: / }) as HTMLButtonElement | null;
+
+beforeEach(() => api.fetchPdfInfo.mockClear());
+afterEach(cleanup);
+
+describe('공개 버튼 (AC8)', () => {
+	it('종료된 회차에는 공개 버튼이 있고 누르면 그 회차로 공개 준비를 요청한다', async () => {
+		const { onPublish } = setup();
+		await fireEvent.click(publishButton()!);
+		expect(onPublish).toHaveBeenCalledWith(3);
+		expect(screen.getByText('공개 안 함')).toBeTruthy();
+	});
+
+	it('예정·진행 중 회차에는 버튼 대신 안내가 보인다', () => {
+		for (const status of ['scheduled', 'live'] as const) {
+			setup({ status });
+			expect(publishButton()).toBeNull();
+			expect(screen.getByText('수업이 끝난 뒤 공개할 수 있습니다.')).toBeTruthy();
+			cleanup();
+		}
+	});
+
+	it('연결 전에 누르면 공개 준비 대신 저장소 연결 안내를 요청한다', async () => {
+		const { onPublish, onNeedConnect } = setup({ connection: null });
+		await fireEvent.click(publishButton()!);
+		expect(onNeedConnect).toHaveBeenCalled();
+		expect(onPublish).not.toHaveBeenCalled();
+	});
+
+	it('연결 전에도 예정·진행 중이면 같은 안내가 보인다', () => {
+		setup({ status: 'live', connection: null });
+		expect(screen.getByText('수업이 끝난 뒤 공개할 수 있습니다.')).toBeTruthy();
+	});
+
+	it('저장소에 접근할 수 없으면 공개 버튼이 꺼진다(AC4)', () => {
+		setup({ connection: { ...CONNECTED, status: 'unreachable' } });
+		expect(publishButton()!.disabled).toBe(true);
+	});
+
+	it('공개 기능이 설정되지 않았으면 공개 버튼이 꺼진다', () => {
+		setup({ configured: false });
+		expect(publishButton()!.disabled).toBe(true);
+	});
+
+	it('GitHub를 확인하지 못해도(unknown) 공개 버튼은 쓸 수 있다', async () => {
+		const { onPublish } = setup({ connection: { ...CONNECTED, status: 'unknown', visibility: 'unknown', message: 'x' } });
+		await fireEvent.click(publishButton()!);
+		expect(onPublish).toHaveBeenCalled();
+	});
+
+	it('보관된 강좌에는 공개 버튼도 안내도 없다(AC5)', () => {
+		setup({ archived: true });
+		expect(publishButton()).toBeNull();
+		setup({ archived: true, status: 'live' });
+		expect(screen.queryByText('수업이 끝난 뒤 공개할 수 있습니다.')).toBeNull();
+	});
+
+	it('공개 상태를 아직 모르면(카드를 불러오는 중이거나 실패) 상태와 공개 버튼을 보이지 않는다', () => {
+		setup({ card: null });
+		expect(publishButton()).toBeNull();
+		expect(screen.queryByText('공개 안 함')).toBeNull();
+		expect(screen.getByText('3주차 1회차')).toBeTruthy();
+		expect(screen.getByText('슬라이드 PDF')).toBeTruthy();
+	});
+});
+
+describe('공개 상태 표시 (AC3, AC16의 표시)', () => {
+	it('공개됨 · 날짜와 저장소에서 보기 링크, 공개 버튼은 없다', () => {
+		setup({ card: PUBLISHED });
+		expect(screen.getByText('공개됨 · 2026-12-03')).toBeTruthy();
+		const link = screen.getByRole('link', { name: /저장소에서 보기/ });
+		expect(link.getAttribute('href')).toBe(PUBLISHED.folder_url);
+		expect(link.getAttribute('rel')).toContain('noopener');
+		expect(publishButton()).toBeNull();
+	});
+
+	it('공개됨인 회차를 이어서 수업 중이면 "수업이 끝난 뒤 다시 공개할 수 있습니다."가 보인다(AC23)', () => {
+		setup({ card: PUBLISHED, status: 'live' });
+		expect(screen.getByText('수업이 끝난 뒤 다시 공개할 수 있습니다.')).toBeTruthy();
+	});
+
+	it('공개 중: 정보 배지만 있고 버튼이 없다', () => {
+		setup({ card: { ...NONE, state: 'publishing' } });
+		expect(screen.getByText('공개 중')).toBeTruthy();
+		expect(publishButton()).toBeNull();
+	});
+
+	it('확인 중: 경고 배지와 "공개 결과를 확인하는 중…"', () => {
+		setup({ card: { ...NONE, state: 'checking' } });
+		expect(screen.getByText('확인 중')).toBeTruthy();
+		expect(screen.getByText('공개 결과를 확인하는 중…')).toBeTruthy();
+		expect(publishButton()).toBeNull();
+	});
+
+	it('상태는 아이콘이나 글로 보인다(색만으로 말하지 않는다)', () => {
+		setup({ card: PUBLISHED });
+		const badge = screen.getByText('공개됨 · 2026-12-03');
+		expect(badge.querySelector('svg')).toBeTruthy();
+	});
+});
+
+describe('슬라이드 PDF 줄 (T022 연결)', () => {
+	it('행 안에 PDF 줄이 있고 이 회차의 PDF를 확인한다', async () => {
+		setup();
+		expect(await screen.findByText('아직 없음')).toBeTruthy();
+		expect(api.fetchPdfInfo).toHaveBeenCalledWith(7, 3);
+	});
+
+	it('보관된 강좌에서는 PDF 올리기 버튼이 없다(목업: canEditPdf)', async () => {
+		setup({ archived: true });
+		await screen.findByText('아직 없음');
+		expect(screen.queryByRole('button', { name: /PDF/ })).toBeNull();
+	});
+
+	it('행에 회차 이름이 있다', () => {
+		setup();
+		expect(within(screen.getByRole('listitem')).getByText('3주차 1회차')).toBeTruthy();
+	});
+});

@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()) }));
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
 const api = vi.hoisted(() => ({
 	addStudent: vi.fn(),
 	regenerateInvite: vi.fn(),
@@ -14,7 +14,11 @@ const api = vi.hoisted(() => ({
 	fetchSessionChat: vi.fn(async (): Promise<unknown[]> => []),
 	lookupAuthor: vi.fn(),
 	fetchLookups: vi.fn(async (): Promise<unknown[]> => []),
-	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => [])
+	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => []),
+	fetchPublishCard: vi.fn(),
+	fetchPublishRepos: vi.fn(),
+	linkPublishRepo: vi.fn(),
+	fetchPdfInfo: vi.fn(async () => null)
 }));
 // 실시간 연결은 흉내 낸다: 화면이 넘긴 처리기를 잡아 두고 테스트가 서버 이벤트를 일으킨다
 type Handlers = { onReady: () => void; onEvent: (e: { type: string; id?: number }) => void; onStatus: (s: string) => void };
@@ -32,7 +36,11 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchSessionChat: api.fetchSessionChat,
 	lookupAuthor: api.lookupAuthor,
 	fetchLookups: api.fetchLookups,
-	fetchQuizzes: api.fetchQuizzes
+	fetchQuizzes: api.fetchQuizzes,
+	fetchPublishCard: api.fetchPublishCard,
+	fetchPublishRepos: api.fetchPublishRepos,
+	linkPublishRepo: api.linkPublishRepo,
+	fetchPdfInfo: api.fetchPdfInfo
 }));
 vi.mock('#lib/adminLive.js', () => ({
 	connectAdmin: (id: number, handlers: unknown) => {
@@ -472,6 +480,63 @@ describe('퀴즈 카드 (005 AC1, T015)', () => {
 		render(AdminPage, page({ ...MINE, status: 'archived' }));
 		await screen.findByText(/퀴즈가 없습니다/);
 		expect(screen.queryByRole('button', { name: '퀴즈 만들기' })).toBeNull();
+	});
+});
+
+describe('수업 후 공개 카드 (006 AC1, AC8, T021)', () => {
+	const CARD = {
+		configured: true,
+		message: null,
+		connection: null,
+		settings_url: null,
+		sessions: SESSIONS.map((s) => ({ session_id: s.id, state: 'none', last_published_at: null, commit_url: null, folder_url: null }))
+	};
+	const page = (classroom: Omit<typeof MINE, 'status'> & { status: 'active' | 'archived' } = MINE) => ({
+		params: { id: '7' },
+		data: { me: null, classroom, roster: ROSTER, invite: INVITE, sessions: SESSIONS, notice: null }
+	});
+	beforeEach(() => {
+		api.fetchPublishCard.mockReset().mockResolvedValue(CARD);
+		api.fetchPublishRepos.mockReset();
+		nav.replaceState.mockReset();
+		window.history.replaceState(null, '', '/');
+	});
+
+	it('강좌 설정 아래에 카드가 있고 강좌의 카드를 받는다. 회차마다 한 줄이 있다', async () => {
+		render(AdminPage, page());
+		const card = await screen.findByRole('region', { name: '수업 후 공개' });
+		expect(api.fetchPublishCard).toHaveBeenCalledWith(7);
+		expect(await within(card).findByText(/공개할 GitHub 저장소를 연결하세요/)).toBeTruthy();
+		expect(within(card).getAllByRole('listitem')).toHaveLength(SESSIONS.length);
+		const settings = screen.getByRole('heading', { name: '출석 받는 시간' }).closest('section');
+		expect(settings!.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('카드 요청이 실패해도 페이지의 다른 부분은 그대로 열린다', async () => {
+		api.fetchPublishCard.mockRejectedValue(new Error('x'));
+		render(AdminPage, page());
+		expect(await screen.findByText('수업 후 공개 정보를 불러오지 못했습니다.')).toBeTruthy();
+		expect(screen.getByRole('heading', { name: '이 회차의 자료' })).toBeTruthy();
+	});
+
+	it('GitHub에서 ?publish=choose로 돌아오면 저장소를 받아 연결하고 주소에서 publish를 지운다', async () => {
+		window.history.replaceState(null, '', '/courses/7/admin?publish=choose');
+		api.fetchPublishRepos.mockResolvedValue({ repos: [], settings_url: null });
+		render(AdminPage, page());
+		await waitFor(() => expect(api.fetchPublishRepos).toHaveBeenCalledWith(7));
+		expect(nav.replaceState).toHaveBeenCalledWith('/courses/7/admin', {});
+	});
+
+	it('?publish=가 없으면 주소를 건드리지 않는다', async () => {
+		render(AdminPage, page());
+		await screen.findByRole('region', { name: '수업 후 공개' });
+		expect(nav.replaceState).not.toHaveBeenCalled();
+		expect(api.fetchPublishRepos).not.toHaveBeenCalled();
+	});
+
+	it('보관된 강좌는 카드에 안내만 있다(AC5)', async () => {
+		render(AdminPage, page({ ...MINE, status: 'archived' }));
+		expect(await screen.findByText('보관된 강좌에서는 공개할 수 없습니다. 다시 열면 이어서 쓸 수 있습니다.')).toBeTruthy();
 	});
 });
 

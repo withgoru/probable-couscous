@@ -960,3 +960,150 @@ export async function answerQuiz(
 	const url = `/api/class/${classroomId}/sessions/${sessionId}/quizzes/${quizId}/answers`;
 	return (await sendJson<{ mine: MyAnswer }>(fetchFn, url, 'POST', input)).mine;
 }
+
+// ---- 수업 후 공개(006) ----
+
+export type PublishVisibility = 'public' | 'private' | 'unknown';
+export type PublishConnection = {
+	/** 소유자/이름. GitHub에서 이름을 바꿨으면 지금 이름이다. */
+	repo: string;
+	/** `connected` 연결됨, `unreachable` 저장소에 닿을 수 없음(AC4), `unknown` GitHub를 확인하지 못함(공개 여부는 `message`). */
+	status: 'connected' | 'unreachable' | 'unknown';
+	visibility: PublishVisibility;
+	message: string | null;
+};
+export type PublishSessionState = {
+	session_id: number;
+	state: 'none' | 'published' | 'publishing' | 'checking';
+	last_published_at: string | null;
+	commit_url: string | null;
+	folder_url: string | null;
+};
+export type PublishCard = {
+	/** 서버에 GitHub 앱 설정이 없으면 false(`message`가 안내). 수업 기능과 무관하다. */
+	configured: boolean;
+	message: string | null;
+	connection: PublishConnection | null;
+	settings_url: string | null;
+	sessions: PublishSessionState[];
+};
+export type PublishRepo = { id: number; name: string; visibility: PublishVisibility };
+export type PublishLinked = {
+	repo: string;
+	visibility: PublishVisibility;
+	readme_created: boolean;
+	/** 빈 저장소에 안내 파일을 만들었을 때의 안내(AC2). */
+	message: string | null;
+};
+
+/** 수업 후 공개 카드: 연결, 연결 상태, 회차별 공개 상태(AC1~AC4). 서버가 GitHub를 두 번 부르므로 느릴 수 있다. */
+export function fetchPublishCard(classroomId: number, fetchFn: FetchFn = fetch): Promise<PublishCard> {
+	return getJson<PublishCard>(fetchFn, `/api/classrooms/${classroomId}/publish`);
+}
+
+/** GitHub 인증을 마치고 돌아온 직후 고를 수 있는 저장소. 시간이 지났으면 ApiError(409). */
+export function fetchPublishRepos(
+	classroomId: number,
+	fetchFn: FetchFn = fetch
+): Promise<{ repos: PublishRepo[]; settings_url: string | null }> {
+	return getJson(fetchFn, `/api/classrooms/${classroomId}/publish/repos`);
+}
+
+/** 저장소 연결(AC2). 빈 저장소면 서버가 안내 파일을 만들고 `message`를 준다. 고를 수 없는 저장소면 ApiError(422). */
+export async function linkPublishRepo(
+	classroomId: number,
+	repoId: number,
+	fetchFn: FetchFn = fetch
+): Promise<PublishLinked> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/publish/link`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify({ repo_id: repoId })
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as PublishLinked;
+}
+
+/** 연결 끊기(AC3). 모든 회차가 '공개 안 함'이 된다. */
+export async function disconnectPublishRepo(classroomId: number, fetchFn: FetchFn = fetch): Promise<void> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/publish/link`, {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+}
+
+/** GitHub로 가는 길(저장소 연결, 저장소 바꾸기). 다른 주소로 이동하므로 `<a data-sveltekit-reload>`나 `location.assign`으로 연다. */
+export function publishInstallUrl(classroomId: number): string {
+	return `/api/publish/github/install?classroom_id=${classroomId}`;
+}
+
+/** 회차의 슬라이드 PDF(AC7). `size_bytes`는 알 수 없으면 null. */
+export type SessionPdf = { original_name: string; size_bytes: number | null };
+
+/** PDF 올리기·바꾸기(AC7). PDF가 아니거나 크면 ApiError(422, 413)와 서버의 안내 문구. */
+export async function uploadPdf(
+	classroomId: number,
+	sessionId: number,
+	file: File,
+	fetchFn: FetchFn = fetch
+): Promise<SessionPdf> {
+	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/pdf?filename=${encodeURIComponent(file.name)}`;
+	const res = await fetchFn(url, {
+		method: 'PUT',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/pdf', Accept: 'application/json' },
+		body: file
+	});
+	if (!res.ok) throw await failure(res);
+	return ((await res.json()) as { pdf: SessionPdf }).pdf;
+}
+
+/** PDF 지우기(AC7). 이미 없으면 ApiError(404). */
+export async function removePdf(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<void> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+}
+
+function dispositionName(header: string | null): string | null {
+	if (!header) return null;
+	const star = /filename\*\s*=\s*(?:utf-8|UTF-8)''([^;]+)/.exec(header);
+	if (star) {
+		try {
+			return decodeURIComponent(star[1].trim());
+		} catch {
+			// 깨진 인코딩이면 아래 일반 이름을 쓴다
+		}
+	}
+	const plain = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(header) ?? /filename\s*=\s*([^;]+)/.exec(header);
+	return plain ? plain[1].replace(/\\(.)/g, '$1').trim() : null;
+}
+
+/**
+ * 올려 둔 PDF의 이름과 크기. 없으면 null.
+ * 서버에 PDF 정보만 주는 API가 없어 내려받기 응답의 머리글(Content-Disposition, Content-Length)만 읽고 본문은 받지 않고 닫는다.
+ */
+export async function fetchPdfInfo(
+	classroomId: number,
+	sessionId: number,
+	fetchFn: FetchFn = fetch
+): Promise<SessionPdf | null> {
+	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
+		credentials: 'same-origin',
+		headers: { Accept: 'application/pdf' }
+	});
+	if (res.status === 404) return null;
+	if (!res.ok) throw await failure(res);
+	void res.body?.cancel().catch(() => {});
+	const length = Number(res.headers.get('Content-Length'));
+	return {
+		original_name: dispositionName(res.headers.get('Content-Disposition')) ?? 'slides.pdf',
+		size_bytes: res.headers.has('Content-Length') && Number.isFinite(length) ? length : null
+	};
+}
