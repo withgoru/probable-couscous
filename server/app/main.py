@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -37,6 +38,8 @@ from app.publish_oauth import WEB_URL, AppOAuth
 from app.publish_pdf import PdfStore
 from app.publish_pdf import router as publish_pdf_router
 from app.publish_preview import router as publish_preview_router
+from app.publish_run import PublishRunner
+from app.publish_run import router as publish_run_router
 from app.purge import PurgeJob
 from app.quiz_notify import QuizTallyNotifier
 from app.quizzes import router as quizzes_router
@@ -82,6 +85,7 @@ def create_app(
     start_chat_releaser: bool | None = None,
     github_api_url: str = API_URL,
     github_web_url: str = WEB_URL,
+    publish_sleep: Callable[[float], None] = time.sleep,
 ) -> FastAPI:
     settings = settings or load_settings()
     clock = clock or SystemClock()
@@ -128,6 +132,8 @@ def create_app(
             quiz_notifier.stop()
             mail_worker.stop()
             purge_job.stop()
+            if app.state.publish_runner is not None:
+                app.state.publish_runner.shutdown()
 
     app = FastAPI(title="강의 상호작용 도구", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json", swagger_ui_oauth2_redirect_url=None,
@@ -148,12 +154,21 @@ def create_app(
     )  # 슬라이드 묶음 파일(002)
     app.state.pdf_store = PdfStore(settings.pdf_root)  # 회차 슬라이드 PDF(006)
     # 006 공개용 GitHub 앱. 설정이 없으면 None이고 수업 기능에는 영향이 없다. 화면 앞에서 기다리는 요청이라 다시 보내지 않는다
-    app.state.publish_github = app.state.publish_oauth = None
+    app.state.publish_github = app.state.publish_oauth = app.state.publish_runner = None
     app.state.publish_grants = {}  # 연결할 때 확인한 저장소(메모리, 10분)
     if settings.publish_configured:
         app.state.publish_github = GitHubClient(
             settings.github_app_id, settings.github_app_private_key,
             clock=clock, api_url=github_api_url, timeout=15, retries=False,
+        )
+        # 올리는 스레드용: 속도 제한을 기다리고 다시 보낸다(사람이 기다리는 요청이 아니다)
+        app.state.publish_runner = PublishRunner(
+            lambda: connect(settings.database_path),
+            GitHubClient(
+                settings.github_app_id, settings.github_app_private_key,
+                clock=clock, api_url=github_api_url, sleep=publish_sleep,
+            ),
+            clock,
         )
         app.state.publish_oauth = AppOAuth(
             settings.github_app_client_id, settings.github_app_client_secret,
@@ -192,6 +207,7 @@ def create_app(
     app.include_router(publish_pdf_router)
     app.include_router(publish_connect_router)
     app.include_router(publish_preview_router)
+    app.include_router(publish_run_router)
     app.include_router(ws_admin_router)
 
     @app.get("/api/health")

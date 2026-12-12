@@ -161,6 +161,26 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+refuse = _refuse  # 공개하기(T015)가 같은 모양으로 거절한다
+
+
+def check_ready(session_status: str, published_before: bool, link: sqlite3.Row | None) -> None:
+    """종료된 회차에 연결이 있어야 한다. 미리보기와 공개하기가 같은 순서와 문구로 거절한다."""
+    if session_status != "ended":
+        raise _refuse(409, "not_ended", NOT_ENDED_AGAIN if published_before else NOT_ENDED)
+    if link is None:
+        raise _refuse(409, "not_connected", NOT_CONNECTED)
+
+
+def session_folder_for(db: sqlite3.Connection, classroom_id: int, session_id: int, title: str) -> str:
+    """회차 폴더. 처음 공개할 때 정한 값이 있으면 그것, 없으면 지금 이름으로 만든다."""
+    first = db.execute(
+        "SELECT folder FROM publish_attempts WHERE classroom_id = ? AND session_id = ? ORDER BY id LIMIT 1",
+        (classroom_id, session_id),
+    ).fetchone()
+    return first["folder"] if first is not None else session_folder(classroom_id, session_id, title)
+
+
 def _band(quiz: ChoiceQuiz) -> str | None:
     return None if quiz.correct_band is None else BAND_LABELS[quiz.correct_band]
 
@@ -236,10 +256,7 @@ def publish_preview(session_id: int, request: Request, granted: ReadGuard, db: D
     link = current_link(db, classroom_id)
     state = session_states(db, classroom_id, None if link is None else link["id"]).get(session_id)
     published_before = state is not None and state.last_published_at is not None
-    if session["status"] != "ended":
-        raise _refuse(409, "not_ended", NOT_ENDED_AGAIN if published_before else NOT_ENDED)
-    if link is None:
-        raise _refuse(409, "not_connected", NOT_CONNECTED)
+    check_ready(session["status"], published_before, link)
 
     connection, repo = open_connection(github, link)
     pages = repo.pages() if repo is not None else None
@@ -248,15 +265,7 @@ def publish_preview(session_id: int, request: Request, granted: ReadGuard, db: D
         db, classroom_id, session_id, state.commit_sha if published_before else None
     )
 
-    folder = db.execute(
-        "SELECT folder FROM publish_attempts WHERE classroom_id = ? AND session_id = ? ORDER BY id LIMIT 1",
-        (classroom_id, session_id),
-    ).fetchone()
-    folder = (
-        folder["folder"]
-        if folder is not None
-        else session_folder(classroom_id, session_id, session["title"])
-    )
+    folder = session_folder_for(db, classroom_id, session_id, session["title"])
     started = (
         None if session["started_at"] is None else datetime.fromisoformat(session["started_at"])
     )
