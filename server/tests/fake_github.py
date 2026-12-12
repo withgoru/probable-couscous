@@ -434,6 +434,27 @@ class FakeGitHub:
             self.trees[sha] = base_files
             return 201, {"sha": sha}
 
+        m = re.fullmatch(r"/git/trees/([0-9a-f]+)", rest)
+        if m and method == "GET":  # 트리 읽기(T017): 바로 아래만, `recursive`면 모든 파일
+            files = self.trees.get(m.group(1))
+            if files is None:
+                return 404, {"message": "Not Found"}
+            if params.get("recursive"):
+                listing = [{"path": p, "type": "blob", "mode": "100644", "sha": s} for p, s in sorted(files.items())]
+            else:
+                listing, seen = [], set()
+                for p, s in sorted(files.items()):
+                    head, _, tail = p.partition("/")
+                    if tail and head not in seen:
+                        seen.add(head)
+                        sub = {k[len(head) + 1 :]: v for k, v in files.items() if k.startswith(head + "/")}
+                        sub_sha = _sha("tree", json.dumps(sub, sort_keys=True))
+                        self.trees[sub_sha] = sub
+                        listing.append({"path": head, "type": "tree", "mode": "040000", "sha": sub_sha})
+                    elif not tail:
+                        listing.append({"path": p, "type": "blob", "mode": "100644", "sha": s})
+            return 200, {"sha": m.group(1), "tree": listing, "truncated": False}
+
         m = re.fullmatch(r"/git/commits/([0-9a-f]+)", rest)
         if m and method == "GET":
             c = self.commits.get(m.group(1))
