@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { invalidate, replaceState } from '$app/navigation';
 	import { connectAdmin, type AdminEvent, type LiveStatus } from '#lib/adminLive.js';
 	import {
@@ -26,6 +26,7 @@
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import QuizCard from '#lib/components/QuizCard.svelte';
 	import PublishCard from '#lib/components/PublishCard.svelte';
+	import PublishPrepare from '#lib/components/PublishPrepare.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -61,6 +62,15 @@
 	const returnedPublish = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('publish');
 	function clearReturned() {
 		if (returnedPublish !== null) replaceState(location.pathname, {});
+	}
+	// 공개 준비 화면(006 T023): 열려 있으면 관리 페이지의 카드들을 가리고 그 회차의 준비 화면만 보인다
+	let preparing = $state<number | null>(null);
+	const preparingSession = $derived(sessions.find((s) => s.id === preparing) ?? null);
+	let pageTitle = $state<HTMLHeadingElement | undefined>();
+	async function closePrepare() {
+		preparing = null;
+		await tick();
+		pageTitle?.focus(); // 돌아온 화면의 처음으로 초점을 돌려 낭독기가 어디인지 알린다
 	}
 	let lookupsVersion = $state(0); // 작성자 확인을 시도할 때마다 올려 조회 기록을 다시 받게 한다
 
@@ -135,17 +145,29 @@
 	{:else if data.classroom}
 		<div class="flex flex-wrap items-start justify-between gap-4">
 			<div class="flex flex-col gap-1">
-				<h1 class="text-3xl font-bold tracking-tight">관리 페이지</h1>
+				<h1 bind:this={pageTitle} tabindex="-1" class="text-3xl font-bold tracking-tight">관리 페이지</h1>
 				<p class="text-muted-foreground">{data.classroom.name}</p>
 			</div>
-			<SessionPicker
-				classroomId={data.classroom.id}
-				{sessions}
-				{selectedId}
-				onChanged={reloadSessions}
-				onSelect={(id) => (chosenId = id)}
-			/>
+			{#if preparing === null}
+				<SessionPicker
+					classroomId={data.classroom.id}
+					{sessions}
+					{selectedId}
+					onChanged={reloadSessions}
+					onSelect={(id) => (chosenId = id)}
+				/>
+			{/if}
 		</div>
+		{#if preparing !== null && preparingSession}
+			{#key preparing}
+				<PublishPrepare
+					classroomId={data.classroom.id}
+					sessionId={preparing}
+					sessionTitle={preparingSession.title}
+					onBack={closePrepare}
+				/>
+			{/key}
+		{:else}
 		{#if selected}
 			<!-- 회차를 바꾸면 안의 상태(오류, 확인 창)를 새로 시작한다 -->
 			{#key selected.id}
@@ -198,6 +220,7 @@
 				{sessions}
 				returned={returnedPublish}
 				onReturnedHandled={clearReturned}
+				onPublish={(id) => (preparing = id)}
 			/>
 		{/key}
 		<!-- 강좌 전체 출석부 CSV(003 AC24). 회차와 상관없이 강좌 설정 옆에 둔다 -->
@@ -215,6 +238,7 @@
 				roster={data.roster}
 				onChanged={() => invalidate('app:roster')}
 			/>
+		{/if}
 		{/if}
 	{/if}
 </main>

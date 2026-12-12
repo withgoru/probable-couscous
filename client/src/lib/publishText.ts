@@ -23,6 +23,26 @@ export const SPEC = {
 	expired: "GitHub 확인 시간이 지났습니다. '저장소 연결'을 다시 눌러 주세요." // 사용자 확정(T012)
 } as const;
 
+/** 공개 준비 화면(AC12, AC14, AC15)과 screens.md "스펙 밖 문구" 1~4번(사용자 확정 2026-12-12). */
+export const PREPARE = {
+	titleFirst: '공개 준비',
+	back: '관리 페이지로',
+	cancel: '취소',
+	preview: '미리보기',
+	previewClose: '미리보기 접기',
+	summary: '올라갈 내용',
+	publish: '공개하기',
+	pickOne: '공개할 항목을 하나 이상 고르세요.',
+	pdfNotes: 'PDF에 발표자 노트가 없는지 확인해 주세요.',
+	pdfConfirm: '이 PDF에 발표자 노트가 없음을 확인했습니다',
+	limit: '한 번에 파일 300개, 60MB까지 공개할 수 있습니다. 항목을 줄여 주세요.',
+	ack: '공개하면 저장소 기록에 남아 지우거나 되돌리기 어렵습니다. 학생이 만든 채팅과 응답은 포함되지 않습니다.',
+	warning: '학생 개인 정보로 보이는 내용이 있습니다.',
+	pagesOff: '저장소에서 GitHub Pages를 켜야 묶음이 열립니다.',
+	running: '공개하는 중…',
+	sections: { items: '보낸 항목', pdf: '슬라이드 PDF', deck: '슬라이드 묶음', quizzes: '퀴즈 결과' }
+} as const;
+
 /** 임시 문구(스펙에 없음). 사용자 확인 대기. */
 export const PROVISIONAL = {
 	loadFailed: { title: '수업 후 공개 정보를 불러오지 못했습니다.', hint: '잠시 뒤 페이지를 다시 열어 주세요.' },
@@ -38,6 +58,9 @@ export const PROVISIONAL = {
 		refused: '이 강좌에는 저장소를 연결할 수 없습니다. 보관된 강좌이거나 다른 교수님의 강좌일 수 있습니다.'
 	} as Record<string, string>,
 	expiredHint: '강좌의 관리 페이지를 열어 수업 후 공개 카드에서 눌러 주세요.',
+	prepareLoadFailed: { title: '공개할 내용을 불러오지 못했습니다.', hint: '잠시 뒤 다시 열어 주세요.' },
+	prepareLoading: '공개할 내용을 불러오는 중…',
+	startFailed: { title: '공개를 시작하지 못했습니다.', hint: '잠시 뒤 다시 눌러 주세요.' },
 	disconnecting: '연결을 끊는 중…',
 	moving: 'GitHub로 이동하는 중…',
 	pdfLoadFailed: { title: 'PDF를 확인하지 못했습니다.', hint: '잠시 뒤 다시 열어 주세요.' },

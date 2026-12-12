@@ -18,6 +18,7 @@
 	import logOut from 'iconoir/icons/regular/log-out.svg?raw';
 	import mail from 'iconoir/icons/regular/mail.svg?raw';
 	import page from 'iconoir/icons/regular/page.svg?raw';
+	import navArrowLeft from 'iconoir/icons/regular/nav-arrow-left.svg?raw';
 	import navArrowDown from 'iconoir/icons/regular/nav-arrow-down.svg?raw';
 	import navArrowUp from 'iconoir/icons/regular/nav-arrow-up.svg?raw';
 	import play from 'iconoir/icons/regular/play.svg?raw';
@@ -50,6 +51,7 @@
 		'log-out': logOut,
 		mail,
 		'nav-arrow-down': navArrowDown,
+		'nav-arrow-left': navArrowLeft,
 		'nav-arrow-up': navArrowUp,
 		page,
 		play,

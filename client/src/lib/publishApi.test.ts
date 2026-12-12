@@ -4,10 +4,12 @@ import {
 	disconnectPublishRepo,
 	fetchPdfInfo,
 	fetchPublishCard,
+	fetchPublishPreview,
 	fetchPublishRepos,
 	linkPublishRepo,
 	publishInstallUrl,
 	removePdf,
+	startPublish,
 	uploadPdf
 } from './api';
 
@@ -128,5 +130,47 @@ describe('슬라이드 PDF(T009 서버, AC7)', () => {
 			const err = await fetchPdfInfo(7, 3, () => json(410, { detail: 'PDF 파일을 찾을 수 없습니다. 다시 올려 주세요.' })).catch((e) => e);
 			expect([err.status, err.message]).toEqual([410, 'PDF 파일을 찾을 수 없습니다. 다시 올려 주세요.']);
 		});
+	});
+});
+
+describe('공개 준비 화면(T014·T015 서버)', () => {
+	it('fetchPublishPreview: 회차의 미리보기를 한 번 받는다', async () => {
+		const body = { snapshot: 'abc', items: { empty_message: null, candidates: [] } };
+		const fetch = vi.fn(() => json(200, body));
+		expect(await fetchPublishPreview(7, 3, fetch)).toEqual(body);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/sessions/3/publish/preview');
+	});
+
+	it('fetchPublishPreview: 거절은 서버의 문구와 코드를 그대로 올린다', async () => {
+		const err = await fetchPublishPreview(7, 3, () =>
+			json(409, { detail: { code: 'not_ended', message: '수업이 끝난 뒤 공개할 수 있습니다.' } })
+		).catch((e) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect([err.status, err.message, err.data?.code]).toEqual([409, '수업이 끝난 뒤 공개할 수 있습니다.', 'not_ended']);
+	});
+
+	it('startPublish: 선택, snapshot, 확인을 POST하고 시도 번호를 받는다', async () => {
+		const fetch = vi.fn(() => json(202, { attempt_id: 11 }));
+		const input = {
+			selection: { items: [1, 2], pdf: null, deck: null, quizzes: [] },
+			snapshot: 'abc',
+			confirmed: true,
+			pdf_notes_confirmed: false
+		};
+		expect(await startPublish(7, 3, input, fetch)).toEqual({ attempt_id: 11 });
+		const [url, init] = call(fetch);
+		expect(url).toBe('/api/classrooms/7/sessions/3/publish');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(init.body as string)).toEqual(input);
+	});
+
+	it('startPublish: 목록이 바뀌었으면(409 stale) 서버 문구와 코드를 올린다', async () => {
+		const err = await startPublish(
+			7,
+			3,
+			{ selection: { items: [1], pdf: null, deck: null, quizzes: [] }, snapshot: 'x', confirmed: true, pdf_notes_confirmed: false },
+			() => json(409, { detail: { code: 'stale', message: '내용이 바뀌었습니다. 목록을 다시 확인해 주세요.' } })
+		).catch((e) => e);
+		expect([err.status, err.message, err.data?.code]).toEqual([409, '내용이 바뀌었습니다. 목록을 다시 확인해 주세요.', 'stale']);
 	});
 });
