@@ -18,6 +18,40 @@
       </div>
     </div>
 
+    <!-- 006 목업 상태 고르기: 목업 전용 도구이며 제품 화면이 아니다 -->
+    <section class="card border-dashed" aria-label="목업 상태">
+      <div class="card-content flex flex-wrap items-end gap-4 pt-6">
+        <div class="flex flex-col gap-2"><label for="demo-conn" class="label">[목업] 수업 후 공개 카드 상태</label>
+          <div class="relative"><select id="demo-conn" value="{{conn}}" onChange="{{onConn}}" class="select w-72">
+            <option value="unconfigured">설정 없음</option>
+            <option value="none">연결 전</option>
+            <option value="connected-public">연결됨 · 누구나 볼 수 있음</option>
+            <option value="connected-private">연결됨 · 비공개</option>
+            <option value="connected-unknown">연결됨 · 공개 여부 모름</option>
+            <option value="empty-created">연결됨 · 빈 저장소 안내 파일 생성</option>
+            <option value="unreachable">접근 불가</option>
+            <option value="archived">보관된 강좌</option>
+          </select>[[icon:nav-arrow-down pointer-events-none absolute right-3 top-3.5 size-4 text-muted-foreground]]</div>
+        </div>
+        <div class="flex flex-col gap-2"><label for="demo-pages" class="label">[목업] GitHub Pages</label>
+          <div class="relative"><select id="demo-pages" value="{{pages}}" onChange="{{onPages}}" class="select w-48">
+            <option value="on">켜져 있음</option><option value="off">꺼져 있음 · 확인 못함</option>
+          </select>[[icon:nav-arrow-down pointer-events-none absolute right-3 top-3.5 size-4 text-muted-foreground]]</div>
+        </div>
+        <div class="flex flex-col gap-2"><label for="demo-over" class="label">[목업] 올릴 크기</label>
+          <div class="relative"><select id="demo-over" value="{{over}}" onChange="{{onOver}}" class="select w-56">
+            <option value="no">한도 안</option><option value="yes">한도 초과(묶음 320개 · 58MB)</option>
+          </select>[[icon:nav-arrow-down pointer-events-none absolute right-3 top-3.5 size-4 text-muted-foreground]]</div>
+        </div>
+        <div class="flex flex-col gap-2"><label for="demo-run" class="label">[목업] 공개하기 결과</label>
+          <div class="relative"><select id="demo-run" value="{{runResult}}" onChange="{{onRunResult}}" class="select w-56">
+            <option value="success">성공</option><option value="failure">실패</option><option value="busy">다른 화면에서 공개 중</option><option value="stale">목록이 바뀜</option>
+          </select>[[icon:nav-arrow-down pointer-events-none absolute right-3 top-3.5 size-4 text-muted-foreground]]</div>
+        </div>
+      </div>
+    </section>
+
+    <sc-if value="{{isAdminView}}" hint-placeholder-val="{{ true }}">
     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(32rem,100%),1fr))] items-start gap-6">
 
       <div class="flex min-w-0 flex-col gap-6">
@@ -146,11 +180,208 @@
         </section>
       </div>
     </div>
+
+    <!-- 006 수업 후 공개 카드 (강좌 단위, 관리 페이지 전체 폭) -->
+    <section class="card" aria-labelledby="publish-title">
+      <div class="card-header">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="publish-title" class="card-title flex items-center gap-2">[[icon:git-branch size-5]]수업 후 공개</h2>
+          <sc-if value="{{showConnectedButtons}}" hint-placeholder-val="{{ true }}">
+            <div class="flex flex-wrap gap-2">
+              <button onClick="{{askChange}}" class="btn btn-outline">저장소 바꾸기</button>
+              <button onClick="{{askDisconnect}}" class="btn btn-outline border-destructive text-destructive-strong hover:bg-destructive/10 hover:text-destructive-strong">연결 끊기</button>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+      <div class="card-content flex flex-col gap-4">
+
+        <sc-if value="{{isUnconfigured}}" hint-placeholder-val="{{ false }}">
+          <div role="status" class="alert alert-warning">[[icon:warning-circle]]<div class="alert-description">공개 기능이 설정되지 않았습니다. 서버 설정을 확인해 주세요.</div></div>
+        </sc-if>
+
+        <sc-if value="{{isNone}}" hint-placeholder-val="{{ false }}">
+          <p class="text-sm">공개할 GitHub 저장소를 연결하세요. 연결하면 저장소의 published 폴더에만 올라갑니다.</p>
+          <div><button class="btn btn-default">[[icon:github]]저장소 연결</button></div>
+        </sc-if>
+
+        <sc-if value="{{isConnectedLike}}" hint-placeholder-val="{{ true }}">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            [[icon:github size-5]]
+            <span class="font-mono text-sm font-medium">your-github-id/web-lecture-notes</span>
+            <sc-if value="{{isReach}}" hint-placeholder-val="{{ true }}"><span class="badge badge-success">[[icon:check]]연결됨</span></sc-if>
+            <sc-if value="{{isUnreach}}" hint-placeholder-val="{{ false }}"><span class="badge badge-destructive">[[icon:warning-circle]]접근 불가</span></sc-if>
+          </div>
+          <sc-if value="{{visPublic}}" hint-placeholder-val="{{ true }}"><p class="flex items-center gap-2 text-sm">[[icon:eye size-4 text-muted-foreground]]누구나 볼 수 있는 저장소입니다.</p></sc-if>
+          <sc-if value="{{visPrivate}}" hint-placeholder-val="{{ false }}"><p class="flex items-center gap-2 text-sm">[[icon:lock size-4 text-muted-foreground]]비공개 저장소입니다.</p></sc-if>
+          <sc-if value="{{visUnknown}}" hint-placeholder-val="{{ false }}"><p class="flex items-center gap-2 text-sm">[[icon:warning-circle size-4 text-warning-text]]저장소 공개 여부를 확인하지 못했습니다.</p></sc-if>
+          <sc-if value="{{isEmptyCreated}}" hint-placeholder-val="{{ false }}">
+            <div role="status" class="alert alert-info">[[icon:info-circle]]<div class="alert-description">빈 저장소라 published/README.md를 만들었습니다.</div></div>
+          </sc-if>
+          <sc-if value="{{isUnreach}}" hint-placeholder-val="{{ false }}">
+            <div role="alert" class="alert alert-destructive">[[icon:warning-circle]]<div class="alert-description">저장소에 접근할 수 없습니다. GitHub에서 설치 상태를 확인하고 다시 연결해 주세요.</div></div>
+          </sc-if>
+          <sc-if value="{{isArchived}}" hint-placeholder-val="{{ false }}">
+            <div role="status" class="alert alert-info">[[icon:info-circle]]<div class="alert-description">보관된 강좌에서는 공개할 수 없습니다. 다시 열면 이어서 쓸 수 있습니다.</div></div>
+          </sc-if>
+        </sc-if>
+
+        <sc-if value="{{hasNotice}}" hint-placeholder-val="{{ false }}">
+          <div role="status" class="alert alert-info">[[icon:info-circle]]
+            <div class="flex flex-col items-start gap-2"><div class="alert-description">공개하려면 먼저 저장소를 연결하세요.</div>
+            <button class="btn btn-default">[[icon:github]]저장소 연결</button></div>
+          </div>
+        </sc-if>
+
+        <!-- 회차 행 -->
+        <div class="flex flex-col">
+          <h3 class="pb-2 text-sm font-semibold">회차</h3>
+          <sc-if value="{{pdfErr}}" hint-placeholder-val="{{ false }}">
+            <div role="alert" class="alert alert-destructive mb-2">[[icon:warning-circle]]<div class="alert-description">PDF 파일만 올릴 수 있습니다(최대 30MB).</div></div>
+          </sc-if>
+          <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+            <div class="flex flex-col gap-3 border-t py-3">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span class="min-w-32 text-sm font-medium">{{r.name}}</span>
+                <span class="{{r.badgeCls}}">{{r.badgeText}}</span>
+                <sc-if value="{{r.hasLink}}" hint-placeholder-val="{{ false }}"><a href="#" class="btn btn-link h-11 px-0">저장소에서 보기</a></sc-if>
+                <div class="ml-auto flex flex-wrap gap-2">
+                  <sc-if value="{{r.canPublish}}" hint-placeholder-val="{{ true }}"><button onClick="{{r.publish}}" disabled="{{r.btnOff}}" class="btn btn-default">공개</button></sc-if>
+                  <sc-if value="{{r.canRepublish}}" hint-placeholder-val="{{ false }}"><button onClick="{{r.republish}}" disabled="{{r.btnOff}}" class="btn btn-outline">다시 공개</button></sc-if>
+                  <sc-if value="{{r.canUnpublish}}" hint-placeholder-val="{{ false }}"><button onClick="{{r.askUnpublish}}" disabled="{{r.btnOff}}" class="btn btn-outline border-destructive text-destructive-strong hover:bg-destructive/10 hover:text-destructive-strong">내리기</button></sc-if>
+                </div>
+              </div>
+              <sc-if value="{{r.hint}}" hint-placeholder-val="{{ false }}"><p class="text-sm text-muted-foreground">{{r.hintText}}</p></sc-if>
+              <sc-if value="{{r.checkingText}}" hint-placeholder-val="{{ false }}"><p role="status" class="flex items-center gap-2 text-sm text-warning-text">[[icon:refresh size-4]]공개 결과를 확인하는 중…</p></sc-if>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                [[icon:page size-4 text-muted-foreground]]
+                <span class="text-muted-foreground">슬라이드 PDF</span>
+                <sc-if value="{{r.hasPdf}}" hint-placeholder-val="{{ true }}"><span class="font-mono text-xs">{{r.pdfName}} · {{r.pdfSize}}</span></sc-if>
+                <sc-if value="{{r.noPdf}}" hint-placeholder-val="{{ false }}"><span class="text-muted-foreground">아직 없음</span></sc-if>
+                <sc-if value="{{r.canEditPdf}}" hint-placeholder-val="{{ true }}">
+                  <div class="ml-auto flex flex-wrap gap-2">
+                    <button onClick="{{showPdfErr}}" class="btn btn-outline">{{r.pdfBtn}}</button>
+                    <sc-if value="{{r.hasPdf}}" hint-placeholder-val="{{ true }}"><button class="btn btn-outline">PDF 지우기</button></sc-if>
+                  </div>
+                </sc-if>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+
+        <!-- 공개 기록 -->
+        <div class="flex flex-col">
+          <h3 class="pb-2 text-sm font-semibold">공개 기록</h3>
+          <sc-for list="{{records}}" as="l" hint-placeholder-count="4">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t py-3 text-sm">
+              <span class="tabular-nums text-muted-foreground">{{l.time}}</span>
+              <span class="badge badge-outline">{{l.kind}}</span>
+              <span class="font-medium">{{l.session}}</span>
+              <sc-if value="{{l.hasCount}}" hint-placeholder-val="{{ true }}"><span class="text-muted-foreground">항목 {{l.count}}개</span></sc-if>
+              <sc-if value="{{l.ok}}" hint-placeholder-val="{{ true }}"><span class="inline-flex items-center gap-1 text-success-text">[[icon:check size-4]]성공</span></sc-if>
+              <sc-if value="{{l.fail}}" hint-placeholder-val="{{ false }}"><span class="inline-flex items-center gap-1 text-destructive-strong">[[icon:warning-circle size-4]]실패 · {{l.reason}}</span></sc-if>
+              <sc-if value="{{l.hasLink}}" hint-placeholder-val="{{ true }}"><a href="#" class="btn btn-link h-11 px-0 ml-auto">저장소에서 보기</a></sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </section>
+    </sc-if>
+
+    <!-- 006 공개 준비 화면 (관리 페이지 안의 전용 구역) -->
+    <sc-if value="{{isPrepView}}" hint-placeholder-val="{{ false }}">
+    <section class="flex flex-col gap-6" aria-labelledby="prep-title">
+      <div class="flex flex-wrap items-center gap-3">
+        <button onClick="{{backToAdmin}}" class="btn btn-outline">[[icon:nav-arrow-left]]관리 페이지로</button>
+        <h2 id="prep-title" class="text-2xl font-bold tracking-tight">{{prepTitle}}</h2>
+      </div>
+
+      <sc-for list="{{sections}}" as="sec" hint-placeholder-count="4">
+        <section class="card" aria-labelledby="{{sec.hid}}">
+          <div class="card-header"><h3 id="{{sec.hid}}" class="card-title">{{sec.title}}</h3></div>
+          <div class="card-content flex flex-col">
+            <sc-if value="{{sec.empty}}" hint-placeholder-val="{{ false }}"><p class="text-sm text-muted-foreground">{{sec.emptyText}}</p></sc-if>
+            <sc-if value="{{sec.pagesWarn}}" hint-placeholder-val="{{ false }}">
+              <div role="status" class="alert alert-warning mb-3">[[icon:warning-circle]]<div class="alert-description">저장소에서 GitHub Pages를 켜야 묶음이 열립니다.</div></div>
+            </sc-if>
+            <sc-for list="{{sec.items}}" as="it" hint-placeholder-count="3">
+              <div class="flex flex-col gap-2 border-t py-2">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <label class="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-sm font-medium">
+                    <input type="checkbox" checked="{{it.checked}}" disabled="{{it.blocked}}" onChange="{{it.toggle}}" class="size-5 shrink-0 accent-primary">
+                    <span class="flex min-w-0 flex-col"><span>{{it.title}}</span><span class="text-xs font-normal text-muted-foreground">{{it.meta}}</span></span>
+                  </label>
+                  <sc-if value="{{it.isNew}}" hint-placeholder-val="{{ false }}"><span class="badge badge-info">새 항목</span></sc-if>
+                  <button onClick="{{it.togglePreview}}" aria-expanded="{{it.open}}" class="btn btn-ghost">{{it.previewLabel}}</button>
+                </div>
+                <sc-if value="{{it.warn}}" hint-placeholder-val="{{ false }}"><p class="flex items-center gap-2 text-sm text-warning-text">[[icon:warning-circle size-4]]학생 개인 정보로 보이는 내용이 있습니다.</p></sc-if>
+                <sc-if value="{{it.blocked}}" hint-placeholder-val="{{ false }}"><p class="flex items-center gap-2 text-sm text-warning-text">[[icon:lock size-4]]이 묶음은 발표자 노트를 뺄 수 없어 공개할 수 없습니다.</p></sc-if>
+                <sc-if value="{{it.open}}" hint-placeholder-val="{{ false }}"><pre class="whitespace-pre-wrap rounded-md border bg-muted/50 p-3 text-xs">{{it.preview}}</pre></sc-if>
+                <sc-if value="{{it.needsPdfOk}}" hint-placeholder-val="{{ false }}">
+                  <label class="flex min-h-11 items-center gap-3 rounded-md border border-warning/50 bg-warning-tint p-3 text-sm font-medium text-warning-text">
+                    <input type="checkbox" checked="{{pdfOk}}" onChange="{{togglePdfOk}}" class="size-5 shrink-0 accent-primary">이 PDF에 발표자 노트가 없음을 확인했습니다
+                  </label>
+                </sc-if>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+      </sc-for>
+
+      <section class="card" aria-labelledby="sum-title">
+        <div class="card-header"><h3 id="sum-title" class="card-title">올라갈 내용</h3></div>
+        <div class="card-content flex flex-col gap-4">
+          <div class="flex flex-col gap-1 text-sm">
+            <span class="font-mono font-medium">your-github-id/web-lecture-notes · published/</span>
+            <span class="text-muted-foreground">{{visText}}</span>
+            <span class="tabular-nums">항목 {{pickedCount}}개 · 파일 {{fileCount}}개 · {{sizeText}}</span>
+          </div>
+          <sc-if value="{{blockMsg}}" hint-placeholder-val="{{ false }}"><p role="status" class="flex items-center gap-2 text-sm text-destructive-strong">[[icon:warning-circle size-4]]{{blockMsgText}}</p></sc-if>
+          <label class="flex min-h-11 items-start gap-3 text-sm font-medium">
+            <input type="checkbox" checked="{{ack}}" onChange="{{toggleAck}}" class="mt-3 size-5 shrink-0 accent-primary">
+            <span class="py-3">{{ackText}}</span>
+          </label>
+          <div class="flex flex-wrap items-center gap-3">
+            <button onClick="{{doPublish}}" disabled="{{publishOff}}" class="btn btn-default btn-lg">공개하기</button>
+            <button onClick="{{backToAdmin}}" class="btn btn-outline btn-lg">취소</button>
+          </div>
+          <!-- 진행·성공·실패는 화면 낭독기가 한 번 알린다 -->
+          <div aria-live="polite" class="flex flex-col gap-3">
+            <sc-if value="{{runRunning}}" hint-placeholder-val="{{ false }}"><div class="alert alert-info">[[icon:refresh]]<div class="alert-description">공개하는 중…</div></div></sc-if>
+            <sc-if value="{{runSuccess}}" hint-placeholder-val="{{ false }}"><div class="alert alert-success">[[icon:check]]<div class="flex flex-col items-start"><div class="alert-title">공개했습니다.</div><a href="#" class="btn btn-link h-11 px-0">저장소에서 보기</a></div></div></sc-if>
+            <sc-if value="{{runFailure}}" hint-placeholder-val="{{ false }}"><div class="alert alert-destructive">[[icon:warning-circle]]<div class="alert-description">공개하지 못했습니다. 저장소에는 아무것도 올라가지 않았습니다. 잠시 뒤 다시 눌러 주세요.</div></div></sc-if>
+            <sc-if value="{{runBusy}}" hint-placeholder-val="{{ false }}"><div class="alert alert-warning">[[icon:warning-circle]]<div class="alert-description">다른 화면에서 공개하는 중입니다.</div></div></sc-if>
+            <sc-if value="{{runStale}}" hint-placeholder-val="{{ false }}"><div class="alert alert-warning">[[icon:warning-circle]]<div class="alert-description">내용이 바뀌었습니다. 목록을 다시 확인해 주세요.</div></div></sc-if>
+          </div>
+        </div>
+      </section>
+    </section>
+    </sc-if>
   </main>
+
+  <!-- 006 확인 대화상자: 연결 끊기·바꾸기, 내리기 -->
+  <sc-if value="{{hasConfirm}}" hint-placeholder-val="{{ false }}">
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-foreground/50 p-4">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc" class="dialog">
+        <h2 id="confirm-title" class="text-lg font-semibold">{{confirmTitle}}</h2>
+        <p id="confirm-desc" class="text-sm text-muted-foreground">{{confirmText}}</p>
+        <div class="flex flex-wrap justify-end gap-2">
+          <button onClick="{{closeConfirm}}" class="btn btn-outline">취소</button>
+          <button onClick="{{closeConfirm}}" class="btn btn-destructive">{{confirmOk}}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
 </div>
 [[script {"$preview":{"width":1280,"height":900}}]]
 class Component extends DCLogic {
-  state = { approved: {}, sel: '', reason: '', result: null, log: [], menuOpen: false };
+  state = {
+    approved: {}, sel: '', reason: '', result: null, log: [], menuOpen: false,
+    // 006 수업 후 공개 (목업 전용 상태 포함)
+    conn: 'connected-public', pages: 'on', over: 'no', runResult: 'success',
+    view: 'admin', prepMode: 'first', prepName: '3주차 1회차', notice: false, pdfErr: false,
+    confirm: '', checks: {}, open: {}, pdfOk: false, ack: false, run: 'idle'
+  };
 
   renderVals() {
     const s = this.state;
@@ -182,6 +413,144 @@ class Component extends DCLogic {
     });
     const attendCount = 36 + Object.keys(s.approved).length;
 
+    // ---- 006 수업 후 공개 ----
+    const conn = s.conn;
+    const connected = ['connected-public', 'connected-private', 'connected-unknown', 'empty-created', 'archived'].includes(conn);
+    const unreach = conn === 'unreachable';
+    const archived = conn === 'archived';
+    const canAct = connected && !archived;            // 공개·연결 버튼이 켜지는 상태
+    const rowDefs = [
+      { id: 'r1', name: '3주차 1회차', phase: 'ended', st: 'none', pdf: ['week03.pdf', '2.4MB'] },
+      { id: 'r2', name: '2주차 2회차', phase: 'ended', st: 'published', date: '2026-12-03', pdf: ['week02-2.pdf', '1.8MB'] },
+      { id: 'r3', name: '2주차 1회차', phase: 'ended', st: 'publishing', pdf: null },
+      { id: 'r4', name: '1주차 2회차', phase: 'ended', st: 'checking', pdf: null },
+      { id: 'r5', name: '1주차 1회차', phase: 'live', st: 'published', date: '2026-11-26', pdf: null },
+      { id: 'r6', name: '4주차 1회차', phase: 'live', st: 'none', pdf: null },
+      { id: 'r7', name: '4주차 2회차', phase: 'planned', st: 'none', pdf: null }
+    ];
+    const rows = rowDefs.map((r) => {
+      const pub = r.st === 'published';
+      const badge = { none: ['badge badge-secondary', '공개 안 함'], published: ['badge badge-success', '공개됨 · ' + r.date], publishing: ['badge badge-info', '공개 중'], checking: ['badge badge-warning', '확인 중'] }[r.st];
+      const ended = r.phase === 'ended';
+      const idle = r.st === 'none' || pub;
+      const hint = !archived && (conn !== 'none') && r.st === 'none' && !ended ? '수업이 끝난 뒤 공개할 수 있습니다.'
+        : (!archived && pub && !ended ? '수업이 끝난 뒤 다시 공개할 수 있습니다.' : '');
+      const showHintNone = conn === 'none' && r.st === 'none' && !ended;
+      const off = !canAct;
+      return {
+        name: r.name, badgeCls: badge[0], badgeText: badge[1],
+        hasLink: pub && connected,
+        canPublish: !archived && ended && r.st === 'none',
+        canRepublish: !archived && ended && pub,
+        canUnpublish: !archived && pub,
+        btnOff: conn === 'unconfigured' || unreach,
+        publish: () => (conn === 'none' ? this.setState({ notice: true }) : this.setState({ view: 'prepare', prepMode: 'first', prepName: r.name, checks: {}, open: {}, pdfOk: false, ack: false, run: 'idle', notice: false })),
+        republish: () => this.setState({ view: 'prepare', prepMode: 'again', prepName: r.name, checks: {}, open: {}, pdfOk: false, ack: false, run: 'idle' }),
+        askUnpublish: () => this.setState({ confirm: 'unpublish' }),
+        hint: !!(hint || showHintNone),
+        hintText: hint || '수업이 끝난 뒤 공개할 수 있습니다.',
+        checkingText: r.st === 'checking',
+        hasPdf: !!r.pdf, noPdf: !r.pdf, pdfName: r.pdf ? r.pdf[0] : '', pdfSize: r.pdf ? r.pdf[1] : '',
+        pdfBtn: r.pdf ? 'PDF 바꾸기' : 'PDF 올리기',
+        canEditPdf: !archived
+      };
+    });
+    const recs = [
+      { time: '2026-12-03 16:42', kind: '다시 공개', session: '2주차 2회차', count: 4, ok: true },
+      { time: '2026-12-03 16:30', kind: '공개', session: '2주차 2회차', count: 3, fail: true, reason: 'GitHub가 잠시 요청을 막았습니다.' },
+      { time: '2026-11-26 17:05', kind: '공개', session: '1주차 1회차', count: 5, ok: true },
+      { time: '2026-11-26 09:10', kind: '연결', session: '—', count: 0, ok: true, noLink: true }
+    ].map((l) => ({ time: l.time, kind: l.kind, session: l.session, hasCount: l.count > 0, count: l.count, ok: !!l.ok, fail: !!l.fail, reason: l.reason || '', hasLink: !l.fail && !l.noLink }));
+
+    // 공개 준비 화면의 후보. files = 올라갈 파일 수, bytes = 올라갈 크기
+    const MB = 1024 * 1024;
+    const again = s.prepMode === 'again';
+    const over = s.over === 'yes';
+    const cands = [
+      { sec: 'sent', id: 's1', title: '실습 프롬프트: fetch로 /api/todos 불러오기', meta: '글 · 14:05', files: 0, bytes: 0, def: true, preview: '실습 프롬프트: fetch로 /api/todos 불러오기\n(보낸 글이 그대로 올라갑니다.)' },
+      { sec: 'sent', id: 's2', title: 'https://developer.mozilla.org/ko/docs/Web/HTTP', meta: '링크 · 14:20', files: 0, bytes: 0, def: true, preview: 'https://developer.mozilla.org/ko/docs/Web/HTTP' },
+      { sec: 'sent', id: 's3', title: '수강생 07님이 물어본 내용을 정리했습니다', meta: '글 · 14:31', files: 0, bytes: 0, def: false, warn: true, preview: '수강생 07님이 물어본 내용을 정리했습니다' },
+      { sec: 'pdf', id: 'p1', title: 'week03.pdf', meta: '슬라이드 PDF · 2.4MB', files: 1, bytes: 2.4 * MB, def: false, again: true, pdf: true, preview: '파일 이름 week03.pdf · 크기 2.4MB' },
+      { sec: 'deck', id: 'd1', title: '3주차 슬라이드', meta: over ? '슬라이드 묶음 · 파일 320개 · 58MB' : '슬라이드 묶음 · 파일 212개 · 18.6MB', files: over ? 320 : 212, bytes: (over ? 58 : 18.6) * MB, def: false, preview: '묶음 그대로 올라갑니다. 발표자 노트는 올라가지 않습니다.' },
+      { sec: 'deck', id: 'd2', title: '3주차 슬라이드 (이전 빌드)', meta: '슬라이드 묶음 · 파일 198개 · 17.9MB', files: 198, bytes: 17.9 * MB, def: false, blocked: true, preview: '' },
+      { sec: 'quiz', id: 'q1', title: '객관식 · HTTP 상태 코드 404는?', meta: '퀴즈 결과 · 마감 · 응답 28명', files: 0, bytes: 0, def: false, preview: '문제: HTTP 상태 코드 404는?\n선택지: ① 서버 오류 ② 찾을 수 없음 ③ 권한 없음\n정답: ②\n정답률: 60~80%  (5명 미만 칸은 "기타"로 합쳐집니다)' },
+      { sec: 'quiz', id: 'q2', title: '단답 · 요청과 응답의 차이를 한 줄로', meta: '퀴즈 결과 · 마감', files: 0, bytes: 0, def: false, isNew: again, preview: '문제: 요청과 응답의 차이를 한 줄로\n응답 31명\n(답 글은 올라가지 않습니다.)' }
+    ];
+    const isChecked = (c) => (c.id in s.checks ? s.checks[c.id] : (again ? ['s1', 's2', 'p1'].includes(c.id) : c.def));
+    const secDefs = [
+      ['sent', '보낸 항목', '이 회차에는 보낸 항목이 없습니다.'],
+      ['pdf', '슬라이드 PDF', '이 회차에는 슬라이드 PDF가 없습니다.'],
+      ['deck', '슬라이드 묶음', '이 회차에는 슬라이드 묶음이 없습니다.'],
+      ['quiz', '퀴즈 결과', '이 회차에는 퀴즈 결과가 없습니다.']
+    ];
+    const sections = secDefs.map(([key, title, emptyText]) => {
+      const list = cands.filter((c) => c.sec === key);
+      return {
+        hid: 'sec-' + key, title, empty: list.length === 0, emptyText,
+        pagesWarn: key === 'deck' && s.pages === 'off',
+        items: list.map((c) => ({
+          title: c.title, meta: c.meta, checked: !c.blocked && isChecked(c), blocked: !!c.blocked,
+          warn: !!c.warn, isNew: !!c.isNew, open: !!s.open[c.id], preview: c.preview,
+          previewLabel: s.open[c.id] ? '미리보기 접기' : '미리보기',
+          needsPdfOk: !!c.pdf && isChecked(c),
+          toggle: () => this.setState((st) => ({ checks: { ...st.checks, [c.id]: !isChecked(c) }, pdfOk: c.pdf ? false : st.pdfOk })),
+          togglePreview: () => this.setState((st) => ({ open: { ...st.open, [c.id]: !st.open[c.id] } }))
+        }))
+      };
+    });
+    const picked = cands.filter((c) => !c.blocked && isChecked(c));
+    const fileCount = picked.reduce((n, c) => n + c.files, 0) + (picked.length ? 1 : 0); // +1 = 회차 문서
+    const bytes = picked.reduce((n, c) => n + c.bytes, 0) + (picked.length ? 4096 : 0);
+    const sizeText = bytes >= MB ? (bytes / MB).toFixed(1) + 'MB' : Math.max(1, Math.round(bytes / 1024)) + 'KB';
+    const pdfPicked = picked.some((c) => c.pdf);
+    let blockMsg = '';
+    if (picked.length === 0) { blockMsg = '공개할 항목을 하나 이상 고르세요.'; }
+    else if (pdfPicked && !s.pdfOk) { blockMsg = 'PDF에 발표자 노트가 없는지 확인해 주세요.'; }
+    else if (fileCount > 300 || bytes > 60 * MB) { blockMsg = '한 번에 파일 300개, 60MB까지 공개할 수 있습니다. 항목을 줄여 주세요.'; }
+    const running = s.run === 'running';
+    const publishOff = !!blockMsg || !s.ack || running;
+    const vis = { 'connected-public': '누구나 볼 수 있는 저장소입니다.', 'connected-private': '비공개 저장소입니다.', 'connected-unknown': '저장소 공개 여부를 확인하지 못했습니다.', 'empty-created': '누구나 볼 수 있는 저장소입니다.' }[conn] || '';
+    const confirmMap = {
+      disconnect: ['연결 끊기', '연결을 끊거나 바꾸면 이 강좌의 모든 회차가 \'공개 안 함\'으로 표시됩니다. 이전 저장소에 올린 자료는 지워지지 않습니다.', '연결 끊기'],
+      change: ['저장소 바꾸기', '연결을 끊거나 바꾸면 이 강좌의 모든 회차가 \'공개 안 함\'으로 표시됩니다. 이전 저장소에 올린 자료는 지워지지 않습니다.', '저장소 바꾸기'],
+      unpublish: ['내리기', '저장소에서 이 회차 폴더를 지우는 새 기록을 남깁니다. 이전에 올린 내용은 저장소 기록에 계속 남아 있습니다.', '내리기']
+    };
+    const cf = confirmMap[s.confirm] || ['', '', ''];
+    const publishVals = {
+      conn, onConn: (e) => this.setState({ conn: e.target.value, notice: false }),
+      pages: s.pages, onPages: (e) => this.setState({ pages: e.target.value }),
+      over: s.over, onOver: (e) => this.setState({ over: e.target.value }),
+      runResult: s.runResult, onRunResult: (e) => this.setState({ runResult: e.target.value, run: 'idle' }),
+      isAdminView: s.view === 'admin', isPrepView: s.view === 'prepare',
+      isUnconfigured: conn === 'unconfigured', isNone: conn === 'none',
+      isConnectedLike: connected || unreach, isReach: connected, isUnreach: unreach,
+      visPublic: conn === 'connected-public' || conn === 'empty-created' || archived,
+      visPrivate: conn === 'connected-private', visUnknown: conn === 'connected-unknown',
+      isEmptyCreated: conn === 'empty-created', isArchived: archived,
+      showConnectedButtons: canAct || unreach,
+      askChange: () => this.setState({ confirm: 'change' }), askDisconnect: () => this.setState({ confirm: 'disconnect' }),
+      hasNotice: s.notice && conn === 'none',
+      pdfErr: s.pdfErr, showPdfErr: () => this.setState({ pdfErr: true }),
+      rows, records: recs,
+      backToAdmin: () => this.setState({ view: 'admin', run: 'idle' }),
+      prepTitle: (again ? '다시 공개 · ' : '공개 준비 · ') + s.prepName,
+      sections, visText: vis, pickedCount: picked.length, fileCount, sizeText,
+      blockMsg: !!blockMsg, blockMsgText: blockMsg,
+      pdfOk: s.pdfOk, togglePdfOk: () => this.setState((st) => ({ pdfOk: !st.pdfOk })),
+      ack: s.ack, toggleAck: () => this.setState((st) => ({ ack: !st.ack })),
+      ackText: '공개하면 저장소 기록에 남아 지우거나 되돌리기 어렵습니다.' + (again ? ' 이전 내용은 저장소 기록에 남습니다.' : '') + ' 학생이 만든 채팅과 응답은 포함되지 않습니다.',
+      publishOff,
+      doPublish: () => {
+        if (publishOff) { return; }
+        this.setState({ run: 'running' });
+        setTimeout(() => this.setState((st) => ({ run: st.runResult })), 1500);
+      },
+      runRunning: s.run === 'running', runSuccess: s.run === 'success', runFailure: s.run === 'failure',
+      runBusy: s.run === 'busy', runStale: s.run === 'stale',
+      hasConfirm: !!s.confirm, confirmTitle: cf[0], confirmText: cf[1], confirmOk: cf[2],
+      closeConfirm: () => this.setState({ confirm: '' })
+    };
+
     const msgs = [
       { id: 'm1', nick: '느긋한 고래', time: '14:02', text: '슬라이드 2에서 요청이랑 응답이 서로 독립이라는 게 무슨 뜻인가요?', who: { id: '20260012', name: '수강생 12' } },
       { id: 'm2', nick: '단단한 바위', time: '14:03', text: '상태 코드 404는 서버 쪽 오류인가요?', who: { id: '20260031', name: '수강생 31' } },
@@ -198,6 +567,7 @@ class Component extends DCLogic {
     }));
     const canLookup = !!s.sel && !!s.reason;
     return {
+      ...publishVals,
       attendCount,
       students,
       targets,
