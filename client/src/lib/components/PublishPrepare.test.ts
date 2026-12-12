@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ fetchPublishPreview: vi.fn(), startPublish: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchPublishPreview: vi.fn(), startPublish: vi.fn(), fetchPublishAttempt: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
 
 import { ApiError, type PublishPreview } from '#lib/api.js';
@@ -104,8 +104,14 @@ const ack = () => box(/^공개하면 저장소 기록에 남아/);
 beforeEach(() => {
 	api.fetchPublishPreview.mockReset();
 	api.startPublish.mockReset();
+	api.fetchPublishAttempt.mockReset();
+	api.fetchPublishAttempt.mockResolvedValue({ state: 'running' });
+	sessionStorage.clear();
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
 
 describe('네 구역과 기본 체크 (AC9)', () => {
 	it('미리보기를 한 번만 받고 네 구역을 보인다', async () => {
@@ -436,5 +442,178 @@ describe('돌아가기와 불러오기 실패', () => {
 		api.fetchPublishPreview.mockRejectedValue(new TypeError('x'));
 		render(PublishPrepare, { classroomId: 7, sessionId: 3, sessionTitle: '3주차 1회차', onBack: vi.fn(), onStarted: vi.fn() });
 		expect((await screen.findByRole('alert')).textContent).toContain('공개할 내용을 불러오지 못했습니다.');
+	});
+});
+
+describe('진행·결과·실패 (AC16, AC17, T024)', () => {
+	const FAILED = '공개하지 못했습니다. 저장소에는 아무것도 올라가지 않았습니다. 잠시 뒤 다시 눌러 주세요.';
+	const OK_URL = 'https://github.com/me/notes/tree/abc/published/w3';
+
+	async function start() {
+		api.startPublish.mockResolvedValue({ attempt_id: 11 });
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const s = setup();
+		await ready();
+		await fireEvent.click(ack());
+		await fireEvent.click(publishBtn());
+		await waitFor(() => expect(api.startPublish).toHaveBeenCalled());
+		return s;
+	}
+	const tick = (ms = 1000) => vi.advanceTimersByTimeAsync(ms);
+	const status = () => screen.getByRole('status');
+
+	it('1초마다 그 시도의 상태를 묻고 진행 중에는 "공개하는 중…"만 보인다', async () => {
+		await start();
+		expect(status().textContent).toContain('공개하는 중…');
+		await tick(); await tick(); await tick();
+		expect(api.fetchPublishAttempt.mock.calls.length).toBeGreaterThanOrEqual(3);
+		expect(api.fetchPublishAttempt).toHaveBeenCalledWith(7, 3, 11);
+		expect(status().textContent).toContain('공개하는 중…');
+		expect(screen.getAllByRole('status')).toHaveLength(1);
+	});
+
+	it('성공하면 "공개했습니다."와 올라간 위치 링크를 같은 status 안에 보이고 더 묻지 않는다', async () => {
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: 'https://github.com/me/notes/commit/abc', folder_url: OK_URL });
+		await start();
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
+		const link = within(status()).getByRole('link', { name: /저장소에서 보기/ }) as HTMLAnchorElement;
+		expect(link.href).toBe(OK_URL);
+		expect(link.rel).toContain('noopener');
+		expect(status().textContent).not.toContain('공개하는 중…');
+		expect(screen.getAllByRole('status')).toHaveLength(1);
+		const n = api.fetchPublishAttempt.mock.calls.length;
+		await tick(3000);
+		expect(api.fetchPublishAttempt.mock.calls.length).toBe(n);
+		expect(publishBtn().disabled).toBe(true); // 한 번 올라간 뒤에는 같은 화면에서 또 올리지 않는다
+	});
+
+	it('폴더 링크가 없으면 커밋 링크를 쓴다', async () => {
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: 'https://github.com/me/notes/commit/abc', folder_url: null });
+		await start();
+		await tick();
+		const link = (await within(status()).findByRole('link', { name: /저장소에서 보기/ })) as HTMLAnchorElement;
+		expect(link.href).toBe('https://github.com/me/notes/commit/abc');
+	});
+
+	it('성공이어도 링크 주소가 없으면 링크 없이 "공개했습니다."만 보인다', async () => {
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: null, folder_url: null });
+		await start();
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
+		expect(within(status()).queryByRole('link')).toBeNull();
+	});
+
+	it('실패하면 서버 문구를 status 안에 보이고 고른 항목과 확인 상자가 남으며 다시 누를 수 있다', async () => {
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'failed', error_code: 'unknown', message: FAILED });
+		await start();
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain(FAILED));
+		expect(status().textContent).not.toContain('공개하는 중…');
+		expect(screen.getAllByRole('status')).toHaveLength(1);
+		expect(box(/실습 프롬프트/).checked).toBe(true);
+		expect(ack().checked).toBe(true);
+		expect(publishBtn().disabled).toBe(false);
+		expect(box(/실습 프롬프트/).disabled).toBe(false);
+	});
+
+	it('속도 제한 문구도 서버가 준 그대로 보인다', async () => {
+		const msg = 'GitHub가 잠시 요청을 막았습니다. 잠시 뒤 다시 눌러 주세요.';
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'failed', error_code: 'rate_limit', message: msg });
+		await start();
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain(msg));
+	});
+
+	it('실패 뒤 다시 누르면 새 시도를 만들고 다시 "공개하는 중…"이 보인다', async () => {
+		api.fetchPublishAttempt.mockResolvedValueOnce({ state: 'failed', error_code: 'unknown', message: FAILED });
+		await start();
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain(FAILED));
+		api.startPublish.mockResolvedValue({ attempt_id: 12 });
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'running' });
+		await fireEvent.click(publishBtn());
+		await waitFor(() => expect(status().textContent).toContain('공개하는 중…'));
+		expect(status().textContent).not.toContain(FAILED);
+		await tick();
+		expect(api.fetchPublishAttempt).toHaveBeenCalledWith(7, 3, 12);
+	});
+
+	it('결과를 확인하는 중(checking)이면 "공개 결과를 확인하는 중…"을 보이고 계속 묻는다', async () => {
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'checking' });
+		await start();
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개 결과를 확인하는 중…'));
+		expect(status().textContent).not.toContain('공개하는 중…');
+		expect(publishBtn().disabled).toBe(true); // 확인이 끝나기 전에는 새 공개를 막는다
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: null, folder_url: OK_URL });
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
+	});
+
+	it('물어보다 네트워크가 끊겨도 진행 문구를 지키고 다시 묻는다', async () => {
+		api.fetchPublishAttempt.mockRejectedValueOnce(new TypeError('network'));
+		await start();
+		await tick();
+		expect(status().textContent).toContain('공개하는 중…');
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: null, folder_url: OK_URL });
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
+	});
+
+	it('화면을 닫으면 더 묻지 않는다', async () => {
+		await start();
+		await tick();
+		cleanup();
+		const n = api.fetchPublishAttempt.mock.calls.length;
+		await tick(3000);
+		expect(api.fetchPublishAttempt.mock.calls.length).toBe(n);
+	});
+
+	it('다른 화면에서 공개 중(409)이면 경고를 보이고 시도를 묻지 않으며 선택은 남는다', async () => {
+		api.startPublish.mockRejectedValue(new ApiError(409, '다른 화면에서 공개하는 중입니다.', null, { code: 'publishing' }));
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		setup();
+		await ready();
+		await fireEvent.click(ack());
+		await fireEvent.click(publishBtn());
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('다른 화면에서 공개하는 중입니다.');
+		expect(alert.className).toContain('alert-warning');
+		await tick(2000);
+		expect(api.fetchPublishAttempt).not.toHaveBeenCalled();
+		expect(box(/실습 프롬프트/).checked).toBe(true);
+		expect(ack().checked).toBe(true);
+	});
+
+	it('시도 번호를 브라우저에 적어 두고 끝나면 지운다(새로고침해도 이어 본다)', async () => {
+		api.fetchPublishAttempt.mockResolvedValueOnce({ state: 'running' });
+		await start();
+		expect(sessionStorage.getItem('publish-attempt:7:3')).toBe('11');
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: null, folder_url: OK_URL });
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
+		expect(sessionStorage.getItem('publish-attempt:7:3')).toBeNull();
+	});
+
+	it('진행 중이던 시도로 다시 열면 미리보기 없이 이어서 "공개하는 중…"을 보이고 끝나면 결과를 보인다', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'running' });
+		render(PublishPrepare, { classroomId: 7, sessionId: 3, sessionTitle: '3주차 1회차', onBack: vi.fn(), resumeAttemptId: 11 });
+		await waitFor(() => expect(status().textContent).toContain('공개하는 중…'));
+		expect(api.fetchPublishPreview).not.toHaveBeenCalled();
+		expect(api.fetchPublishAttempt).toHaveBeenCalledWith(7, 3, 11);
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'succeeded', commit_url: null, folder_url: OK_URL });
+		await tick();
+		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
+		expect(screen.getAllByRole('status')).toHaveLength(1);
+	});
+
+	it('이어 보기에서 실패였으면 실패 문구를 보이고 미리보기를 새로 받는다', async () => {
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'failed', error_code: 'unknown', message: FAILED });
+		api.fetchPublishPreview.mockResolvedValue(makePreview());
+		render(PublishPrepare, { classroomId: 7, sessionId: 3, sessionTitle: '3주차 1회차', onBack: vi.fn(), resumeAttemptId: 11 });
+		await screen.findByRole('heading', { level: 3, name: '올라갈 내용' });
+		await waitFor(() => expect(status().textContent).toContain(FAILED));
 	});
 });

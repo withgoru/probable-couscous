@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { ApiError, fetchPublishPreview, startPublish, type PublishPreview, type PublishVisibility } from '#lib/api.js';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { ApiError, fetchPublishAttempt, fetchPublishPreview, startPublish, type PublishAttempt, type PublishPreview, type PublishVisibility } from '#lib/api.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import { fileSize } from '#lib/publishFormat.js';
 	import {
@@ -17,22 +17,26 @@
 		summarize,
 		type Checks
 	} from '#lib/publishPrepare.js';
+	import { forgetAttempt, rememberAttempt } from '#lib/publishAttemptStore.js';
 	import { PREPARE, PROVISIONAL, SPEC } from '#lib/publishText.js';
 
 	// 공개 준비 화면(006 AC9~AC15, AC18). 관리 페이지 안의 전용 구역이다. 올릴 것을 고르고 확인한 뒤 시도를 만든다.
-	// 진행·성공·실패 표시는 T024가 이어 붙인다. 지금은 시도 번호를 받아 onStarted로 넘기고 "공개하는 중…"만 보인다.
+	// 공개하기를 누르면 시도 번호를 받고(202) 1초마다 그 시도를 물어 "공개하는 중…" → "공개했습니다." / 실패 문구로 바꾼다(T024).
+	// resumeAttemptId가 있으면(새로고침) 미리보기를 받지 않고 그 시도를 이어서 보인다.
 	let {
 		classroomId,
 		sessionId,
 		sessionTitle,
 		onBack,
-		onStarted = () => {}
+		onStarted = () => {},
+		resumeAttemptId = null
 	}: {
 		classroomId: number;
 		sessionId: number;
 		sessionTitle: string;
 		onBack: () => void;
 		onStarted?: (attemptId: number) => void;
+		resumeAttemptId?: number | null;
 	} = $props();
 
 	let preview = $state<PublishPreview | null>(null);
@@ -41,12 +45,22 @@
 	let pdfConfirmed = $state(false);
 	let acked = $state(false);
 	let opened = $state<Record<string, boolean>>({});
-	let phase = $state<'idle' | 'starting' | 'running'>('idle');
+	// idle → starting(요청 중) → running(올리는 중) / checking(결과 확인 중) → done(성공) 또는 idle(실패, 다시 누를 수 있다)
+	let phase = $state<'idle' | 'starting' | 'running' | 'checking' | 'done'>('idle');
+	let doneUrl = $state<string | null>(null);
+	let failure = $state<string | null>(null);
+	let resuming = $state(untrack(() => resumeAttemptId !== null));
+	let alive = true;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let problem = $state<{ title: string; hint?: string; warn: boolean } | null>(null);
 	let heading: HTMLHeadingElement;
 
-	onMount(() => {
-		heading.focus();
+	onDestroy(() => {
+		alive = false;
+		clearTimeout(timer);
+	});
+
+	function loadPreview() {
 		fetchPublishPreview(classroomId, sessionId).then(
 			(p) => {
 				preview = p;
@@ -56,7 +70,53 @@
 				loadProblem = e instanceof ApiError ? { title: e.message } : PROVISIONAL.prepareLoadFailed;
 			}
 		);
+	}
+
+	onMount(() => {
+		heading.focus();
+		if (resumeAttemptId !== null) {
+			phase = 'running';
+			follow(resumeAttemptId);
+		} else loadPreview();
 	});
+
+	// 시도를 1초마다 묻는다. 네트워크가 잠시 끊겨도 진행 문구를 지키고 다시 묻는다. 끝난 시도(성공·실패)와 없는 시도(404)에서 멈춘다.
+	async function follow(attemptId: number) {
+		let result: PublishAttempt | null = null;
+		let gone: string | null = null;
+		try {
+			result = await fetchPublishAttempt(classroomId, sessionId, attemptId);
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) gone = e.message;
+		}
+		if (!alive) return;
+		if (gone !== null) {
+			end(null);
+			problem = { title: gone, warn: false };
+			return;
+		}
+		if (result === null || result.state === 'running' || result.state === 'checking') {
+			if (result) phase = result.state;
+			timer = setTimeout(() => follow(attemptId), 1000);
+			return;
+		}
+		end(result);
+	}
+
+	function end(result: PublishAttempt | null) {
+		forgetAttempt(classroomId, sessionId);
+		if (result?.state === 'succeeded') {
+			phase = 'done';
+			doneUrl = result.folder_url ?? result.commit_url;
+		} else {
+			phase = 'idle';
+			failure = result?.state === 'failed' ? result.message : null;
+		}
+		if (resuming) {
+			resuming = false;
+			if (result?.state !== 'succeeded') loadPreview(); // 이어 보던 시도가 끝났으면 다시 고를 수 있게 미리보기를 받는다
+		}
+	}
 
 	const sum = $derived(preview ? summarize(preview, checks) : null);
 	const reason = $derived(preview ? blockMessage(preview, checks, pdfConfirmed) : null);
@@ -74,6 +134,7 @@
 		if (off || preview === null) return;
 		phase = 'starting'; // 두 번 눌러도 한 번만 보낸다(AC17)
 		problem = null;
+		failure = null;
 		try {
 			const { attempt_id } = await startPublish(classroomId, sessionId, {
 				selection: buildSelection(preview, checks),
@@ -82,7 +143,9 @@
 				pdf_notes_confirmed: pdfPicked(preview, checks) && pdfConfirmed
 			});
 			phase = 'running';
+			rememberAttempt(classroomId, sessionId, attempt_id);
 			onStarted(attempt_id);
+			follow(attempt_id);
 		} catch (e) {
 			phase = 'idle';
 			problem =
@@ -162,6 +225,8 @@
 				{#if loadProblem.hint}<div class="alert-description">{loadProblem.hint}</div>{/if}
 			</div>
 		</div>
+	{:else if resuming || (preview === null && phase === 'done')}
+		{@render progress()}
 	{:else if preview === null}
 		<p role="status" class="text-sm text-muted-foreground">{PROVISIONAL.prepareLoading}</p>
 	{:else}
@@ -280,15 +345,7 @@
 					>
 					<button type="button" class="btn btn-outline btn-lg" onclick={onBack}>{PREPARE.cancel}</button>
 				</div>
-				<!-- 진행과 결과는 이 한 곳에서 한 번 낭독된다(T024가 결과를 이어 붙인다) -->
-				<div role="status" class="flex flex-col gap-3">
-					{#if phase !== 'idle'}
-						<div class="alert alert-info">
-							<Icon name="refresh" />
-							<div class="alert-description">{PREPARE.running}</div>
-						</div>
-					{/if}
-				</div>
+				{@render progress()}
 				{#if problem}
 					<div role="alert" class={`alert ${problem.warn ? 'alert-warning' : 'alert-destructive'}`}>
 						<Icon name="warning-circle" />
@@ -302,3 +359,37 @@
 		</section>
 	{/if}
 </section>
+
+{#snippet progress()}
+	<!-- 진행과 결과는 이 한 곳에서 한 번 낭독된다(AC16). 실패 문구도 이 안에 있어 따로 알리지 않는다 -->
+	<div role="status" class="flex flex-col gap-3">
+		{#if phase === 'running' || phase === 'starting'}
+			<div class="alert alert-info">
+				<Icon name="refresh" />
+				<div class="alert-description">{PREPARE.running}</div>
+			</div>
+		{:else if phase === 'checking'}
+			<div class="alert alert-warning">
+				<Icon name="clock" />
+				<div class="alert-description">{PREPARE.checking}</div>
+			</div>
+		{:else if phase === 'done'}
+			<div class="alert alert-success">
+				<Icon name="check" />
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+					<span class="alert-description">{PREPARE.done}</span>
+					{#if doneUrl}
+						<a href={doneUrl} target="_blank" rel="noopener noreferrer" class="btn btn-link h-11 px-0"
+							>{PREPARE.viewRepo}<span class="sr-only"> (새 탭에서 열림)</span></a
+						>
+					{/if}
+				</div>
+			</div>
+		{:else if failure}
+			<div class="alert alert-destructive">
+				<Icon name="warning-circle" />
+				<div class="alert-description">{failure}</div>
+			</div>
+		{/if}
+	</div>
+{/snippet}

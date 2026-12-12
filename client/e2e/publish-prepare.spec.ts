@@ -153,6 +153,8 @@ test('공개 준비 화면: 고르기, 확인, 공개하기 (006 AC9~AC15, T023)
 	await page.getByRole('checkbox', { name: /수강생 07님/ }).check();
 	await page.getByRole('checkbox', { name: /HTTP 상태 코드 404는/ }).check();
 	let posted: unknown = null;
+	await page.route(/\/publish\/attempts\/11$/, (route) => route.fulfill({ json: { state: 'running' } }));
+	await page.route(/\/publish\/attempts\/11$/, (route) => route.fulfill({ json: { state: 'running' } }));
 	await page.route(/\/sessions\/\d+\/publish$/, async (route) => {
 		posted = route.request().postDataJSON();
 		await route.fulfill({ status: 202, json: { attempt_id: 11 } });

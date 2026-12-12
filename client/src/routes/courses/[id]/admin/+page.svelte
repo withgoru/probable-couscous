@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { invalidate, replaceState } from '$app/navigation';
 	import { connectAdmin, type AdminEvent, type LiveStatus } from '#lib/adminLive.js';
 	import {
@@ -26,6 +26,7 @@
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import QuizCard from '#lib/components/QuizCard.svelte';
 	import PublishCard from '#lib/components/PublishCard.svelte';
+	import { rememberedAttempt } from '#lib/publishAttemptStore.js';
 	import PublishPrepare from '#lib/components/PublishPrepare.svelte';
 	import type { PageProps } from './$types';
 
@@ -64,11 +65,16 @@
 		if (returnedPublish !== null) replaceState(location.pathname, {});
 	}
 	// 공개 준비 화면(006 T023): 열려 있으면 관리 페이지의 카드들을 가리고 그 회차의 준비 화면만 보인다
-	let preparing = $state<number | null>(null);
+	// 새로고침 전에 이 탭에서 공개하던 시도가 있으면 그 회차의 준비 화면을 열어 이어서 보인다(T024)
+	const resumed = untrack(() => (data.classroom ? rememberedAttempt(data.classroom.id) : null));
+	const resumedOk = resumed !== null && untrack(() => sessions.some((s) => s.id === resumed.sessionId));
+	let preparing = $state<number | null>(resumedOk ? resumed.sessionId : null);
+	let resumeAttempt = $state<number | null>(resumedOk ? resumed.attemptId : null);
 	const preparingSession = $derived(sessions.find((s) => s.id === preparing) ?? null);
 	let pageTitle = $state<HTMLHeadingElement | undefined>();
 	async function closePrepare() {
 		preparing = null;
+		resumeAttempt = null;
 		await tick();
 		pageTitle?.focus(); // 돌아온 화면의 처음으로 초점을 돌려 낭독기가 어디인지 알린다
 	}
@@ -165,6 +171,7 @@
 					sessionId={preparing}
 					sessionTitle={preparingSession.title}
 					onBack={closePrepare}
+					resumeAttemptId={resumeAttempt}
 				/>
 			{/key}
 		{:else}

@@ -1185,3 +1185,19 @@ export function startPublish(
 ): Promise<{ attempt_id: number }> {
 	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish`, 'POST', input);
 }
+
+/** 공개 시도의 상태(T015·T016). `running`은 올리는 중, `checking`은 올렸는지 확인하는 중이다. 실패 문구는 서버가 준다. */
+export type PublishAttempt =
+	| { state: 'running' | 'checking' }
+	| { state: 'succeeded'; commit_url: string | null; folder_url: string | null }
+	| { state: 'failed'; error_code: string | null; message: string };
+
+/** 공개 시도 하나의 상태. 화면이 1초마다 묻는다. 없는 시도나 다른 회차의 시도는 404. */
+export function fetchPublishAttempt(
+	classroomId: number,
+	sessionId: number,
+	attemptId: number,
+	fetchFn: FetchFn = fetch
+): Promise<PublishAttempt> {
+	return getJson<PublishAttempt>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/attempts/${attemptId}`);
+}
