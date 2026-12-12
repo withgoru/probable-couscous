@@ -261,6 +261,11 @@ def test_c6_the_purge_is_recorded_as_a_system_event_with_counts_and_no_personal_
         "quiz_answers": 0,
         "quiz_choices": 0,
         "quizzes": 0,
+        # 006 공개 표(T019). 공개한 적 없는 강좌라 0이다. 있는 강좌는 test_publish_purge.py가 본다
+        "publish_results": 0,
+        "publish_attempts": 0,
+        "publish_links": 0,
+        "session_pdfs": 0,
     }
     assert "@" not in e["payload"]
 
@@ -323,7 +328,7 @@ def test_the_job_thread_purges_without_being_asked_and_stops_cleanly(world):
 def test_a_failing_run_does_not_kill_the_thread(world, monkeypatch):
     calls = []
 
-    def flaky(db, now):
+    def flaky(db, now, pdf_root=None):
         calls.append(now)
         if len(calls) == 1:
             raise RuntimeError("잠김")
