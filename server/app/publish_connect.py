@@ -24,7 +24,7 @@ from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db, transaction
 from app.publish_github import GitHubClient, PublishError, Repo
 from app.publish_oauth import COOKIE_SECONDS, WEB_URL, AppOAuth, sign, unsign
-from app.publish_state import SessionState, session_states
+from app.publish_state import SessionState, checking_ids, session_states
 
 router = APIRouter()
 
@@ -317,7 +317,7 @@ def publish_card(request: Request, granted: ReadGuard, db: Db):
     github, oauth = request.app.state.publish_github, request.app.state.publish_oauth
     link = current_link(db, granted.resource.id)
     web = WEB_URL if oauth is None else oauth.web_url
-    states = session_states(db, granted.resource.id, None if link is None else link["id"])
+    states = session_states(db, granted.resource.id, None if link is None else link["id"], checking_ids(request))
     return JSONResponse(
         {
             "configured": github is not None,

@@ -36,6 +36,7 @@ BLOB_SLOTS = 2  # 서버 전체에서 동시에 올리는 블롭 수(8개는 속
 REBUILDS = 3  # 빨리감기가 아니면 새 머리로 다시 만드는 횟수
 RATE_RETRIES = 5  # 요청 하나가 속도 제한으로 다시 보내는 횟수
 MAX_WAIT = 120.0  # 이보다 오래 기다리라고 하면 바로 실패한다
+COMMITS_PER_PAGE = 100
 SERVER_RETRIES = 3  # 502·503·연결 끊김을 다시 보내는 횟수(ref 갱신은 빼고)
 _BLOB_GATE = threading.BoundedSemaphore(BLOB_SLOTS)
 _FULL_NAME = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
@@ -345,6 +346,47 @@ class Repo:
             if not (reply.status == 422 and "fast forward" in reply.message or reply.status == 409):
                 raise self._client._refusal(reply, uncertain=True)
         raise PublishError("conflict")
+
+    def commit_messages(self, *, since: str | None, page: int) -> list[tuple[str, str]]:
+        """기본 브랜치의 최근 커밋 한 쪽(100개, 새것부터)의 (커밋 번호, 메시지). 커밋이 없는 저장소면 빈 목록.
+
+        올렸는지 모를 때 커밋 표식으로 찾는 데 쓴다(T016). `since`는 ISO 시각이다.
+        """
+        query = f"sha={self._ref()}&per_page={COMMITS_PER_PAGE}&page={int(page)}"
+        if since:
+            query += f"&since={quote(since, safe='')}"
+        reply = self._send("GET", f"/commits?{query}")
+        if reply.status == 409:
+            return []
+        if reply.status != 200 or not isinstance(reply.body, list):
+            raise self._client._refusal(reply)
+        found: list[tuple[str, str]] = []
+        for entry in reply.body:
+            sha = entry.get("sha") if isinstance(entry, dict) else None
+            commit = entry.get("commit") if isinstance(entry, dict) else None
+            message = commit.get("message") if isinstance(commit, dict) else None
+            if not isinstance(sha, str) or not isinstance(message, str):
+                raise PublishError("unknown")
+            found.append((sha, message))
+        return found
+
+    def changed_files(self, sha: str) -> list[tuple[str, str]]:
+        """그 커밋이 더하거나 바꾼 파일의 (경로, 블롭 번호). 지운 파일은 뺀다."""
+        if re.fullmatch(r"[0-9a-f]{40}", sha) is None:
+            raise PublishError("unknown")
+        body = self._client._expect(self._send("GET", f"/commits/{sha}?per_page=300"), 200)
+        files = body.get("files")
+        if not isinstance(files, list):
+            raise PublishError("unknown")
+        found: list[tuple[str, str]] = []
+        for entry in files:
+            path = entry.get("filename") if isinstance(entry, dict) else None
+            blob = entry.get("sha") if isinstance(entry, dict) else None
+            if not isinstance(path, str) or not isinstance(blob, str):
+                raise PublishError("unknown")
+            if entry.get("status") != "removed":
+                found.append((path, blob))
+        return found
 
     def _blobs(self, files: list[File]) -> list[str]:
         stop = threading.Event()

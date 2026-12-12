@@ -7,7 +7,8 @@ snapshot과 진행 중 시도를 다시 확인한 뒤 시도 행을 쓰고 202�
 - 올리는 스레드는 시도에 적힌 `link_id`의 연결(설치·저장소 번호)로 올린다. 공개 중에 연결을 끊거나 바꿔도 시도는 그 저장소에
   끝까지 올라가고 결과는 이전 연결에 붙는다. 상태 계산(T013)이 새 연결에서는 '공개 안 함'으로 본다(notes/T015).
 - `failed`는 **확실히 안 올라간** 경우만 쓴다. 올라갔을 수도 있는 실패(`PublishError.uncertain`)와 올린 뒤 결과를 쓰다 난 오류는
-  결과 없이 둔다. 그러면 시도가 `running`으로 남고 복구(T016)가 커밋 표식으로 정한다.
+  결과 없이 두고, 복구(T016)가 저장소의 커밋 표식으로 정한다. 복구는 서버를 시작할 때와 1분마다 올리고 있지 않은
+  결과 없는 시도를 모두 확인하고(연결과 상관없이), 그동안 시도는 `checking`이다. 못 정하면 계속 `checking`이다.
 - 결과 열 이름은 `error_kind`(글자 없는 코드)다. 조회 응답에서만 `error_code`로 내보낸다.
 """
 
@@ -21,7 +22,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 from urllib.parse import quote
 
@@ -38,9 +39,9 @@ from app.decks import live_deck
 from app.publish_build import File, PublishInputs, SentItem, build_files
 from app.publish_connect import RATE_LIMITED, SHA, UNKNOWN, current_link, open_connection
 from app.publish_deck import BLOCKED, deck_base_path, prepare_deck
-from app.publish_github import GitHubClient, PublishError
+from app.publish_github import COMMITS_PER_PAGE, GitHubClient, PublishError
 from app.publish_oauth import WEB_URL
-from app.publish_paths import UnsafePath
+from app.publish_paths import UnsafePath, safe_path
 from app.publish_pdf import PdfChoiceError, resolve_pdf
 from app.publish_preview import (
     PUBLISHING,
@@ -50,12 +51,15 @@ from app.publish_preview import (
     session_folder_for,
 )
 from app.publish_quizzes import NotACandidate, quiz_inputs
-from app.publish_state import session_states
+from app.publish_state import checking_ids, session_states
 from app.sessions import load_session
 
 log = logging.getLogger("app.publish")
 router = APIRouter()
 
+RECOVERY_INTERVAL = 60.0  # 결과 없는 시도를 확인하는 간격(초)
+SCAN_PAGES = 5  # 표식을 찾으려고 훑는 커밋 쪽 수(쪽마다 100개)
+SCAN_MARGIN = timedelta(minutes=10)  # 시도 시각보다 이만큼 앞부터 훑는다(두 시계가 어긋나도 놓치지 않게)
 MAX_FILES = 300
 MAX_BYTES = 60 * 1024 * 1024
 LIMIT = "한 번에 파일 300개, 60MB까지 공개할 수 있습니다. 항목을 줄여 주세요."
@@ -94,12 +98,17 @@ class Job:
 class PublishRunner:
     """올리는 일을 서버 스레드 풀(2개)에서 한다. 시도마다 DB 연결을 새로 연다.
 
-    `in_flight`는 지금 올리고 있는(올리려고 자리를 잡은) 시도 번호다. T016의 1분 확인이 이 시도를 건너뛴다.
-    `checking`은 복구(T016)가 확인 중이라고 알리는 시도 번호를 담을 자리다(지금은 비어 있다).
+    `in_flight`는 지금 올리고 있는(올리려고 자리를 잡은) 시도 번호다. 복구의 확인은 이 시도를 건너뛴다.
+    `checking`은 올렸는지 몰라 복구가 확인하는 시도 번호다. 확인으로 정해질 때까지 남는다(못 정하면 계속 남는다).
     """
 
     def __init__(
-        self, open_db: Callable[[], sqlite3.Connection], github: GitHubClient, clock: Clock, workers: int = 2
+        self,
+        open_db: Callable[[], sqlite3.Connection],
+        github: GitHubClient,
+        clock: Clock,
+        workers: int = 2,
+        recovery_interval: float = RECOVERY_INTERVAL,
     ) -> None:
         self._open_db = open_db
         self._github = github
@@ -107,12 +116,21 @@ class PublishRunner:
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="publish")
         self._cond = threading.Condition()
         self._active: set[int] = set()
-        self.checking: frozenset[int] = frozenset()
+        self._checking: set[int] = set()
+        self._recovery_interval = recovery_interval
+        self._recovery_lock = threading.Lock()  # 확인은 한 번에 하나만(1분 확인이 겹치지 않게)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     @property
     def in_flight(self) -> frozenset[int]:
         with self._cond:
             return frozenset(self._active)
+
+    @property
+    def checking(self) -> frozenset[int]:
+        with self._cond:
+            return frozenset(self._checking)
 
     def reserve(self, attempt_id: int) -> None:
         """시도 행을 쓰는 트랜잭션 안에서 부른다(커밋과 `submit` 사이에 복구가 이 시도를 가로채지 않게)."""
@@ -135,8 +153,86 @@ class PublishRunner:
         with self._cond:
             return self._cond.wait_for(lambda: not self._active, timeout)
 
+    def start_recovery(self) -> None:
+        """서버를 시작할 때 결과 없는 시도를 확인 중으로 올리고, 확인을 바로 한 번 한 뒤 1분마다 한다."""
+        if self._thread is not None:
+            return
+        self.adopt()  # 첫 확인이 끝나기 전에도 화면이 "확인하는 중"을 보이게 한다
+        self._thread = threading.Thread(target=self._recovery_loop, name="publish-recovery", daemon=True)
+        self._thread.start()
+
     def shutdown(self) -> None:
+        self._stop.set()
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+    # ---- 복구(T016)
+
+    def adopt(self) -> list[int]:
+        """결과 없고 올리고 있지도 않은 시도를 모두 `checking`에 올린다(연결과 상관없이). 그 번호들."""
+        db = self._open_db()
+        try:
+            orphans = _pending_attempts(db)
+        finally:
+            db.close()
+        # 순서가 중요하다: 결과 없는 시도를 먼저 읽고 그 뒤에 올리는 시도를 본다(그 사이에 만든 시도는 이미 자리를 잡았다)
+        with self._cond:
+            mine = [row for row in orphans if row["id"] not in self._active]
+            self._checking.update(row["id"] for row in mine)
+        return [row["id"] for row in mine]
+
+    def recover_once(self) -> None:
+        """결과 없는 시도를 한 번 확인한다. 정한 것은 결과로 쓰고, 못 정한 것은 `checking`으로 남긴다."""
+        with self._recovery_lock:
+            db = self._open_db()
+            try:
+                pending = _pending_attempts(db)
+                with self._cond:
+                    mine = [row for row in pending if row["id"] not in self._active]
+                    self._checking.update(row["id"] for row in mine)
+                    self._checking.intersection_update(row["id"] for row in pending)  # 정해진 것은 뺀다
+                for row in mine:
+                    try:
+                        self._recover(db, row)
+                    except Exception:  # noqa: BLE001 (한 시도가 못 정해도 다음 시도를 확인한다. 원인 문구는 싣지 않는다)
+                        log.warning("공개 시도 %s를 아직 확인하지 못했습니다. 계속 확인합니다.", row["id"])
+            finally:
+                db.close()
+
+    def _recovery_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.recover_once()
+            except Exception:
+                log.exception("공개 결과 확인을 마치지 못했습니다. 다음에 다시 합니다.")
+            self._stop.wait(self._recovery_interval)
+
+    def _recover(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
+        try:
+            repo = self._github.open(row["installation_id"], row["repo_id"])
+            sha = self._find_marker(repo, row)
+            if sha is None:
+                outcome: dict = {"outcome": "failed", "error_kind": "unknown"}
+            else:
+                outcome = {"outcome": "succeeded", "commit_sha": sha, "files": _owned(repo.changed_files(sha), row["folder"])}
+        except PublishError:
+            return  # 저장소에 닿지 못했다. 정하지 못한다
+        job = Job(row["id"], row["classroom_id"], row["token"], row["folder"], row["installation_id"], row["repo_id"], ())
+        self._write(db, job, **outcome)
+        with self._cond:
+            self._checking.discard(row["id"])
+
+    def _find_marker(self, repo, row: sqlite3.Row) -> str | None:
+        """저장소의 최근 커밋에서 이 시도의 표식을 찾는다. 없다고 확실할 때만 None, 훑다 만 경우는 `PublishError`."""
+        since = (datetime.fromisoformat(row["created_at"]) - SCAN_MARGIN).isoformat()
+        line = f"Publish-Attempt: {row['token']}"
+        for page in range(1, SCAN_PAGES + 1):
+            found = repo.commit_messages(since=since, page=page)
+            for sha, message in found:
+                if line in message.splitlines():
+                    return sha
+            if len(found) < COMMITS_PER_PAGE:
+                return None  # 끝까지 훑었고 없다
+        raise PublishError("unknown")  # 더 훑지 않는다. 못 정한다
 
     def _run(self, job: Job) -> None:
         try:
@@ -147,8 +243,14 @@ class PublishRunner:
                 db.close()
         except Exception:
             log.exception("공개 시도 %s를 마치지 못했습니다. 결과 없이 남기고 복구가 확인합니다.", job.attempt_id)
+            self._orphan(job.attempt_id)
         finally:
             self.release(job.attempt_id)
+
+    def _orphan(self, attempt_id: int) -> None:
+        """올렸는지 모르는 시도를 바로 확인 중으로 올린다(다음 확인은 1분 안에 한다)."""
+        with self._cond:
+            self._checking.add(attempt_id)
 
     def _upload(self, db: sqlite3.Connection, job: Job) -> None:
         try:
@@ -156,6 +258,7 @@ class PublishRunner:
             done = repo.commit(list(job.files), [], f"publish: {job.folder}", attempt=job.token)
         except PublishError as err:
             if err.uncertain:
+                self._orphan(job.attempt_id)
                 return
             self._write(db, job, "failed", error_kind=err.code)
         except UnsafePath:
@@ -190,6 +293,28 @@ class PublishRunner:
             )
 
 
+def _pending_attempts(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """결과 없는 시도 전부(연결과 상관없이) 그 시도가 적은 연결의 설치·저장소 번호와 함께."""
+    return db.execute(
+        "SELECT a.id, a.classroom_id, a.token, a.folder, a.created_at, l.installation_id, l.repo_id "
+        "FROM publish_attempts a JOIN publish_links l ON l.id = a.link_id AND l.classroom_id = a.classroom_id "
+        "LEFT JOIN publish_results r ON r.attempt_id = a.id AND r.classroom_id = a.classroom_id "
+        "WHERE r.id IS NULL ORDER BY a.id"
+    ).fetchall()
+
+
+def _owned(changed: list[tuple[str, str]], folder: str) -> list[dict]:
+    """그 커밋이 바꾼 파일 가운데 이 시도의 회차 폴더 안의 것만(안전하지 않은 경로는 뺀다)."""
+    out = []
+    for path, sha in changed:
+        if path.startswith(folder + "/"):
+            try:
+                out.append({"path": safe_path(path), "sha": sha})
+            except UnsafePath:
+                continue
+    return out
+
+
 # ---- 공개하기
 
 
@@ -221,8 +346,10 @@ def _github_failure(err: PublishError) -> HTTPException:
     return refuse(502, "github", message)
 
 
-def _busy(db: sqlite3.Connection, classroom_id: int, link_id: int, session_id: int) -> bool:
-    state = session_states(db, classroom_id, link_id).get(session_id)
+def _busy(
+    db: sqlite3.Connection, classroom_id: int, link_id: int, session_id: int, checking: frozenset[int]
+) -> bool:
+    state = session_states(db, classroom_id, link_id, checking).get(session_id)
     return state is not None and state.state in ("publishing", "checking")
 
 
@@ -242,6 +369,7 @@ def _chosen_items(db: sqlite3.Connection, classroom_id: int, session_id: int, id
 def publish(session_id: int, body: PublishBody, request: Request, granted: RunGuard, db: Db):
     classroom_id = granted.resource.id
     runner = _runner(request)
+    checking = checking_ids(request)
     github = request.app.state.publish_github
     load_session(db, classroom_id, session_id)  # 이 강좌의 회차가 아니면 404
     session = db.execute(
@@ -249,7 +377,7 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
         (session_id, classroom_id),
     ).fetchone()
     link = current_link(db, classroom_id)
-    state = session_states(db, classroom_id, None if link is None else link["id"]).get(session_id)
+    state = session_states(db, classroom_id, None if link is None else link["id"], checking).get(session_id)
     check_ready(session["status"], state is not None and state.last_published_at is not None, link)
 
     choice = body.selection
@@ -257,7 +385,7 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
         raise refuse(422, "not_confirmed", NOT_CONFIRMED)
     if not (choice.items or choice.pdf is not None or choice.deck is not None or choice.quizzes):
         raise refuse(422, "empty", EMPTY)
-    if _busy(db, classroom_id, link["id"], session_id):
+    if _busy(db, classroom_id, link["id"], session_id, checking):
         raise refuse(409, "publishing", PUBLISHING)
     if compute_snapshot(db, classroom_id, session_id, link["id"]) != body.snapshot:
         raise refuse(409, "stale", STALE)
@@ -328,11 +456,11 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
         now_link = current_link(db, classroom_id)
         if now_link is None or now_link["id"] != link["id"]:
             raise refuse(409, "stale", STALE)  # 그사이 연결이 바뀌었다
-        if _busy(db, classroom_id, link["id"], session_id):
+        if _busy(db, classroom_id, link["id"], session_id, checking):
             raise refuse(409, "publishing", PUBLISHING)
         if compute_snapshot(db, classroom_id, session_id, link["id"]) != body.snapshot:
             raise refuse(409, "stale", STALE)
-        again = session_states(db, classroom_id, link["id"]).get(session_id)
+        again = session_states(db, classroom_id, link["id"], checking).get(session_id)
         kind = "republish" if again is not None and again.state == "published" else "publish"
         attempt_id = db.execute(
             "INSERT INTO publish_attempts(classroom_id, session_id, kind, link_id, folder, selection, token, created_at) "

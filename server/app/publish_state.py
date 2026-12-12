@@ -14,6 +14,8 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from fastapi import Request
+
 PUBLISHED = ("publish", "republish")
 
 
@@ -57,6 +59,12 @@ def compute(tries: Iterable[Try], current_link_id: int | None, checking: frozens
         folder = base.folder or pending[-1].folder
         return SessionState("checking" if pending[-1].id in checking else "publishing", base.last_published_at, base.commit_sha, folder)
     return base
+
+
+def checking_ids(request: Request) -> frozenset[int]:
+    """복구가 확인 중인 시도 번호. 카드·미리보기·공개하기가 같은 값을 `session_states`에 넘긴다."""
+    runner = request.app.state.publish_runner
+    return frozenset() if runner is None else runner.checking
 
 
 def session_states(

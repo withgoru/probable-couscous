@@ -462,8 +462,8 @@ def test_a_lost_ref_update_response_stays_pending_for_recovery(pub, fake_github)
     fake_github.lose_response("PATCH", "/git/refs")
     res = publish(room, sel([item]))
     got = settle(pub, room, res.json()["attempt_id"])
-    assert got["state"] == "running"  # 실패로 쓰지 않는다(올라갔을 수 있다). 복구(T016)가 닫는다
-    assert results(pub) == [] and card_state(room)["state"] == "publishing"
+    assert got["state"] == "checking"  # 실패로 쓰지 않는다(올라갔을 수 있다). 복구(T016)가 정한다
+    assert results(pub) == [] and card_state(room)["state"] == "checking"
     refused(publish(room, sel([item])), 409, "publishing", PUBLISHING)
 
 
