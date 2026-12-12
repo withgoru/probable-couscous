@@ -209,11 +209,16 @@ def test_pending_attempts_of_a_disconnected_link_are_closed_too(pub, fake_github
 
 
 def test_the_every_minute_check_picks_up_attempts_made_after_startup(pub, fake_github):  # noqa: F811
-    client, app = restart(pub, fake_github, start_publish_recovery=True, publish_recovery_interval=0.05)
-    with client:
-        room, item, aid = lost_update(pub, fake_github)  # 이 앱이 아니라 첫 앱이 올린 시도지만 같은 DB다
+    # 같은 러너로 확인한다. 러너가 둘이면 다른 러너가 올리는 중인 시도를 알 수 없어 시험이 타이밍에 기댄다
+    runner = pub.app.state.publish_runner
+    runner._recovery_interval = 0.05
+    runner.start_recovery()
+    try:
+        _room, _item, _aid = lost_update(pub, fake_github)
         assert wait_for(lambda: len(results(pub)) == 1)
         assert results(pub)[0]["outcome"] == "succeeded"
+    finally:
+        runner.shutdown()
 
 
 def test_an_attempt_the_runner_is_uploading_is_left_out_of_the_check(pub, fake_github):  # noqa: F811
