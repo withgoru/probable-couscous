@@ -76,6 +76,10 @@ class AppOAuth:
         """설치할 저장소를 더하거나 빼는 GitHub 화면."""
         return f"{self._web_url}/apps/{self._slug}/installations/new"
 
+    @property
+    def web_url(self) -> str:
+        return self._web_url
+
     def install_url(self, state: str) -> str:
         return f"{self.settings_url}?{urlencode({'state': state})}"
 

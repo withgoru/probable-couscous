@@ -319,7 +319,8 @@ def test_not_configured(world):
     client = world.client("kim")
     room = make_class(client)
     assert card(client, room) == {
-        "configured": False, "message": PUBLISH_NOT_CONFIGURED, "connection": None, "settings_url": None
+        "configured": False, "message": PUBLISH_NOT_CONFIGURED, "connection": None, "settings_url": None,
+        "sessions": [],
     }
     for response in (
         client.get(f"/api/publish/github/install?classroom_id={room}"),
@@ -452,3 +453,122 @@ def test_rate_limit_message_and_cache_headers(pub, kim, room, fake_github):
     assert kim.get(f"/api/classrooms/{room}/publish").headers["cache-control"] == "no-store"
     fake_github.rate_limit()
     assert link(kim, room).json()["detail"] == RATE_LIMITED
+
+
+# --- T013 회차별 공개 상태(AC3, AC20, AC23) ---------------------------------------------------------
+
+
+def seed_publish(pub, classroom, kinds=("publish",), sha="a" * 40, folder="published/c1/s1-week-1"):
+    """회차 하나와 그 회차의 지금 연결에서의 성공한 시도들을 DB에 직접 넣는다."""
+    db = pub.db()
+    try:
+        link_id = db.execute(
+            "SELECT id FROM publish_links WHERE classroom_id = ? ORDER BY id DESC LIMIT 1", (classroom,)
+        ).fetchone()["id"]
+        session = db.execute(
+            "INSERT INTO class_sessions(classroom_id, title, sort_order, created_at) VALUES (?, '1회차', 1, '2026-03-01T00:00:00Z')",
+            (classroom,),
+        ).lastrowid
+        for n, kind in enumerate(kinds):
+            attempt = db.execute(
+                "INSERT INTO publish_attempts(classroom_id, session_id, kind, link_id, folder, selection, token, created_at) "
+                "VALUES (?, ?, ?, ?, ?, '[]', ?, '2026-03-02T00:00:00Z')",
+                (classroom, session, kind, link_id, folder, f"token-{classroom}-{n}-" + "x" * 16),
+            ).lastrowid
+            db.execute(
+                "INSERT INTO publish_results(classroom_id, attempt_id, outcome, commit_sha, created_at) "
+                "VALUES (?, ?, 'succeeded', ?, '2026-03-03T09:30:00Z')",
+                (classroom, attempt, sha),
+            )
+        db.commit()
+        return session
+    finally:
+        db.close()
+
+
+def only(client, classroom):
+    sessions = card(client, classroom)["sessions"]
+    assert len(sessions) == 1
+    return sessions[0]
+
+
+def test_card_lists_every_session_as_not_published_without_attempts(pub, kim, room, fake_github):
+    assert card(kim, room)["sessions"] == []
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    session = seed_publish(pub, room, kinds=())
+    assert only(kim, room) == {
+        "session_id": session, "state": "none", "last_published_at": None, "commit_url": None, "folder_url": None,
+    }
+
+
+def test_ac20_published_session_has_date_and_links(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    session = seed_publish(pub, room)
+    got = only(kim, room)
+    repo = card(kim, room)["connection"]["repo"]
+    assert got == {
+        "session_id": session, "state": "published", "last_published_at": "2026-03-03T09:30:00Z",
+        "commit_url": f"{fake_github.url}/{repo}/commit/{'a' * 40}",
+        "folder_url": f"{fake_github.url}/{repo}/tree/{'a' * 40}/published/c1/s1-week-1",
+    }
+
+
+def test_ac3_disconnect_and_change_make_every_session_not_published(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    seed_publish(pub, room)
+    assert only(kim, room)["state"] == "published"
+    assert kim.delete(f"/api/classrooms/{room}/publish/link", headers=ORIGIN).status_code == 204
+    after = card(kim, room)
+    assert after["connection"] is None and only(kim, room)["state"] == "none"
+    assert only(kim, room)["commit_url"] is None and only(kim, room)["folder_url"] is None
+    authorize(kim, room, fake_github)
+    link(kim, room)  # 같은 저장소를 다시 이어도 새 연결
+    assert only(kim, room)["state"] == "none"
+    # 저장소를 바꿔도 마찬가지
+    fake_github.installation_id, fake_github.user_installations = 889, [889]
+    authorize(kim, room, fake_github)
+    assert link(kim, room).status_code == 200
+    assert only(kim, room)["state"] == "none"
+
+
+def test_ac23_session_back_to_live_stays_published(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    session = seed_publish(pub, room)
+    db = pub.db()
+    db.execute("UPDATE class_sessions SET status = 'live' WHERE id = ?", (session,))
+    db.commit()
+    db.close()
+    assert only(kim, room)["state"] == "published"
+
+
+def test_sessions_are_shown_even_when_publishing_is_not_configured(world, fake_github):
+    """설정이 없어도 이미 있는 기록은 계산한다(상태는 기록의 함수다)."""
+    client = world.client("kim")
+    room = make_class(client)
+    assert card(client, room)["sessions"] == []
+
+
+def test_students_and_other_professors_cannot_read_the_states(pub, kim, room):
+    assert pub.client("lee").get(f"/api/classrooms/{room}/publish").status_code in (403, 404)
+    assert pub.client().get(f"/api/classrooms/{room}/publish").status_code == 401
+
+
+def test_links_encode_the_folder_and_ignore_a_malformed_commit(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    seed_publish(pub, room, folder="published/c1/s1 1주차#a?x=1")
+    got = only(kim, room)
+    assert "#a" not in got["folder_url"] and "?x=1" not in got["folder_url"] and " " not in got["folder_url"]
+    assert got["folder_url"].endswith("/published/c1/s1%201%EC%A3%BC%EC%B0%A8%23a%3Fx%3D1")
+
+
+def test_a_malformed_commit_id_gets_no_links(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    seed_publish(pub, room, sha="not-a-sha")
+    got = only(kim, room)
+    assert got["state"] == "published" and got["commit_url"] is None and got["folder_url"] is None
