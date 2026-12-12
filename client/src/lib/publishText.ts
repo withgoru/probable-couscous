@@ -43,7 +43,25 @@ export const PREPARE = {
 	checking: '공개 결과를 확인하는 중…',
 	done: '공개했습니다.',
 	viewRepo: '저장소에서 보기',
+	again: '다시 공개',
+	newItem: '새 항목',
+	ackAgain: '이전 내용은 저장소 기록에 남습니다.',
 	sections: { items: '보낸 항목', pdf: '슬라이드 PDF', deck: '슬라이드 묶음', quizzes: '퀴즈 결과' }
+} as const;
+
+/** 내리기와 공개 기록(AC20~AC25, screens.md "스펙 밖 문구" 8·9번). */
+export const UNPUBLISH = {
+	button: '내리기',
+	title: '내리기',
+	confirm: '저장소에서 이 회차 폴더를 지우는 새 기록을 남깁니다. 이전에 올린 내용은 저장소 기록에 계속 남아 있습니다.',
+	republishButton: '다시 공개',
+	hintAgain: '수업이 끝난 뒤 다시 공개할 수 있습니다.'
+} as const;
+export const RECORDS = {
+	title: '공개 기록',
+	noSession: '—',
+	ok: '성공',
+	failedPrefix: '실패 · '
 } as const;
 
 /** 임시 문구(스펙에 없음). 사용자 확인 대기. */
@@ -64,6 +82,14 @@ export const PROVISIONAL = {
 	prepareLoadFailed: { title: '공개할 내용을 불러오지 못했습니다.', hint: '잠시 뒤 다시 열어 주세요.' },
 	prepareLoading: '공개할 내용을 불러오는 중…',
 	startFailed: { title: '공개를 시작하지 못했습니다.', hint: '잠시 뒤 다시 눌러 주세요.' },
+	unpublishDetail: { repo: '저장소', folder: '폴더', files: '지울 파일' },
+	unpublishLoadFailed: { title: '내리기 정보를 불러오지 못했습니다.', hint: '잠시 뒤 다시 눌러 주세요.' },
+	unpublishStartFailed: { title: '내리기를 시작하지 못했습니다.', hint: '잠시 뒤 다시 눌러 주세요.' },
+	unpublishing: '내리는 중…',
+	unpublished: '내렸습니다.',
+	recordsEmpty: '공개 기록이 없습니다.',
+	recordsFailed: '공개 기록을 불러오지 못했습니다.',
+	recordRunning: '결과 기다리는 중',
 	disconnecting: '연결을 끊는 중…',
 	moving: 'GitHub로 이동하는 중…',
 	pdfLoadFailed: { title: 'PDF를 확인하지 못했습니다.', hint: '잠시 뒤 다시 열어 주세요.' },

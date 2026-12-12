@@ -29,7 +29,8 @@
 		sessionTitle,
 		onBack,
 		onStarted = () => {},
-		resumeAttemptId = null
+		resumeAttemptId = null,
+		republish = false
 	}: {
 		classroomId: number;
 		sessionId: number;
@@ -37,6 +38,8 @@
 		onBack: () => void;
 		onStarted?: (attemptId: number) => void;
 		resumeAttemptId?: number | null;
+		/** 다시 공개로 열었는지. 미리보기를 받기 전에도 제목이 맞게 한다. 받은 뒤에는 서버의 값을 쓴다. */
+		republish?: boolean;
 	} = $props();
 
 	let preview = $state<PublishPreview | null>(null);
@@ -124,6 +127,10 @@
 	const reason = $derived(preview ? blockMessage(preview, checks, pdfConfirmed) : null);
 	const busy = $derived(phase !== 'idle');
 	const off = $derived(preview === null || preview.blocked !== null || reason !== null || !acked || busy);
+	const again = $derived(preview ? preview.republish : republish);
+	const ackText = $derived(
+		again ? PREPARE.ack.replace('어렵습니다. ', `어렵습니다. ${PREPARE.ackAgain} `) : PREPARE.ack
+	);
 	const vis = $derived(preview ? SPEC.visibility[preview.repo.visibility as PublishVisibility] : '');
 
 	function toggle(kind: 'items' | 'pdf' | 'deck' | 'quizzes', id: number) {
@@ -172,10 +179,18 @@
 		warning: string | null;
 		blocked: string | null;
 		pdf: boolean;
+		isNew: boolean;
 	};
 	function rows(p: PublishPreview, kind: (typeof sections)[number]['kind']): Row[] {
-		const base = (c: { id: number; warning: string | null; blocked: string | null; needs_notes_confirmation?: boolean }) => ({
+		const base = (c: {
+			id: number;
+			warning: string | null;
+			blocked: string | null;
+			is_new: boolean;
+			needs_notes_confirmation?: boolean;
+		}) => ({
 			id: c.id,
+			isNew: preview?.republish === true && c.is_new,
 			warning: c.warning,
 			blocked: c.blocked,
 			pdf: c.needs_notes_confirmation === true
@@ -215,7 +230,7 @@
 	<div class="flex flex-wrap items-center gap-3">
 		<button type="button" class="btn btn-outline" onclick={onBack}><Icon name="nav-arrow-left" />{PREPARE.back}</button>
 		<h2 id="prep-title" bind:this={heading} tabindex="-1" class="text-2xl font-bold tracking-tight">
-			{PREPARE.titleFirst} · {sessionTitle}
+			{again ? PREPARE.again : PREPARE.titleFirst} · {sessionTitle}
 		</h2>
 	</div>
 
@@ -270,7 +285,10 @@
 												onchange={() => toggle(sec.kind, row.id)}
 											/>
 											<span class="flex min-w-0 flex-col">
-												<span class="break-words">{row.title}</span>
+												<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+													<span class="break-words">{row.title}</span>
+													{#if row.isNew}<span class="badge badge-info">{PREPARE.newItem}</span>{/if}
+												</span>
 												<span class="text-xs font-normal text-muted-foreground">{row.meta}</span>
 											</span>
 										</label>
@@ -335,7 +353,7 @@
 				{/if}
 				<label class="flex min-h-11 items-start gap-3 text-sm font-medium">
 					<input type="checkbox" class="mt-3 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" bind:checked={acked} disabled={busy} />
-					<span class="py-3">{PREPARE.ack}</span>
+					<span class="py-3">{ackText}</span>
 				</label>
 				<div class="flex flex-wrap items-center gap-3">
 					<button

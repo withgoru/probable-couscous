@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import {
 		ApiError,
 		disconnectPublishRepo,
+		fetchPublishAttempt,
 		fetchPublishCard,
 		fetchPublishRepos,
 		linkPublishRepo,
@@ -15,8 +16,10 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import PublishRecords from '#lib/components/PublishRecords.svelte';
 	import PublishSessionRow from '#lib/components/PublishSessionRow.svelte';
-	import { PROVISIONAL, SPEC } from '#lib/publishText.js';
+	import UnpublishFlow from '#lib/components/UnpublishFlow.svelte';
+	import { PREPARE, PROVISIONAL, SPEC } from '#lib/publishText.js';
 
 	// 관리 페이지의 '수업 후 공개' 카드(006 AC1~AC8, AC26). 강좌 단위이고 회차 선택과 무관하다. 학생 화면에는 없다.
 	// 카드는 서버가 GitHub를 두 번 부르므로 느릴 수 있어 페이지 로드가 아니라 여기서 따로 받는다.
@@ -34,7 +37,7 @@
 		archived: boolean;
 		sessions: ClassSession[];
 		returned?: string | null;
-		onPublish?: (sessionId: number) => void;
+		onPublish?: (sessionId: number, republish?: boolean) => void;
 		onReturnedHandled?: () => void;
 		navigate?: (url: string) => void;
 	} = $props();
@@ -53,6 +56,57 @@
 		} catch {
 			if (mine === latest) loadFailed = true;
 		}
+	}
+
+	// 공개 기록은 연결을 바꾸거나 내린 뒤 다시 받는다
+	let recordsVersion = $state(0);
+	const refreshRecords = () => (recordsVersion += 1);
+
+	// 내리기(AC22, AC23): 확인 창 → 시도 번호 → 1초마다 묻기 → 결과. 한 번에 한 회차만 한다
+	let confirmingUnpublish = $state<number | null>(null);
+	let unpublishProblem = $state<{ title: string; hint?: string } | null>(null);
+	let job = $state<{ phase: 'running' | 'checking' | 'done' | 'failed'; message?: string } | null>(null);
+	let alive = true;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => {
+		alive = false;
+		clearTimeout(timer);
+	});
+
+	function startedUnpublish(sessionId: number, attemptId: number) {
+		job = { phase: 'running' };
+		follow(sessionId, attemptId);
+	}
+
+	// 끝난 시도(성공·실패)와 없는 시도(404)에서 멈춘다. 끊겨도 진행 문구를 두고 다시 묻는다. 타이머에서 부르므로 예외를 밖으로 내지 않는다
+	async function follow(sessionId: number, attemptId: number) {
+		let result: Awaited<ReturnType<typeof fetchPublishAttempt>> | null = null;
+		let gone: string | null = null;
+		try {
+			result = await fetchPublishAttempt(classroomId, sessionId, attemptId);
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) gone = e.message;
+		}
+		if (!alive) return;
+		if (gone !== null) {
+			job = { phase: 'failed', message: gone };
+			return;
+		}
+		const state = result?.state;
+		if (state === 'succeeded') {
+			job = { phase: 'done' };
+			refreshRecords();
+			await load();
+			return;
+		}
+		if (state === 'failed' && result?.state === 'failed') {
+			job = { phase: 'failed', message: result.message };
+			refreshRecords();
+			await load();
+			return;
+		}
+		if (state === 'running' || state === 'checking') job = { phase: state };
+		timer = setTimeout(() => follow(sessionId, attemptId), 1000);
 	}
 
 	const installUrl = $derived(publishInstallUrl(classroomId));
@@ -88,6 +142,7 @@
 			const linked = await linkPublishRepo(classroomId, repo.id);
 			madeReadme = linked.readme_created ? linked.message : null;
 			choosing = null;
+			refreshRecords();
 			await load();
 		} catch (e) {
 			linkProblem = problemOf(e, PROVISIONAL.linkFailed);
@@ -135,6 +190,7 @@
 			return problemOf(e, { title: '연결을 끊지 못했습니다.', hint: '잠시 뒤 다시 눌러 주세요.' });
 		}
 		madeReadme = null;
+		refreshRecords();
 		await load();
 		return null;
 	}
@@ -277,6 +333,34 @@
 			</div>
 		{/if}
 
+		<!-- 내리기 진행과 결과: 한 곳에서 한 번 낭독된다 -->
+		{#if unpublishProblem}
+			<ErrorNotice title={unpublishProblem.title} hint={unpublishProblem.hint} />
+		{/if}
+		<div role="status" class="flex flex-col gap-3 empty:hidden">
+			{#if job?.phase === 'running'}
+				<div class="alert alert-info">
+					<Icon name="refresh" />
+					<div class="alert-description">{PROVISIONAL.unpublishing}</div>
+				</div>
+			{:else if job?.phase === 'checking'}
+				<div class="alert alert-warning">
+					<Icon name="clock" />
+					<div class="alert-description">{PREPARE.checking}</div>
+				</div>
+			{:else if job?.phase === 'done'}
+				<div class="alert alert-success">
+					<Icon name="check" />
+					<div class="alert-description">{PROVISIONAL.unpublished}</div>
+				</div>
+			{:else if job?.phase === 'failed'}
+				<div class="alert alert-destructive">
+					<Icon name="warning-circle" />
+					<div class="alert-description">{job.message}</div>
+				</div>
+			{/if}
+		</div>
+
 		<!-- 회차 행: 공개 상태, 공개 버튼, 슬라이드 PDF -->
 		<div class="flex flex-col">
 			<h3 class="pb-2 text-sm font-semibold">{SPEC.sessions}</h3>
@@ -290,13 +374,36 @@
 						{configured}
 						{archived}
 						{onPublish}
+						onRepublish={(id) => onPublish(id, true)}
+						onUnpublish={(id) => {
+							unpublishProblem = null;
+							job = null;
+							confirmingUnpublish = id;
+						}}
+						busy={confirmingUnpublish !== null || (job !== null && (job.phase === 'running' || job.phase === 'checking'))}
 						onNeedConnect={() => (needConnect = true)}
 					/>
 				{/each}
 			</ul>
 		</div>
+
+		{#if data?.configured}
+			<PublishRecords {classroomId} version={recordsVersion} />
+		{/if}
 	</div>
 </section>
+
+{#if confirmingUnpublish !== null}
+	{@const target = confirmingUnpublish}
+	<UnpublishFlow
+		{classroomId}
+		sessionId={target}
+		sessionTitle={sessions.find((x) => x.id === target)?.title ?? ''}
+		onStarted={(attemptId) => startedUnpublish(target, attemptId)}
+		onClose={() => (confirmingUnpublish = null)}
+		onProblem={(p) => (unpublishProblem = p)}
+	/>
+{/if}
 
 {#if confirming}
 	{@const text = CONFIRM[confirming]}

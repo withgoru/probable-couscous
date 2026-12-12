@@ -7,7 +7,11 @@ const api = vi.hoisted(() => ({
 	fetchPublishRepos: vi.fn(),
 	linkPublishRepo: vi.fn(),
 	disconnectPublishRepo: vi.fn(),
-	fetchPdfInfo: vi.fn(async () => null)
+	fetchPdfInfo: vi.fn(async () => null),
+	fetchUnpublishInfo: vi.fn(),
+	startUnpublish: vi.fn(),
+	fetchPublishAttempt: vi.fn(),
+	fetchPublishRecords: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
 
@@ -61,6 +65,7 @@ beforeEach(() => {
 	for (const fn of Object.values(api)) fn.mockReset();
 	api.fetchPdfInfo.mockResolvedValue(null);
 	api.fetchPublishCard.mockResolvedValue(card());
+	api.fetchPublishRecords.mockResolvedValue([]);
 });
 afterEach(cleanup);
 
@@ -347,5 +352,137 @@ describe('접근성 (AC26)', () => {
 	it('카드는 제목으로 이름 붙은 구역이다', async () => {
 		setup();
 		expect(await screen.findByRole('region', { name: '수업 후 공개' })).toBeTruthy();
+	});
+});
+
+const PUBLISHED_STATE = (id: number) => ({
+	session_id: id,
+	state: 'published' as const,
+	last_published_at: new Date(2026, 11, 3, 16, 42).toISOString(),
+	commit_url: null,
+	folder_url: 'https://github.com/me/notes/tree/' + 'a'.repeat(40) + '/published/c7-s3'
+});
+const INFO = {
+	repo: 'me/notes',
+	repo_url: 'https://github.com/me/notes',
+	folder: 'published/c7-s3',
+	folder_url: null,
+	file_count: 4,
+	last_published_at: null,
+	blocked: null
+};
+const publishedCard = (over: Partial<PublishCard> = {}) =>
+	card({ sessions: [PUBLISHED_STATE(3), PUBLISHED_STATE(4)], ...over });
+
+describe('다시 공개·내리기·공개 기록 (AC20~AC25)', () => {
+	it('종료된 공개 회차: 다시 공개와 내리기, 진행 중 회차: 내리기와 안내(AC20, AC23)', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		setup();
+		expect(await screen.findByRole('button', { name: '다시 공개: 3주차 1회차' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: '내리기: 3주차 1회차' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: '다시 공개: 4주차 1회차' })).toBeNull();
+		expect(screen.getByRole('button', { name: '내리기: 4주차 1회차' })).toBeTruthy();
+		expect(screen.getByText('수업이 끝난 뒤 다시 공개할 수 있습니다.')).toBeTruthy();
+	});
+
+	it('다시 공개를 누르면 그 회차를 다시 공개로 연다(공개 준비 화면 재사용, AC21)', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		const { onPublish } = setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '다시 공개: 3주차 1회차' }));
+		expect(onPublish).toHaveBeenCalledWith(3, true);
+	});
+
+	it('내리기: 확인 문구 → 확인 → 내리는 중… → 내렸습니다. 그 뒤 카드와 기록을 다시 받는다(AC22)', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		api.fetchUnpublishInfo.mockResolvedValue(INFO);
+		api.startUnpublish.mockResolvedValue({ attempt_id: 21 });
+		api.fetchPublishAttempt.mockResolvedValueOnce({ state: 'running' }).mockResolvedValue({ state: 'succeeded', commit_url: null, folder_url: null });
+		setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '내리기: 3주차 1회차' }));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(within(dialog).getByText(/저장소에서 이 회차 폴더를 지우는 새 기록을 남깁니다/)).toBeTruthy();
+		const cardCalls = api.fetchPublishCard.mock.calls.length;
+		const recordCalls = api.fetchPublishRecords.mock.calls.length;
+		await fireEvent.click(within(dialog).getByRole('button', { name: '내리기' }));
+		expect(await screen.findByText('내리는 중…')).toBeTruthy();
+		expect(api.fetchPublishAttempt).toHaveBeenCalledWith(7, 3, 21);
+		expect(await screen.findByText('내렸습니다.', undefined, { timeout: 4000 })).toBeTruthy();
+		await waitFor(() => expect(api.fetchPublishCard.mock.calls.length).toBeGreaterThan(cardCalls));
+		await waitFor(() => expect(api.fetchPublishRecords.mock.calls.length).toBeGreaterThan(recordCalls));
+	}, 10_000);
+
+	it('내리기 도중에는 두 버튼이 꺼진다', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		api.fetchUnpublishInfo.mockResolvedValue(INFO);
+		api.startUnpublish.mockResolvedValue({ attempt_id: 21 });
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'running' });
+		setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '내리기: 3주차 1회차' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '내리기' }));
+		await screen.findByText('내리는 중…');
+		for (const b of screen.getAllByRole('button', { name: /^(다시 공개|내리기)/ })) expect((b as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('내리기가 실패하면 서버 문구를 보이고 버튼이 다시 켜진다', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		api.fetchUnpublishInfo.mockResolvedValue(INFO);
+		api.startUnpublish.mockResolvedValue({ attempt_id: 21 });
+		api.fetchPublishAttempt.mockResolvedValue({ state: 'failed', error_code: 'github', message: 'GitHub가 응답하지 않았습니다.' });
+		setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '내리기: 3주차 1회차' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '내리기' }));
+		expect(await screen.findByText('GitHub가 응답하지 않았습니다.')).toBeTruthy();
+		await waitFor(() => expect((screen.getByRole('button', { name: '내리기: 3주차 1회차' }) as HTMLButtonElement).disabled).toBe(false));
+	});
+
+	it('확인 상자 없이 내릴 수 없는 이유(blocked)는 카드 안에서 알린다', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		api.fetchUnpublishInfo.mockResolvedValue({ ...INFO, blocked: '다른 화면에서 공개하는 중입니다.' });
+		setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '내리기: 3주차 1회차' }));
+		expect(await screen.findByText('다른 화면에서 공개하는 중입니다.')).toBeTruthy();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('카드가 사라지면 시도 묻기를 멈춘다(타이머 정리)', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			api.fetchPublishCard.mockResolvedValue(publishedCard());
+			api.fetchUnpublishInfo.mockResolvedValue(INFO);
+			api.startUnpublish.mockResolvedValue({ attempt_id: 21 });
+			api.fetchPublishAttempt.mockResolvedValue({ state: 'running' });
+			setup();
+			await fireEvent.click(await screen.findByRole('button', { name: '내리기: 3주차 1회차' }));
+			await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '내리기' }));
+			await screen.findByText('내리는 중…');
+			cleanup();
+			const calls = api.fetchPublishAttempt.mock.calls.length;
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(api.fetchPublishAttempt.mock.calls.length).toBe(calls);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('공개 기록이 카드에 있다', async () => {
+		setup();
+		expect(await screen.findByRole('heading', { name: '공개 기록' })).toBeTruthy();
+		expect(api.fetchPublishRecords).toHaveBeenCalledWith(7);
+	});
+
+	it('보관된 강좌: 공개 기록과 공개됨 표시는 보이고 다시 공개·내리기·공개 버튼은 없다(AC5)', async () => {
+		api.fetchPublishCard.mockResolvedValue(publishedCard());
+		setup({ archived: true });
+		expect(await screen.findByRole('heading', { name: '공개 기록' })).toBeTruthy();
+		await screen.findAllByText(/공개됨 · 2026-12-03/);
+		expect(screen.queryByRole('button', { name: /^(다시 공개|내리기|공개)/ })).toBeNull();
+		expect(screen.getByText('보관된 강좌에서는 공개할 수 없습니다. 다시 열면 이어서 쓸 수 있습니다.')).toBeTruthy();
+	});
+
+	it('설정이 없는 서버에서는 공개 기록을 부르지 않는다', async () => {
+		api.fetchPublishCard.mockResolvedValue(card({ configured: false, message: '공개 기능이 설정되지 않았습니다. 서버 설정을 확인해 주세요.', connection: null }));
+		setup();
+		await screen.findByText('공개 기능이 설정되지 않았습니다. 서버 설정을 확인해 주세요.');
+		expect(screen.queryByRole('heading', { name: '공개 기록' })).toBeNull();
 	});
 });

@@ -6,11 +6,14 @@ import {
 	fetchPublishAttempt,
 	fetchPublishCard,
 	fetchPublishPreview,
+	fetchPublishRecords,
 	fetchPublishRepos,
+	fetchUnpublishInfo,
 	linkPublishRepo,
 	publishInstallUrl,
 	removePdf,
 	startPublish,
+	startUnpublish,
 	uploadPdf
 } from './api';
 
@@ -185,5 +188,49 @@ describe('공개 준비 화면(T014·T015 서버)', () => {
 	it('fetchPublishAttempt: 없는 시도(404)는 서버 문구를 올린다', async () => {
 		const err = await fetchPublishAttempt(7, 3, 99, () => json(404, { detail: '공개 시도를 찾을 수 없습니다.' })).catch((e) => e);
 		expect([err.status, err.message]).toEqual([404, '공개 시도를 찾을 수 없습니다.']);
+	});
+});
+
+describe('내리기와 공개 기록(T017·T018 서버)', () => {
+	it('fetchUnpublishInfo: 확인 문구에 쓸 값을 GET으로 받는다', async () => {
+		const body = {
+			repo: 'me/notes',
+			repo_url: 'https://github.com/me/notes',
+			folder: 'published/c7-s3-week3',
+			folder_url: null,
+			file_count: 4,
+			last_published_at: '2026-12-03T07:42:00+00:00',
+			blocked: null
+		};
+		const fetch = vi.fn(() => json(200, body));
+		expect(await fetchUnpublishInfo(7, 3, fetch)).toEqual(body);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/sessions/3/unpublish');
+	});
+
+	it('fetchUnpublishInfo: 공개 안 함이면(409) 서버 문구와 코드를 올린다', async () => {
+		const err = await fetchUnpublishInfo(7, 3, () =>
+			json(409, { detail: { code: 'not_published', message: '공개된 회차가 아닙니다.' } })
+		).catch((e) => e);
+		expect([err.status, err.message, err.data?.code]).toEqual([409, '공개된 회차가 아닙니다.', 'not_published']);
+	});
+
+	it('startUnpublish: confirmed를 POST하고 시도 번호를 받는다', async () => {
+		const fetch = vi.fn(() => json(202, { attempt_id: 21 }));
+		expect(await startUnpublish(7, 3, fetch)).toEqual({ attempt_id: 21 });
+		const [url, init] = call(fetch);
+		expect(url).toBe('/api/classrooms/7/sessions/3/unpublish');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(init.body as string)).toEqual({ confirmed: true });
+	});
+
+	it('fetchPublishRecords: records 배열을 그대로 돌려준다', async () => {
+		const fetch = vi.fn(() => json(200, { records: [{ kind: 'publish' }] }));
+		expect(await fetchPublishRecords(7, fetch)).toEqual([{ kind: 'publish' }]);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/publish/records');
+	});
+
+	it('fetchPublishRecords: 권한이 없으면 서버 문구를 올린다', async () => {
+		const err = await fetchPublishRecords(7, () => json(403, { detail: '이 강좌에 대한 권한이 없습니다.' })).catch((e) => e);
+		expect([err.status, err.message]).toEqual([403, '이 강좌에 대한 권한이 없습니다.']);
 	});
 });
