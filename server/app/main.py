@@ -36,6 +36,7 @@ from app.publish_github import API_URL, GitHubClient
 from app.publish_oauth import WEB_URL, AppOAuth
 from app.publish_pdf import PdfStore
 from app.publish_pdf import router as publish_pdf_router
+from app.publish_preview import router as publish_preview_router
 from app.purge import PurgeJob
 from app.quiz_notify import QuizTallyNotifier
 from app.quizzes import router as quizzes_router
@@ -190,6 +191,7 @@ def create_app(
     app.include_router(deck_files_router)
     app.include_router(publish_pdf_router)
     app.include_router(publish_connect_router)
+    app.include_router(publish_preview_router)
     app.include_router(ws_admin_router)
 
     @app.get("/api/health")

@@ -277,16 +277,20 @@ def disconnect_repository(request: Request, granted: RunGuard, db: Db):
     return Response(status_code=204)
 
 
-def _connection(github: GitHubClient | None, link: sqlite3.Row) -> dict:
-    """연결 상태와 공개 여부는 볼 때마다 읽고 저장하지 않는다. 이름이 바뀌었으면 지금 이름을 보인다."""
-    name, status, visibility, message = link["repo_name"], "unknown", "unknown", None
+def open_connection(github: GitHubClient | None, link: sqlite3.Row) -> tuple[dict, Repo | None]:
+    """연결 상태와 공개 여부는 볼 때마다 읽고 저장하지 않는다. 이름이 바뀌었으면 지금 이름을 보인다. 열었으면 저장소도 돌려준다."""
+    name, status, visibility, message, repo = link["repo_name"], "unknown", "unknown", None, None
     if github is not None:
         try:
             repo = github.open(link["installation_id"], link["repo_id"])
             name, status, visibility = repo.full_name, "connected", _visibility(repo.private)
         except PublishError as err:
             status, message = ("unreachable", UNREACHABLE) if err.code == "no_access" else ("unknown", UNKNOWN)
-    return {"repo": name, "status": status, "visibility": visibility, "message": message}
+    return {"repo": name, "status": status, "visibility": visibility, "message": message}, repo
+
+
+def _connection(github: GitHubClient | None, link: sqlite3.Row) -> dict:
+    return open_connection(github, link)[0]
 
 
 SHA = re.compile(r"[0-9a-f]{40}")
