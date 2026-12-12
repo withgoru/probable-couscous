@@ -561,6 +561,20 @@ describe('진행·결과·실패 (AC16, AC17, T024)', () => {
 		await waitFor(() => expect(status().textContent).toContain('공개했습니다.'));
 	});
 
+	it('조회가 아무것도 돌려주지 않아도(undefined) 오류 없이 진행 문구를 지키고 다시 묻는다', async () => {
+		const errors: unknown[] = [];
+		const onRej = (e: unknown) => errors.push(e);
+		process.on('unhandledRejection', onRej);
+		api.fetchPublishAttempt.mockResolvedValue(undefined);
+		await start();
+		await tick(); await tick();
+		await Promise.resolve();
+		process.off('unhandledRejection', onRej);
+		expect(errors).toEqual([]);
+		expect(status().textContent).toContain('공개하는 중…');
+		expect(api.fetchPublishAttempt.mock.calls.length).toBeGreaterThanOrEqual(2);
+	});
+
 	it('화면을 닫으면 더 묻지 않는다', async () => {
 		await start();
 		await tick();

@@ -95,12 +95,14 @@
 			problem = { title: gone, warn: false };
 			return;
 		}
-		if (result === null || result.state === 'running' || result.state === 'checking') {
-			if (result) phase = result.state;
+		// 응답이 없거나 모양이 틀려도(undefined 등) 진행 문구를 지키고 다시 묻는다. 타이머에서 부르므로 예외를 밖으로 내지 않는다
+		const state = result?.state;
+		if (state !== 'succeeded' && state !== 'failed') {
+			if (state === 'running' || state === 'checking') phase = state;
 			timer = setTimeout(() => follow(attemptId), 1000);
 			return;
 		}
-		end(result);
+		end(result as PublishAttempt);
 	}
 
 	function end(result: PublishAttempt | null) {

@@ -587,6 +587,7 @@ describe('수업 후 공개 카드 (006 AC1, AC8, T021)', () => {
 		});
 		api.fetchPublishPreview.mockResolvedValue(PREVIEW);
 		api.startPublish.mockResolvedValue({ attempt_id: 5 });
+		api.fetchPublishAttempt.mockReset().mockResolvedValue({ state: 'running' });
 		render(AdminPage, page());
 		await fireEvent.click(await screen.findByRole('button', { name: '공개: 1회차' }));
 		await fireEvent.click(await screen.findByRole('checkbox', { name: /^공개하면 저장소 기록에 남아/ }));
