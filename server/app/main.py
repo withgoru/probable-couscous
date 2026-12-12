@@ -92,7 +92,7 @@ def create_app(
         lambda: connect(settings.database_path), mailer, settings.server_secret, clock, settings.mail_rate_per_sec
     )
     # 보관 6개월 뒤 개인정보 정리(C11). 따로 정하지 않으면 메일 작업과 같이 켜고 끈다(테스트는 둘 다 끈다)
-    purge_job = PurgeJob(lambda: connect(settings.database_path), clock)
+    purge_job = PurgeJob(lambda: connect(settings.database_path), clock, pdf_root=settings.pdf_root)
     run_purge = start_mail_worker if start_purge_job is None else start_purge_job
     # 004 학생 글을 공개 시각에 보내는 작업. 따로 정하지 않으면 메일 작업과 같이 켜고 끈다(테스트는 끄고 직접 부른다).
     # 버스는 그때그때 앱에서 읽는다(테스트가 바꿔 끼운다. app은 아래에서 만들어진다)
