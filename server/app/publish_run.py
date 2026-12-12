@@ -44,6 +44,7 @@ from app.publish_oauth import WEB_URL
 from app.publish_paths import UnsafePath, safe_path
 from app.publish_pdf import PdfChoiceError, resolve_pdf
 from app.publish_preview import (
+    ARCHIVED,
     PUBLISHING,
     check_ready,
     compute_snapshot,
@@ -93,6 +94,8 @@ class Job:
     installation_id: int
     repo_id: int
     files: tuple[File, ...]
+    kind: str = "publish"  # publish | republish | unpublish
+    owned: dict[str, str] | None = None  # 지난번에 이 도구가 올린 {경로: 블롭 번호}. 다시 공개·내리기가 지울 후보(T017)
 
 
 class PublishRunner:
@@ -255,7 +258,9 @@ class PublishRunner:
     def _upload(self, db: sqlite3.Connection, job: Job) -> None:
         try:
             repo = self._github.open(job.installation_id, job.repo_id)
-            done = repo.commit(list(job.files), [], f"publish: {job.folder}", attempt=job.token)
+            done = repo.commit(
+                list(job.files), [], f"{job.kind}: {job.folder}", attempt=job.token, owned=job.owned, folder=job.folder
+            )
         except PublishError as err:
             if err.uncertain:
                 self._orphan(job.attempt_id)
@@ -264,7 +269,7 @@ class PublishRunner:
         except UnsafePath:
             self._write(db, job, "failed", error_kind="unknown")
         else:
-            files = [{"path": path, "sha": sha} for path, sha in done.files]
+            files = [{"path": path, "sha": sha} for path, sha in done.files]  # 내리기는 올린 것이 없어 빈 목록이다
             self._write(db, job, "succeeded", commit_sha=done.sha, files=files)
 
     def _write(
@@ -313,6 +318,28 @@ def _owned(changed: list[tuple[str, str]], folder: str) -> list[dict]:
             except UnsafePath:
                 continue
     return out
+
+
+def owned_files(db: sqlite3.Connection, classroom_id: int, session_id: int, commit_sha: str | None) -> dict[str, str]:
+    """지금 공개됨으로 보이게 한 마지막 성공 시도(공개·다시 공개)가 올린 파일의 {경로: 블롭 번호}."""
+    if commit_sha is None:
+        return {}
+    row = db.execute(
+        "SELECT r.files FROM publish_attempts a JOIN publish_results r "
+        "ON r.attempt_id = a.id AND r.classroom_id = a.classroom_id "
+        "WHERE a.classroom_id = ? AND a.session_id = ? AND r.outcome = 'succeeded' AND r.commit_sha = ? "
+        "AND a.kind IN ('publish', 'republish') ORDER BY a.id DESC LIMIT 1",
+        (classroom_id, session_id, commit_sha),
+    ).fetchone()
+    try:
+        listed = [] if row is None else json.loads(row["files"])
+    except ValueError:
+        listed = []
+    return {
+        f["path"]: f["sha"]
+        for f in listed
+        if isinstance(f, dict) and isinstance(f.get("path"), str) and isinstance(f.get("sha"), str)
+    }
 
 
 # ---- 공개하기
@@ -462,6 +489,7 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
             raise refuse(409, "stale", STALE)
         again = session_states(db, classroom_id, link["id"], checking).get(session_id)
         kind = "republish" if again is not None and again.state == "published" else "publish"
+        owned = owned_files(db, classroom_id, session_id, again.commit_sha) if kind == "republish" else None
         attempt_id = db.execute(
             "INSERT INTO publish_attempts(classroom_id, session_id, kind, link_id, folder, selection, token, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -469,7 +497,100 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
         ).lastrowid
         runner.reserve(attempt_id)
     runner.submit(
-        Job(attempt_id, classroom_id, token, folder, link["installation_id"], link["repo_id"], tuple(files))
+        Job(attempt_id, classroom_id, token, folder, link["installation_id"], link["repo_id"], tuple(files), kind, owned)
+    )
+    return JSONResponse({"attempt_id": attempt_id}, status_code=202)
+
+
+# ---- 내리기(T017, AC22·AC23)
+
+NOT_PUBLISHED = "공개된 회차가 아닙니다."
+UNPUBLISH_NOT_CONFIRMED = "확인 상자를 체크해야 내릴 수 있습니다."
+
+
+class UnpublishBody(BaseModel):
+    confirmed: StrictBool
+
+
+def _published_state(db, classroom_id: int, link, session_id: int, checking):
+    state = session_states(db, classroom_id, None if link is None else link["id"], checking).get(session_id)
+    if state is None or state.state not in ("published", "publishing", "checking"):
+        raise refuse(409, "not_published", NOT_PUBLISHED)
+    if state.state != "published":
+        raise refuse(409, "publishing", PUBLISHING)
+    return state
+
+
+@router.get("/api/classrooms/{classroom_id}/sessions/{session_id}/unpublish")
+def unpublish_info(session_id: int, request: Request, granted: ReadGuard, db: Db):
+    """내리기 확인 상자에 쓸 값: 저장소, 회차 폴더, 지울 파일 수. 지금 내릴 수 없으면 `blocked`에 이유가 있다."""
+    classroom_id = granted.resource.id
+    if request.app.state.publish_github is None:
+        raise HTTPException(status_code=503, detail=PUBLISH_NOT_CONFIGURED)
+    load_session(db, classroom_id, session_id)
+    link = current_link(db, classroom_id)
+    state = session_states(db, classroom_id, None if link is None else link["id"], checking_ids(request)).get(session_id)
+    if link is None or state is None or state.state == "none":
+        raise refuse(409, "not_published", NOT_PUBLISHED)
+    oauth = request.app.state.publish_oauth
+    web = WEB_URL if oauth is None else oauth.web_url
+    ok = state.commit_sha is not None and SHA.fullmatch(state.commit_sha) is not None
+    base = f"{web}/{quote(link['repo_name'], safe='/')}"
+    blocked = None
+    if granted.resource.status == "archived":
+        blocked = ARCHIVED
+    elif state.state != "published":
+        blocked = PUBLISHING
+    owned = owned_files(db, classroom_id, session_id, state.commit_sha)
+    body = {
+        "repo": link["repo_name"],
+        "repo_url": base,
+        "folder": state.folder,
+        "folder_url": f"{base}/tree/{state.commit_sha}/{quote(state.folder, safe='/')}" if ok and state.folder else None,
+        "file_count": len(owned),
+        "last_published_at": state.last_published_at,
+        "blocked": blocked,
+    }
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/classrooms/{classroom_id}/sessions/{session_id}/unpublish", status_code=202)
+def unpublish(session_id: int, body: UnpublishBody, request: Request, granted: RunGuard, db: Db):
+    """이 도구가 올린 파일(마지막 성공 결과의 `files`)만 지우는 커밋 하나를 만든다. 회차가 진행 중으로 돌아가 있어도 된다(AC23)."""
+    classroom_id = granted.resource.id
+    runner = _runner(request)
+    checking = checking_ids(request)
+    github = request.app.state.publish_github
+    load_session(db, classroom_id, session_id)
+    link = current_link(db, classroom_id)
+    _published_state(db, classroom_id, link, session_id, checking)
+    if body.confirmed is not True:
+        raise refuse(422, "not_confirmed", UNPUBLISH_NOT_CONFIRMED)
+    connection, repo = open_connection(github, link)
+    if repo is None:
+        if connection["status"] == "unreachable":
+            raise refuse(409, "unreachable", UNREACHABLE)
+        raise refuse(502, "github", UNKNOWN)
+    token = secrets.token_urlsafe(24)
+    now = request.app.state.clock.now().isoformat()
+    with transaction(db):  # 쓰기 잠금 안에서 다시 확인한다(두 번 눌러도 한 번, AC17)
+        decision = decide(granted.actor, Action.PUBLISH_RUN, load_classroom(classroom_id, db))
+        if not decision:
+            raise _deny(decision)
+        now_link = current_link(db, classroom_id)
+        if now_link is None or now_link["id"] != link["id"]:
+            raise refuse(409, "stale", STALE)
+        state = _published_state(db, classroom_id, now_link, session_id, checking)
+        owned = owned_files(db, classroom_id, session_id, state.commit_sha)
+        selection = json.dumps({"items": [], "pdf": None, "deck": None, "quizzes": []}, separators=(",", ":"))
+        attempt_id = db.execute(
+            "INSERT INTO publish_attempts(classroom_id, session_id, kind, link_id, folder, selection, token, created_at) "
+            "VALUES (?, ?, 'unpublish', ?, ?, ?, ?, ?)",
+            (classroom_id, session_id, link["id"], state.folder, selection, token, now),
+        ).lastrowid
+        runner.reserve(attempt_id)
+    runner.submit(
+        Job(attempt_id, classroom_id, token, state.folder, link["installation_id"], link["repo_id"], (), "unpublish", owned)
     )
     return JSONResponse({"attempt_id": attempt_id}, status_code=202)
 
@@ -478,7 +599,7 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
 def publish_attempt(session_id: int, attempt_id: int, request: Request, granted: ReadGuard, db: Db):
     classroom_id = granted.resource.id
     row = db.execute(
-        "SELECT a.id, a.folder, l.repo_name, r.outcome, r.commit_sha, r.error_kind "
+        "SELECT a.id, a.kind, a.folder, l.repo_name, r.outcome, r.commit_sha, r.error_kind "
         "FROM publish_attempts a JOIN publish_links l ON l.id = a.link_id AND l.classroom_id = a.classroom_id "
         "LEFT JOIN publish_results r ON r.attempt_id = a.id AND r.classroom_id = a.classroom_id "
         "WHERE a.id = ? AND a.classroom_id = ? AND a.session_id = ?",
@@ -498,7 +619,8 @@ def publish_attempt(session_id: int, attempt_id: int, request: Request, granted:
         body = {
             "state": "succeeded",
             "commit_url": f"{base}/commit/{sha}" if ok else None,
-            "folder_url": f"{base}/tree/{sha}/{quote(row['folder'], safe='/')}" if ok else None,
+            # 내린 뒤에는 그 폴더가 없어 올라간 위치로 가는 링크를 주지 않는다
+            "folder_url": f"{base}/tree/{sha}/{quote(row['folder'], safe='/')}" if ok and row["kind"] != "unpublish" else None,
         }
     else:
         code = row["error_kind"]

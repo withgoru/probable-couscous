@@ -323,19 +323,42 @@ class Repo:
             raise self._client._refusal(reply, uncertain=True)
         return _text(reply.body, "commit", "sha", uncertain=True)
 
-    def commit(self, files: list[File], delete_paths: list[str], message: str, *, attempt: str) -> Committed:
-        """파일을 올리고 지우는 커밋 하나. 경로가 안전하지 않으면 아무것도 보내지 않고 `UnsafePath`."""
+    def commit(
+        self,
+        files: list[File],
+        delete_paths: list[str],
+        message: str,
+        *,
+        attempt: str,
+        owned: dict[str, str] | None = None,
+        folder: str | None = None,
+    ) -> Committed:
+        """파일을 올리고 지우는 커밋 하나. 경로가 안전하지 않으면 아무것도 보내지 않고 `UnsafePath`.
+
+        `owned`({경로: 블롭 번호})는 이 도구가 지난번에 올린 파일이다(T017). 커밋을 만들 때마다 그때의 머리에서 `folder`를 읽어,
+        **지금도 있고 올린 그대로(같은 블롭)인 것 가운데 이번에 올리지 않는 것**만 지운다. 교수가 지웠거나 고친 파일은 건드리지 않는다.
+        `published/README.md`는 어떤 경우에도 지우지 않는다. 올리거나 지울 것이 하나도 없으면 커밋을 만들지 않고 머리를 돌려준다.
+        """
         paths = [safe_path(f.path) for f in files]
-        deletes = [safe_path(p) for p in delete_paths]
+        explicit = [safe_path(p) for p in delete_paths]
+        wanted = {safe_path(p): sha for p, sha in (owned or {}).items()}
         shas = self._blobs(files)
-        entries = [{"path": p, "mode": "100644", "type": "blob", "sha": s} for p, s in zip(paths, shas, strict=True)]
-        entries += [{"path": p, "mode": "100644", "type": "blob", "sha": None} for p in deletes]
+        adds = [{"path": p, "mode": "100644", "type": "blob", "sha": s} for p, s in zip(paths, shas, strict=True)]
         text = f"{message}\n\nPublish-Attempt: {attempt}"
         for _ in range(1 + REBUILDS):
             head = self.head()
             if head is None:
                 raise PublishError("unknown")
             base = _text(self._get(f"/git/commits/{head}"), "tree", "sha")
+            gone = list(explicit)
+            if wanted:
+                if folder is None:
+                    raise PublishError("unknown")
+                present = self._folder_blobs(base, safe_path(folder))
+                gone += [p for p, sha in wanted.items() if present.get(p) == sha and p not in paths and p != README_PATH]
+            entries = adds + [{"path": p, "mode": "100644", "type": "blob", "sha": None} for p in gone]
+            if not entries:
+                return Committed(head, ())
             tree = self._post("/git/trees", {"base_tree": base, "tree": entries})
             sha = self._post("/git/commits", {"message": text, "tree": tree, "parents": [head]})
             reply = self._send(
@@ -346,6 +369,28 @@ class Repo:
             if not (reply.status == 422 and "fast forward" in reply.message or reply.status == 409):
                 raise self._client._refusal(reply, uncertain=True)
         raise PublishError("conflict")
+
+    def _tree(self, sha: str, *, recursive: bool = False) -> list[dict]:
+        body = self._get(f"/git/trees/{sha}" + ("?recursive=1" if recursive else ""))
+        entries = body.get("tree")
+        if body.get("truncated") or not isinstance(entries, list):
+            raise PublishError("unknown")  # 다 읽지 못하면 무엇이 있는지 모른다. 지우지 않고 실패로 한다
+        return [e for e in entries if isinstance(e, dict)]
+
+    def _folder_blobs(self, tree_sha: str, folder: str) -> dict[str, str]:
+        """그 트리 안 `folder`(예: `published/1-회차`)에 있는 파일의 {경로: 블롭 번호}. 폴더가 없으면 빈 값."""
+        current = tree_sha
+        for segment in folder.split("/"):
+            match = [e for e in self._tree(current) if e.get("path") == segment and e.get("type") == "tree"]
+            if not match or not isinstance(match[0].get("sha"), str):
+                return {}
+            current = match[0]["sha"]
+        found: dict[str, str] = {}
+        for entry in self._tree(current, recursive=True):
+            name, blob = entry.get("path"), entry.get("sha")
+            if entry.get("type") == "blob" and isinstance(name, str) and isinstance(blob, str):
+                found[f"{folder}/{name}"] = blob
+        return found
 
     def commit_messages(self, *, since: str | None, page: int) -> list[tuple[str, str]]:
         """기본 브랜치의 최근 커밋 한 쪽(100개, 새것부터)의 (커밋 번호, 메시지). 커밋이 없는 저장소면 빈 목록.
