@@ -70,10 +70,12 @@
 	const resumedOk = resumed !== null && untrack(() => sessions.some((s) => s.id === resumed.sessionId));
 	let preparing = $state<number | null>(resumedOk ? resumed.sessionId : null);
 	let resumeAttempt = $state<number | null>(resumedOk ? resumed.attemptId : null);
+	let preparingAgain = $state(false); // 다시 공개로 열었는지
 	const preparingSession = $derived(sessions.find((s) => s.id === preparing) ?? null);
 	let pageTitle = $state<HTMLHeadingElement | undefined>();
 	async function closePrepare() {
 		preparing = null;
+		preparingAgain = false;
 		resumeAttempt = null;
 		await tick();
 		pageTitle?.focus(); // 돌아온 화면의 처음으로 초점을 돌려 낭독기가 어디인지 알린다
@@ -172,6 +174,7 @@
 					sessionTitle={preparingSession.title}
 					onBack={closePrepare}
 					resumeAttemptId={resumeAttempt}
+					republish={preparingAgain}
 				/>
 			{/key}
 		{:else}
@@ -227,7 +230,10 @@
 				{sessions}
 				returned={returnedPublish}
 				onReturnedHandled={clearReturned}
-				onPublish={(id) => (preparing = id)}
+				onPublish={(id, republish) => {
+					preparingAgain = republish === true;
+					preparing = id;
+				}}
 			/>
 		{/key}
 		<!-- 강좌 전체 출석부 CSV(003 AC24). 회차와 상관없이 강좌 설정 옆에 둔다 -->

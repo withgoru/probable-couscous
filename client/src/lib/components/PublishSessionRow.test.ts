@@ -24,10 +24,13 @@ type Props = Partial<{
 	connection: PublishConnection | null;
 	configured: boolean;
 	archived: boolean;
+	busy: boolean;
 }>;
 function setup(props: Props = {}) {
 	const onPublish = vi.fn();
 	const onNeedConnect = vi.fn();
+	const onRepublish = vi.fn();
+	const onUnpublish = vi.fn();
 	render(PublishSessionRow, {
 		classroomId: 7,
 		session: { id: 3, title: '3주차 1회차', status: props.status ?? 'ended' },
@@ -36,10 +39,15 @@ function setup(props: Props = {}) {
 		configured: props.configured ?? true,
 		archived: props.archived ?? false,
 		onPublish,
+		onRepublish,
+		onUnpublish,
+		busy: props.busy ?? false,
 		onNeedConnect
 	});
-	return { onPublish, onNeedConnect };
+	return { onPublish, onNeedConnect, onRepublish, onUnpublish };
 }
+const republishButton = () => screen.queryByRole('button', { name: /^다시 공개/ }) as HTMLButtonElement | null;
+const unpublishButton = () => screen.queryByRole('button', { name: /^내리기/ }) as HTMLButtonElement | null;
 const publishButton = () => screen.queryByRole('button', { name: /^공개$|^공개: / }) as HTMLButtonElement | null;
 
 beforeEach(() => api.fetchPdfInfo.mockClear());
@@ -157,5 +165,93 @@ describe('슬라이드 PDF 줄 (T022 연결)', () => {
 	it('행에 회차 이름이 있다', () => {
 		setup();
 		expect(within(screen.getByRole('listitem')).getByText('3주차 1회차')).toBeTruthy();
+	});
+});
+
+describe('다시 공개와 내리기 (AC20, AC23)', () => {
+	it('공개된 종료 회차: 마지막 공개 날짜, 저장소 링크, 다시 공개, 내리기가 보인다(AC20)', () => {
+		setup({ card: PUBLISHED });
+		expect(screen.getByText('공개됨 · 2026-12-03')).toBeTruthy();
+		expect(screen.getByRole('link', { name: /저장소에서 보기/ }).getAttribute('href')).toBe(PUBLISHED.folder_url);
+		expect(republishButton()).toBeTruthy();
+		expect(unpublishButton()).toBeTruthy();
+		expect(publishButton()).toBeNull();
+	});
+
+	it('버튼의 읽는 이름에 회차 이름이 붙고 보이는 글자로 시작한다', () => {
+		setup({ card: PUBLISHED });
+		expect(republishButton()!.getAttribute('aria-label')).toBe('다시 공개: 3주차 1회차');
+		expect(unpublishButton()!.getAttribute('aria-label')).toBe('내리기: 3주차 1회차');
+	});
+
+	it('다시 공개를 누르면 그 회차로 다시 공개 준비를 요청한다', async () => {
+		const { onRepublish, onPublish } = setup({ card: PUBLISHED });
+		await fireEvent.click(republishButton()!);
+		expect(onRepublish).toHaveBeenCalledWith(3);
+		expect(onPublish).not.toHaveBeenCalled();
+	});
+
+	it('내리기를 누르면 그 회차로 내리기 확인을 요청한다', async () => {
+		const { onUnpublish } = setup({ card: PUBLISHED });
+		await fireEvent.click(unpublishButton()!);
+		expect(onUnpublish).toHaveBeenCalledWith(3);
+	});
+
+	it('진행 중으로 되돌린 회차: 다시 공개 대신 안내 문구, 내리기는 쓸 수 있다(AC23)', async () => {
+		const { onUnpublish } = setup({ card: PUBLISHED, status: 'live' });
+		expect(republishButton()).toBeNull();
+		expect(screen.getByText('수업이 끝난 뒤 다시 공개할 수 있습니다.')).toBeTruthy();
+		expect(screen.getByText('공개됨 · 2026-12-03')).toBeTruthy(); // 공개됨 표시는 그대로
+		expect(unpublishButton()!.disabled).toBe(false);
+		await fireEvent.click(unpublishButton()!);
+		expect(onUnpublish).toHaveBeenCalledWith(3);
+	});
+
+	it('예정 회차도 공개됨이면 같은 안내와 내리기', () => {
+		setup({ card: PUBLISHED, status: 'scheduled' });
+		expect(republishButton()).toBeNull();
+		expect(screen.getByText('수업이 끝난 뒤 다시 공개할 수 있습니다.')).toBeTruthy();
+		expect(unpublishButton()).toBeTruthy();
+	});
+
+	it('공개 안 함인 회차에는 다시 공개·내리기가 없다', () => {
+		setup();
+		expect(republishButton()).toBeNull();
+		expect(unpublishButton()).toBeNull();
+	});
+
+	it('공개 중·확인 중에는 다시 공개·내리기가 없다', () => {
+		for (const state of ['publishing', 'checking'] as const) {
+			setup({ card: { ...PUBLISHED, state } });
+			expect(republishButton()).toBeNull();
+			expect(unpublishButton()).toBeNull();
+			cleanup();
+		}
+	});
+
+	it('보관된 강좌에서는 공개됨 표시만 보이고 버튼이 없다(AC5)', () => {
+		setup({ card: PUBLISHED, archived: true });
+		expect(screen.getByText('공개됨 · 2026-12-03')).toBeTruthy();
+		expect(republishButton()).toBeNull();
+		expect(unpublishButton()).toBeNull();
+		expect(screen.queryByText('수업이 끝난 뒤 다시 공개할 수 있습니다.')).toBeNull();
+	});
+
+	it('내리는 중(busy)에는 두 버튼이 꺼진다', () => {
+		setup({ card: PUBLISHED, busy: true });
+		expect(republishButton()!.disabled).toBe(true);
+		expect(unpublishButton()!.disabled).toBe(true);
+	});
+
+	it('저장소에 접근할 수 없거나 설정이 없으면 두 버튼이 꺼진다(AC4)', () => {
+		setup({ card: PUBLISHED, connection: { ...CONNECTED, status: 'unreachable' } });
+		expect(republishButton()!.disabled).toBe(true);
+		expect(unpublishButton()!.disabled).toBe(true);
+	});
+
+	it('내리기 버튼은 위험색 테두리다(색만으로 말하지 않고 글자도 있다)', () => {
+		setup({ card: PUBLISHED });
+		expect(unpublishButton()!.className).toContain('border-destructive');
+		expect(unpublishButton()!.textContent?.trim()).toBe('내리기');
 	});
 });

@@ -38,6 +38,7 @@ async function fakeGitHub(page: Page, fake: Fake, repos: { id: number; name: str
 			}
 		});
 	});
+	await page.route(/\/publish\/records$/, (route) => route.fulfill({ json: { records: [] } }));
 	await page.route(/\/publish\/repos$/, (route) => route.fulfill({ json: { repos, settings_url: 'https://github.com/settings/installations/1' } }));
 	await page.route(/\/publish\/link$/, async (route) => {
 		const method = route.request().method();

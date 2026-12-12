@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { AlertDialog } from 'bits-ui';
+	import type { Snippet } from 'svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 
 	// 되돌리기 어려운 동작의 확인 창. 열리면 포커스는 '취소'에 둔다(Enter를 잘못 눌러도 실행되지 않게).
@@ -13,7 +14,8 @@
 		onConfirm,
 		onDone,
 		onCancel,
-		tone = 'destructive'
+		tone = 'destructive',
+		children
 	}: {
 		title: string;
 		description: string;
@@ -24,6 +26,8 @@
 		onCancel: () => void;
 		/** 확인 버튼 모양. 지우기처럼 되돌릴 수 없는 일은 destructive, 그 밖의 확인은 default. */
 		tone?: 'destructive' | 'default';
+		/** 설명 아래에 더할 내용(확인 전에 보여 줄 값). */
+		children?: Snippet;
 	} = $props();
 
 	let pending = $state(false);
@@ -67,6 +71,7 @@
 				<AlertDialog.Title class="text-lg font-semibold">{title}</AlertDialog.Title>
 				<AlertDialog.Description class="text-sm text-muted-foreground">{description}</AlertDialog.Description>
 			</div>
+			{@render children?.()}
 			{#if problem}<ErrorNotice title={problem.title} hint={problem.hint} />{/if}
 			<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 				<AlertDialog.Cancel bind:ref={cancelButton} class="btn btn-outline" disabled={pending}>취소</AlertDialog.Cancel>

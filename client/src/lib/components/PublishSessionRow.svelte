@@ -3,6 +3,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import SessionPdfLine from '#lib/components/SessionPdfLine.svelte';
 	import { publishDate } from '#lib/publishFormat.js';
+	import { UNPUBLISH } from '#lib/publishText.js';
 
 	// 수업 후 공개 카드의 회차 한 줄(006 AC8): 공개 상태, 공개 버튼, 슬라이드 PDF 줄.
 	// card가 null이면 공개 상태를 아직 모르는 것이다(불러오는 중이거나 실패). 그때도 PDF는 다룰 수 있다
@@ -14,6 +15,9 @@
 		configured,
 		archived,
 		onPublish,
+		onRepublish = () => {},
+		onUnpublish = () => {},
+		busy = false,
 		onNeedConnect
 	}: {
 		classroomId: number;
@@ -23,6 +27,10 @@
 		configured: boolean;
 		archived: boolean;
 		onPublish: (sessionId: number) => void;
+		onRepublish?: (sessionId: number) => void;
+		onUnpublish?: (sessionId: number) => void;
+		/** 이 강좌의 회차 하나를 내리는 중이면 다시 공개·내리기를 막는다. */
+		busy?: boolean;
 		onNeedConnect: () => void;
 	} = $props();
 
@@ -31,6 +39,7 @@
 	const link = $derived(card?.folder_url ?? card?.commit_url ?? null);
 	const canPublish = $derived(!archived && ended && state === 'none');
 	// 접근 불가(AC4)와 설정 없음은 누를 수 없다. GitHub를 확인하지 못한 때(unknown)는 준비 화면이 이유를 알린다
+	const canAct = $derived(!archived && state === 'published');
 	const disabled = $derived(!configured || connection?.status === 'unreachable');
 	const hint = $derived(
 		archived || ended
@@ -38,7 +47,7 @@
 			: state === 'none'
 				? '수업이 끝난 뒤 공개할 수 있습니다.'
 				: state === 'published'
-					? '수업이 끝난 뒤 다시 공개할 수 있습니다.'
+					? UNPUBLISH.hintAgain
 					: ''
 	);
 
@@ -70,6 +79,26 @@
 		{#if canPublish}
 			<div class="ml-auto flex flex-wrap gap-2">
 				<button type="button" class="btn btn-default" {disabled} aria-label={`공개: ${session.title}`} onclick={publish}>공개</button>
+			</div>
+		{/if}
+		{#if canAct}
+			<div class="ml-auto flex flex-wrap gap-2">
+				{#if ended}
+					<button
+						type="button"
+						class="btn btn-outline"
+						disabled={disabled || busy}
+						aria-label={`${UNPUBLISH.republishButton}: ${session.title}`}
+						onclick={() => onRepublish(session.id)}>{UNPUBLISH.republishButton}</button
+					>
+				{/if}
+				<button
+					type="button"
+					class="btn btn-outline border-destructive text-destructive-strong hover:bg-destructive/10 hover:text-destructive-strong"
+					disabled={disabled || busy}
+					aria-label={`${UNPUBLISH.button}: ${session.title}`}
+					onclick={() => onUnpublish(session.id)}>{UNPUBLISH.button}</button
+				>
 			</div>
 		{/if}
 	</div>

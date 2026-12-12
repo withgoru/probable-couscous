@@ -1201,3 +1201,51 @@ export function fetchPublishAttempt(
 ): Promise<PublishAttempt> {
 	return getJson<PublishAttempt>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/attempts/${attemptId}`);
 }
+
+// ---- 수업 후 공개: 내리기와 공개 기록(006 T017·T018) ----
+
+/** 내리기 확인 상자에 쓸 값. 지금 내릴 수 없으면 `blocked`에 이유가 있다. `file_count`는 지울 파일의 최대 수다. */
+export type UnpublishInfo = {
+	repo: string;
+	repo_url: string;
+	folder: string | null;
+	folder_url: string | null;
+	file_count: number;
+	last_published_at: string | null;
+	blocked: string | null;
+};
+
+export function fetchUnpublishInfo(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<UnpublishInfo> {
+	return getJson<UnpublishInfo>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/unpublish`);
+}
+
+/** 내리기(AC22). 확인 창에서 확인한 뒤에만 부른다. 시도를 만들고 번호를 돌려준다(202). 상태는 `fetchPublishAttempt`로 묻는다. */
+export function startUnpublish(
+	classroomId: number,
+	sessionId: number,
+	fetchFn: FetchFn = fetch
+): Promise<{ attempt_id: number }> {
+	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/unpublish`, 'POST', { confirmed: true });
+}
+
+export type PublishRecordKind = 'connect' | 'disconnect' | 'change' | 'publish' | 'republish' | 'unpublish';
+/** 공개 기록 한 줄(AC24). 학생 정보는 없다(C7). 서버가 시각 내림차순(최신이 위)으로 준다. */
+export type PublishRecord = {
+	kind: PublishRecordKind | (string & {});
+	at: string;
+	session_id: number | null;
+	session_title: string | null;
+	repo: string;
+	repo_url: string;
+	previous_repo: string | null;
+	/** 올린 파일 수. 결과 없는 시도와 연결 줄은 null. */
+	file_count: number | null;
+	/** 올린 항목의 번호들. 연결 줄은 null. */
+	selection: PublishSelection | null;
+	commit_url: string | null;
+	result: { state: 'succeeded' | 'failed' | 'running'; error_code: string | null; message: string | null };
+};
+
+export async function fetchPublishRecords(classroomId: number, fetchFn: FetchFn = fetch): Promise<PublishRecord[]> {
+	return (await getJson<{ records: PublishRecord[] }>(fetchFn, `/api/classrooms/${classroomId}/publish/records`)).records;
+}

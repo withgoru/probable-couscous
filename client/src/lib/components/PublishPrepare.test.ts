@@ -631,3 +631,76 @@ describe('진행·결과·실패 (AC16, AC17, T024)', () => {
 		await waitFor(() => expect(status().textContent).toContain(FAILED));
 	});
 });
+
+describe('다시 공개 (AC21)', () => {
+	const again = () =>
+		makePreview({
+			state: 'published',
+			republish: true,
+			last_published_at: '2026-12-03T07:42:00+00:00',
+			items: {
+				empty_message: null,
+				candidates: [
+					cand(1, { text: '실습 프롬프트: fetch로 불러오기', url: null }, { checked: true, bytes: 1024 }),
+					cand(3, { text: '새로 보낸 링크 안내', url: null }, { is_new: true, bytes: 256 })
+				]
+			}
+		});
+	const againHeading = () => screen.getByRole('heading', { name: '다시 공개 · 3주차 1회차' });
+
+	it('제목이 "다시 공개 · {회차}"이고 같은 화면(네 구역, 올라갈 내용)이다', async () => {
+		setup(again());
+		await screen.findByRole('heading', { level: 3, name: '올라갈 내용' });
+		expect(againHeading()).toBeTruthy();
+		for (const name of ['보낸 항목', '슬라이드 PDF', '슬라이드 묶음', '퀴즈 결과']) {
+			expect(screen.getByRole('heading', { level: 3, name })).toBeTruthy();
+		}
+	});
+
+	it('이전에 올린 선택은 체크되어 있고 새로 생긴 항목은 "새 항목" 배지와 함께 해제되어 있다', async () => {
+		setup(again());
+		await screen.findByRole('heading', { level: 3, name: '올라갈 내용' });
+		expect(box(/실습 프롬프트/).checked).toBe(true);
+		expect(box(/새로 보낸 링크 안내/).checked).toBe(false);
+		const row = box(/새로 보낸 링크 안내/).closest('li') as HTMLElement;
+		const badge = within(row).getByText('새 항목');
+		expect(badge.className).toContain('badge-info');
+		expect(within(screen.getByText(/^실습 프롬프트/).closest('li') as HTMLElement).queryByText('새 항목')).toBeNull();
+	});
+
+	it('확인 문구에 "이전 내용은 저장소 기록에 남습니다."가 더해진다', async () => {
+		setup(again());
+		await screen.findByRole('heading', { level: 3, name: '올라갈 내용' });
+		expect(
+			screen.getByRole('checkbox', {
+				name: '공개하면 저장소 기록에 남아 지우거나 되돌리기 어렵습니다. 이전 내용은 저장소 기록에 남습니다. 학생이 만든 채팅과 응답은 포함되지 않습니다.'
+			})
+		).toBeTruthy();
+	});
+
+	it('처음 공개에는 새 항목 배지도 추가 문구도 없다', async () => {
+		setup();
+		await ready();
+		expect(screen.queryByText('새 항목')).toBeNull();
+		expect(ack().closest('label')!.textContent).not.toContain('이전 내용은');
+	});
+
+	it('republish prop이 있으면 미리보기를 받기 전에도 제목이 "다시 공개"다(제목이 바뀌며 낭독되지 않게)', () => {
+		api.fetchPublishPreview.mockReturnValue(new Promise(() => {}));
+		render(PublishPrepare, { classroomId: 7, sessionId: 3, sessionTitle: '3주차 1회차', onBack: vi.fn(), republish: true });
+		expect(againHeading()).toBeTruthy();
+	});
+
+	it('다시 공개를 보내면 같은 공개하기 요청이 간다(선택과 snapshot)', async () => {
+		api.startPublish.mockResolvedValue({ attempt_id: 31 });
+		setup(again());
+		await screen.findByRole('heading', { level: 3, name: '올라갈 내용' });
+		await fireEvent.click(ack());
+		await fireEvent.click(publishBtn());
+		await waitFor(() => expect(api.startPublish).toHaveBeenCalled());
+		const input = api.startPublish.mock.calls[0][2];
+		expect(input.selection.items).toEqual([1]);
+		expect(input.snapshot).toBe('snap-1');
+		expect(input.confirmed).toBe(true);
+	});
+});
