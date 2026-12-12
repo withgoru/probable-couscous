@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
 	fetchPublishCard: vi.fn(),
 	fetchPublishPreview: vi.fn(),
 	startPublish: vi.fn(),
+	fetchPublishAttempt: vi.fn(),
 	fetchPublishRepos: vi.fn(),
 	linkPublishRepo: vi.fn(),
 	fetchPdfInfo: vi.fn(async () => null)
@@ -42,6 +43,7 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchPublishCard: api.fetchPublishCard,
 	fetchPublishPreview: api.fetchPublishPreview,
 	startPublish: api.startPublish,
+	fetchPublishAttempt: api.fetchPublishAttempt,
 	fetchPublishRepos: api.fetchPublishRepos,
 	linkPublishRepo: api.linkPublishRepo,
 	fetchPdfInfo: api.fetchPdfInfo
@@ -578,19 +580,40 @@ describe('수업 후 공개 카드 (006 AC1, AC8, T021)', () => {
 		expect(screen.queryByRole('heading', { name: '공개 준비 · 1회차' })).toBeNull();
 	});
 
-	it('공개하기를 누르면 시도를 만들고 화면에 머문다(진행 표시는 T024)', async () => {
+	it('공개하기를 누르면 시도를 만들고 화면에 머문다', async () => {
 		api.fetchPublishCard.mockResolvedValue({
 			...CARD,
 			connection: { repo: 'me/notes', status: 'connected', visibility: 'public', message: null }
 		});
 		api.fetchPublishPreview.mockResolvedValue(PREVIEW);
 		api.startPublish.mockResolvedValue({ attempt_id: 5 });
+		api.fetchPublishAttempt.mockReset().mockResolvedValue({ state: 'running' });
 		render(AdminPage, page());
 		await fireEvent.click(await screen.findByRole('button', { name: '공개: 1회차' }));
 		await fireEvent.click(await screen.findByRole('checkbox', { name: /^공개하면 저장소 기록에 남아/ }));
 		await fireEvent.click(screen.getByRole('button', { name: '공개하기' }));
 		await waitFor(() => expect(api.startPublish).toHaveBeenCalledTimes(1));
 		expect(await screen.findByText('공개하는 중…')).toBeTruthy();
+	});
+
+	it('새로고침했을 때 이 탭에서 진행 중이던 시도가 있으면 준비 화면을 열어 이어서 "공개하는 중…"을 보인다(T024)', async () => {
+		sessionStorage.setItem('publish-attempt:7:1', '5');
+		api.fetchPublishAttempt.mockReset().mockResolvedValue({ state: 'running' });
+		api.fetchPublishPreview.mockReset();
+		render(AdminPage, page());
+		expect(await screen.findByRole('heading', { name: '공개 준비 · 1회차' })).toBeTruthy();
+		expect(await screen.findByText('공개하는 중…')).toBeTruthy();
+		expect(api.fetchPublishAttempt).toHaveBeenCalledWith(7, 1, 5);
+		expect(api.fetchPublishPreview).not.toHaveBeenCalled();
+		sessionStorage.clear();
+	});
+
+	it('다른 강좌의 시도 기록은 이어 보지 않는다', async () => {
+		sessionStorage.setItem('publish-attempt:8:1', '5');
+		render(AdminPage, page());
+		await screen.findByRole('region', { name: '수업 후 공개' });
+		expect(screen.queryByRole('heading', { name: '공개 준비 · 1회차' })).toBeNull();
+		sessionStorage.clear();
 	});
 
 	it('보관된 강좌는 카드에 안내만 있다(AC5)', async () => {

@@ -3,6 +3,7 @@ import {
 	ApiError,
 	disconnectPublishRepo,
 	fetchPdfInfo,
+	fetchPublishAttempt,
 	fetchPublishCard,
 	fetchPublishPreview,
 	fetchPublishRepos,
@@ -172,5 +173,17 @@ describe('공개 준비 화면(T014·T015 서버)', () => {
 			() => json(409, { detail: { code: 'stale', message: '내용이 바뀌었습니다. 목록을 다시 확인해 주세요.' } })
 		).catch((e) => e);
 		expect([err.status, err.message, err.data?.code]).toEqual([409, '내용이 바뀌었습니다. 목록을 다시 확인해 주세요.', 'stale']);
+	});
+
+	it('fetchPublishAttempt: 시도 상태를 GET으로 묻는다', async () => {
+		const body = { state: 'succeeded', commit_url: 'https://github.com/me/notes/commit/a', folder_url: 'https://github.com/me/notes/tree/a/published/w' };
+		const fetch = vi.fn(() => json(200, body));
+		expect(await fetchPublishAttempt(7, 3, 11, fetch)).toEqual(body);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/sessions/3/publish/attempts/11');
+	});
+
+	it('fetchPublishAttempt: 없는 시도(404)는 서버 문구를 올린다', async () => {
+		const err = await fetchPublishAttempt(7, 3, 99, () => json(404, { detail: '공개 시도를 찾을 수 없습니다.' })).catch((e) => e);
+		expect([err.status, err.message]).toEqual([404, '공개 시도를 찾을 수 없습니다.']);
 	});
 });

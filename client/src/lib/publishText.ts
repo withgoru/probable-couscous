@@ -40,6 +40,9 @@ export const PREPARE = {
 	warning: '학생 개인 정보로 보이는 내용이 있습니다.',
 	pagesOff: '저장소에서 GitHub Pages를 켜야 묶음이 열립니다.',
 	running: '공개하는 중…',
+	checking: '공개 결과를 확인하는 중…',
+	done: '공개했습니다.',
+	viewRepo: '저장소에서 보기',
 	sections: { items: '보낸 항목', pdf: '슬라이드 PDF', deck: '슬라이드 묶음', quizzes: '퀴즈 결과' }
 } as const;
 
