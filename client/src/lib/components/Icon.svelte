@@ -6,7 +6,9 @@
 	import copy from 'iconoir/icons/regular/copy.svg?raw';
 	import download from 'iconoir/icons/regular/download.svg?raw';
 	import eyeClosed from 'iconoir/icons/regular/eye-closed.svg?raw';
+	import eye from 'iconoir/icons/regular/eye.svg?raw';
 	import github from 'iconoir/icons/regular/github.svg?raw';
+	import gitBranch from 'iconoir/icons/regular/git-branch.svg?raw';
 	import group from 'iconoir/icons/regular/group.svg?raw';
 	import helpCircle from 'iconoir/icons/regular/help-circle.svg?raw';
 	import infoCircle from 'iconoir/icons/regular/info-circle.svg?raw';
@@ -36,7 +38,9 @@
 		copy,
 		download,
 		'eye-closed': eyeClosed,
+		eye,
 		github,
+		'git-branch': gitBranch,
 		group,
 		'help-circle': helpCircle,
 		'info-circle': infoCircle,

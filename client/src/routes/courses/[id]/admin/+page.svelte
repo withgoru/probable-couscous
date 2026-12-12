@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidate } from '$app/navigation';
+	import { invalidate, replaceState } from '$app/navigation';
 	import { connectAdmin, type AdminEvent, type LiveStatus } from '#lib/adminLive.js';
 	import {
 		fetchJoinRequests,
@@ -25,6 +25,7 @@
 	import LookupHistory from '#lib/components/LookupHistory.svelte';
 	import SessionPicker from '#lib/components/SessionPicker.svelte';
 	import QuizCard from '#lib/components/QuizCard.svelte';
+	import PublishCard from '#lib/components/PublishCard.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -56,6 +57,11 @@
 	);
 	const selected = $derived(sessions.find((s) => s.id === selectedId) ?? null);
 	const reloadSessions = () => invalidate('app:sessions');
+	// GitHub에서 돌아오면 주소에 `?publish=`가 붙는다(006 AC2). 카드가 한 번 처리한 뒤 주소에서 지운다
+	const returnedPublish = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('publish');
+	function clearReturned() {
+		if (returnedPublish !== null) replaceState(location.pathname, {});
+	}
 	let lookupsVersion = $state(0); // 작성자 확인을 시도할 때마다 올려 조회 기록을 다시 받게 한다
 
 	async function loadRequests(id: number) {
@@ -183,6 +189,16 @@
 				<AttendanceSettings classroomId={data.classroom.id} minutes={data.classroom.attendance_minutes} archived={data.classroom.status === 'archived'} />
 				<ChatStartModeSettings classroomId={data.classroom.id} readOnly={data.classroom.chat_start_read_only} archived={data.classroom.status === 'archived'} />
 			</div>
+		{/key}
+		<!-- 수업 후 공개(006). 연결은 강좌 단위라 회차와 상관없이 강좌 설정 아래에 두고, 회차 행에서 공개 상태와 슬라이드 PDF를 다룬다 -->
+		{#key data.classroom.id}
+			<PublishCard
+				classroomId={data.classroom.id}
+				archived={data.classroom.status === 'archived'}
+				{sessions}
+				returned={returnedPublish}
+				onReturnedHandled={clearReturned}
+			/>
 		{/key}
 		<!-- 강좌 전체 출석부 CSV(003 AC24). 회차와 상관없이 강좌 설정 옆에 둔다 -->
 		<AttendanceDownload classroomId={data.classroom.id} />

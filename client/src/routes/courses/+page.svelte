@@ -1,11 +1,13 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
-	import { tick } from 'svelte';
+	import { invalidate, replaceState } from '$app/navigation';
+	import { onMount, tick } from 'svelte';
 	import { cloneClassroom, createClassroom, type Classroom } from '#lib/api.js';
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
 	import ClassroomCard from '#lib/components/ClassroomCard.svelte';
 	import ClassroomForm from '#lib/components/ClassroomForm.svelte';
+	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import { PROVISIONAL, SPEC } from '#lib/publishText.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import type { PageProps } from './$types';
 
@@ -13,6 +15,12 @@
 
 	// 열려 있는 폼 하나. key가 바뀌면 폼이 새로 만들어져 이전 입력이 남지 않는다
 	type OpenForm = { key: number; source: Classroom | null; opener: HTMLElement | null };
+
+	// GitHub 저장소 연결에서 확인 시간이 지나 돌아오면 주소에 `?publish=expired`가 붙는다(006 T012). 한 번 알리고 주소에서 지운다
+	let publishExpired = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('publish') === 'expired');
+	onMount(() => {
+		if (publishExpired) replaceState('/courses', {});
+	});
 
 	let tab = $state('active');
 	let form = $state<OpenForm | null>(null);
@@ -107,6 +115,10 @@
 			<Icon name="plus" />새 강좌 만들기
 		</button>
 	</div>
+
+	{#if publishExpired}
+		<ErrorNotice title={SPEC.expired} hint={PROVISIONAL.expiredHint} />
+	{/if}
 
 	{#if created}
 		<div role="status" class="alert alert-info">
