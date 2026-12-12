@@ -38,6 +38,7 @@ from app.publish_oauth import WEB_URL, AppOAuth
 from app.publish_pdf import PdfStore
 from app.publish_pdf import router as publish_pdf_router
 from app.publish_preview import router as publish_preview_router
+from app.publish_records import router as publish_records_router
 from app.publish_run import PublishRunner
 from app.publish_run import router as publish_run_router
 from app.purge import PurgeJob
@@ -208,6 +209,7 @@ def create_app(
     app.include_router(publish_connect_router)
     app.include_router(publish_preview_router)
     app.include_router(publish_run_router)
+    app.include_router(publish_records_router)
     app.include_router(ws_admin_router)
 
     @app.get("/api/health")
