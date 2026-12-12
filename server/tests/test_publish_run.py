@@ -343,6 +343,19 @@ def test_pressing_twice_uploads_once(pub, fake_github):
     assert len(attempts(pub)) == 1 and len(fake_github.calls("PATCH", "/git/refs")) == 1
 
 
+def test_a_press_from_before_a_finished_publish_is_stale_not_a_second_upload(pub, fake_github):
+    """AC17: 첫 공개가 끝난 뒤에 늦게 닿은 같은 화면의 요청은 다시 공개가 아니라 낡은 화면으로 거절된다."""
+    room, item = ready(pub)
+    old = snapshot(room)
+    first = publish(room, sel([item]), snapshot=old)
+    assert first.status_code == 202
+    assert settle(pub, room, first.json()["attempt_id"])["state"] == "succeeded"
+    refused(publish(room, sel([item]), snapshot=old), 409, "stale", STALE)
+    assert len(attempts(pub)) == 1 and len(fake_github.calls("PATCH", "/git/refs")) == 1
+    again = publish(room, sel([item]))  # 새로 읽은 화면에서는 다시 공개할 수 있다
+    assert again.status_code == 202, again.text
+
+
 def test_simultaneous_requests_make_one_attempt(pub, fake_github):
     room, item = ready(pub)
     payload = body(room, sel([item]))
@@ -359,8 +372,10 @@ def test_simultaneous_requests_make_one_attempt(pub, fake_github):
     threads = [threading.Thread(target=press) for _ in range(4)]
     [t.start() for t in threads]
     [t.join(30) for t in threads]
+    print("DBG", codes, [(a["id"], a["kind"], a["created_at"]) for a in attempts(pub)])
     assert sorted(c for c, _ in codes) == [202, 409, 409, 409]
-    assert {k for c, k in codes if c == 409} == {"publishing"}
+    # 첫 올리기가 끝난 뒤에 닿은 요청은 "publishing"이 아니라 낡은 화면("stale")으로 거절된다. 어느 쪽이든 한 번만 올라간다.
+    assert {k for c, k in codes if c == 409} <= {"publishing", "stale"}
     assert pub.app.state.publish_runner.wait(20)
     assert len(attempts(pub)) == 1 and len(fake_github.calls("PATCH", "/git/refs")) == 1
 
