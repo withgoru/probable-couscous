@@ -1107,3 +1107,81 @@ export async function fetchPdfInfo(
 		size_bytes: res.headers.has('Content-Length') && Number.isFinite(length) ? length : null
 	};
 }
+
+// ---- 수업 후 공개: 공개 준비 화면(006 T014·T015) ----
+
+export type PublishCandidate<P = Record<string, unknown>> = {
+	id: number;
+	/** 서버가 정한 기본 체크(개인 정보 경고, 막힌 묶음, 이전 선택을 이미 반영했다). */
+	checked: boolean;
+	is_new: boolean;
+	warning: string | null;
+	blocked: string | null;
+	/** 올라갈 파일 수. 보낸 항목과 퀴즈는 0이고 `bytes`는 회차 문서에 더하는 크기다. */
+	file_count: number;
+	bytes: number;
+	preview: P;
+	needs_notes_confirmation?: boolean;
+};
+export type PublishSection<P = Record<string, unknown>> = {
+	/** 후보가 없을 때의 "이 회차에는 ○○가 없습니다." */
+	empty_message: string | null;
+	candidates: PublishCandidate<P>[];
+	/** 슬라이드 묶음 구역만: GitHub Pages 안내(AC18). */
+	message?: string | null;
+};
+export type PublishQuizPreview =
+	| { kind: 'short'; prompt: string; total: number }
+	| {
+			kind: 'choice';
+			prompt: string;
+			choices: { text: string; correct: boolean }[];
+			distribution: { text: string; percent: number }[] | null;
+			other: { percent: number } | null;
+			correct_percent: number | null;
+			correct_band: string | null;
+	  };
+export type PublishPreview = {
+	session: { id: number; title: string; status: string; version: number; started_at: string | null };
+	state: 'none' | 'published' | 'publishing' | 'checking';
+	republish: boolean;
+	last_published_at: string | null;
+	/** 지금은 공개할 수 없는 이유(보관됨, 저장소 접근 불가, 다른 화면에서 공개 중). */
+	blocked: string | null;
+	repo: PublishConnection & { name: string };
+	repo_url: string;
+	pages: { state: 'on' | 'off' | 'unknown' };
+	limits: { max_files: number; max_bytes: number };
+	document: { file_count: number; bytes: number };
+	items: PublishSection<{ text: string | null; url: string | null }>;
+	pdf: PublishSection<{ name: string; size_bytes: number }>;
+	deck: PublishSection<{ name: string; slide_count: number; file_count: number; size_bytes: number }>;
+	quizzes: PublishSection<PublishQuizPreview>;
+	snapshot: string;
+};
+export type PublishSelection = { items: number[]; pdf: number | null; deck: number | null; quizzes: number[] };
+export type PublishRequest = {
+	selection: PublishSelection;
+	snapshot: string;
+	confirmed: boolean;
+	pdf_notes_confirmed: boolean;
+};
+
+/** 공개 준비 화면의 후보와 미리보기. 서버가 GitHub를 세 번 부르므로 화면을 열 때 한 번만 부른다. 거절(409)은 서버 문구와 `data.code`. */
+export function fetchPublishPreview(
+	classroomId: number,
+	sessionId: number,
+	fetchFn: FetchFn = fetch
+): Promise<PublishPreview> {
+	return getJson<PublishPreview>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/preview`);
+}
+
+/** 공개하기(AC14~AC17). 시도를 만들고 번호를 돌려준다(202). 올리는 일은 서버가 이어서 한다. */
+export function startPublish(
+	classroomId: number,
+	sessionId: number,
+	input: PublishRequest,
+	fetchFn: FetchFn = fetch
+): Promise<{ attempt_id: number }> {
+	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish`, 'POST', input);
+}

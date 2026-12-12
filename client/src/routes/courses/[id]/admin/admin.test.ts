@@ -16,6 +16,8 @@ const api = vi.hoisted(() => ({
 	fetchLookups: vi.fn(async (): Promise<unknown[]> => []),
 	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => []),
 	fetchPublishCard: vi.fn(),
+	fetchPublishPreview: vi.fn(),
+	startPublish: vi.fn(),
 	fetchPublishRepos: vi.fn(),
 	linkPublishRepo: vi.fn(),
 	fetchPdfInfo: vi.fn(async () => null)
@@ -38,6 +40,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchLookups: api.fetchLookups,
 	fetchQuizzes: api.fetchQuizzes,
 	fetchPublishCard: api.fetchPublishCard,
+	fetchPublishPreview: api.fetchPublishPreview,
+	startPublish: api.startPublish,
 	fetchPublishRepos: api.fetchPublishRepos,
 	linkPublishRepo: api.linkPublishRepo,
 	fetchPdfInfo: api.fetchPdfInfo
@@ -484,6 +488,27 @@ describe('퀴즈 카드 (005 AC1, T015)', () => {
 });
 
 describe('수업 후 공개 카드 (006 AC1, AC8, T021)', () => {
+	const none = { empty_message: '없음', candidates: [] };
+	const PREVIEW = {
+		session: { id: 1, title: '1회차', status: 'ended', version: 1, started_at: null },
+		state: 'none',
+		republish: false,
+		last_published_at: null,
+		blocked: null,
+		repo: { name: 'me/notes', status: 'connected', visibility: 'public', message: null },
+		repo_url: 'https://github.com/me/notes',
+		pages: { state: 'on' },
+		limits: { max_files: 300, max_bytes: 60 * 1024 * 1024 },
+		document: { file_count: 1, bytes: 4096 },
+		items: {
+			empty_message: null,
+			candidates: [{ id: 1, checked: true, is_new: false, warning: null, blocked: null, file_count: 0, bytes: 10, preview: { text: '안내', url: null } }]
+		},
+		pdf: none,
+		deck: { ...none, message: null },
+		quizzes: none,
+		snapshot: 's'
+	};
 	const CARD = {
 		configured: true,
 		message: null,
@@ -532,6 +557,40 @@ describe('수업 후 공개 카드 (006 AC1, AC8, T021)', () => {
 		await screen.findByRole('region', { name: '수업 후 공개' });
 		expect(nav.replaceState).not.toHaveBeenCalled();
 		expect(api.fetchPublishRepos).not.toHaveBeenCalled();
+	});
+
+	it('회차의 공개를 누르면 관리 페이지 대신 공개 준비 화면이 열리고, 돌아가면 카드가 다시 보인다', async () => {
+		api.fetchPublishCard.mockResolvedValue({
+			...CARD,
+			connection: { repo: 'me/notes', status: 'connected', visibility: 'public', message: null }
+		});
+		api.fetchPublishPreview.mockResolvedValue(PREVIEW);
+		render(AdminPage, page());
+		await fireEvent.click(await screen.findByRole('button', { name: '공개: 1회차' }));
+		expect(await screen.findByRole('heading', { name: '공개 준비 · 1회차' })).toBeTruthy();
+		expect(api.fetchPublishPreview).toHaveBeenCalledWith(7, 1);
+		expect(screen.queryByRole('region', { name: '수업 후 공개' })).toBeNull();
+		expect(screen.queryByRole('heading', { name: '이 회차의 자료' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: '관리 페이지로' }));
+		const card = await screen.findByRole('region', { name: '수업 후 공개' });
+		expect(screen.getByRole('heading', { name: '이 회차의 자료' })).toBeTruthy();
+		await waitFor(() => expect(within(card).getByRole('button', { name: '공개: 1회차' })).toBeTruthy());
+		expect(screen.queryByRole('heading', { name: '공개 준비 · 1회차' })).toBeNull();
+	});
+
+	it('공개하기를 누르면 시도를 만들고 화면에 머문다(진행 표시는 T024)', async () => {
+		api.fetchPublishCard.mockResolvedValue({
+			...CARD,
+			connection: { repo: 'me/notes', status: 'connected', visibility: 'public', message: null }
+		});
+		api.fetchPublishPreview.mockResolvedValue(PREVIEW);
+		api.startPublish.mockResolvedValue({ attempt_id: 5 });
+		render(AdminPage, page());
+		await fireEvent.click(await screen.findByRole('button', { name: '공개: 1회차' }));
+		await fireEvent.click(await screen.findByRole('checkbox', { name: /^공개하면 저장소 기록에 남아/ }));
+		await fireEvent.click(screen.getByRole('button', { name: '공개하기' }));
+		await waitFor(() => expect(api.startPublish).toHaveBeenCalledTimes(1));
+		expect(await screen.findByText('공개하는 중…')).toBeTruthy();
 	});
 
 	it('보관된 강좌는 카드에 안내만 있다(AC5)', async () => {
