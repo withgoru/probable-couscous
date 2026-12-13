@@ -37,6 +37,8 @@ export type Classroom = {
 	attendance_minutes?: number;
 	/** 004 채팅 시작 모드. 참이면 새 수업이 읽기 전용으로 시작한다(AC11). */
 	chat_start_read_only?: boolean;
+	/** 보관된 강좌를 다시 열 수 있는가(보관 후 6개월 안, 001 AC52·AC53). 서버가 주지 않으면 없다. */
+	can_unarchive?: boolean;
 };
 export type ClassroomList = {
 	classrooms: Classroom[];
@@ -120,6 +122,17 @@ export function cloneClassroom(
 /** 강좌 보관(AC9). 학생 입장을 닫는다. 수업 중이면 409(data.live_session_id, 002 AC46). */
 export async function archiveClassroom(id: number, fetchFn: FetchFn = fetch): Promise<Classroom> {
 	const res = await fetchFn(`/api/classrooms/${id}/archive`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as Classroom;
+}
+
+/** 보관된 강좌 다시 열기(001 AC52). 보관 후 6개월이 지났거나 진행 중이면 409. */
+export async function unarchiveClassroom(id: number, fetchFn: FetchFn = fetch): Promise<Classroom> {
+	const res = await fetchFn(`/api/classrooms/${id}/unarchive`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
