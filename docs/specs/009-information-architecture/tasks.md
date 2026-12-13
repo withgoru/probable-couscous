@@ -47,7 +47,7 @@ updated: 2026-12-14
   - 완료 기준: 권한은 기존 `ViewGuard`이고 새 권한 판단을 만들지 않는다. 시험 통과.
   - 관련 원칙: C5, C7, C8, C9
 
-- [ ] **T003. GitHub 연결 뒤 돌아오는 주소를 새 경로로**
+- [x] **T003. GitHub 연결 뒤 돌아오는 주소를 새 경로로**
   - 대응 AC: AC15(돌아오는 길)
   - 의존: 없음
   - 먼저 쓸 테스트: `publish_connect`의 기존 시험 기대값을 `/courses/{id}/publish?publish=…`로 바꿔 실패하게 한다(`choose`, `refused`, `cancelled`, `github`, `not_installed`). 설치 전 만료는 `/courses?publish=expired` 그대로다.

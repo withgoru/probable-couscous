@@ -70,7 +70,7 @@ def authorize(client, classroom, gh):
     """연결을 누르고 GitHub 인증을 마친 상태까지."""
     gh.oauth_codes.add("good-code")
     done = setup(client, query(start(client, classroom))["state"])
-    assert done.headers["location"] == f"/courses/{classroom}/admin?publish=choose", done.headers["location"]
+    assert done.headers["location"] == f"/courses/{classroom}/publish?publish=choose", done.headers["location"]
 
 
 def link(client, classroom, repo_id=4242):
@@ -131,7 +131,7 @@ def test_without_an_installation_it_goes_to_the_install_page_then_comes_back(kim
     fake_github.user_installations = [fake_github.installation_id]
     fake_github.oauth_codes.add("good-code")
     done = setup(kim, state, installation_id=fake_github.installation_id, setup_action="install")
-    assert done.headers["location"] == f"/courses/{room}/admin?publish=choose"
+    assert done.headers["location"] == f"/courses/{room}/publish?publish=choose"
 
 
 def test_returning_from_install_with_no_installation_does_not_loop(kim, room, fake_github):
@@ -139,12 +139,12 @@ def test_returning_from_install_with_no_installation_does_not_loop(kim, room, fa
     state = query(setup(kim, query(start(kim, room))["state"]))["state"]
     fake_github.oauth_codes.add("good-code")
     done = setup(kim, state)
-    assert done.headers["location"] == f"/courses/{room}/admin?publish=not_installed"
+    assert done.headers["location"] == f"/courses/{room}/publish?publish=not_installed"
 
 
 def test_forged_installation_id_is_refused(kim, room, fake_github):
     done = setup(kim, query(start(kim, room))["state"], installation_id=31337)
-    assert done.headers["location"] == f"/courses/{room}/admin?publish=not_installed"
+    assert done.headers["location"] == f"/courses/{room}/publish?publish=not_installed"
     assert kim.get(f"/api/classrooms/{room}/publish/repos").status_code == 409
 
 
@@ -182,7 +182,7 @@ def test_bad_state_is_refused(pub, kim, room, fake_github, case):
 @pytest.mark.parametrize("extra, code", [({"error": "access_denied", "code": None}, "cancelled"), ({"code": "bad"}, "github")])
 def test_authorization_failures_return_to_the_card(kim, room, extra, code):
     done = setup(kim, query(start(kim, room))["state"], **extra)
-    assert done.headers["location"] == f"/courses/{room}/admin?publish={code}"
+    assert done.headers["location"] == f"/courses/{room}/publish?publish={code}"
 
 
 # ---- 연결
@@ -377,7 +377,7 @@ def test_archived_classroom_can_read_but_not_change(pub, kim, room, fake_github)
     refused = link(kim, room)
     assert refused.status_code == 409 and "보관" in refused.json()["detail"]
     assert kim.delete(f"/api/classrooms/{room}/publish/link", headers=ORIGIN).status_code == 409
-    assert setup(kim, state).headers["location"] == f"/courses/{room}/admin?publish=refused"
+    assert setup(kim, state).headers["location"] == f"/courses/{room}/publish?publish=refused"
     assert rows(pub) == [("connect", 4242, None)]
 
 
