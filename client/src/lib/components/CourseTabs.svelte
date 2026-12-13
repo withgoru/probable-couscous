@@ -11,7 +11,8 @@
 
 	// 009 T008. 현재 주소가 탭을 정한다(탭 누름은 goto, 본문은 라우트가 그린다). 방향키는 기존 ui/tabs가 처리한다.
 	// 탭을 바꾸면 기록에 남아서 뒤로 가기·새로고침에 같은 탭이 열린다(AC5).
-	let { courseId, current, children }: { courseId: number; current: CourseTab; children: import('svelte').Snippet } = $props();
+	// waiting: 수강생 탭에서 처리할 요청(입장 요청 + 대기 중인 인증) 건수. 0이면 숫자를 보이지 않는다(T009, AC12)
+	let { courseId, current, waiting = 0, children }: { courseId: number; current: CourseTab; waiting?: number; children: import('svelte').Snippet } = $props();
 
 	let root = $state<HTMLElement | null>(null);
 	async function restoreFocus() {
@@ -38,7 +39,17 @@
 	<div class="overflow-x-auto">
 		<Tabs.List class="min-w-max">
 			{#each COURSE_TABS as tab (tab.slug)}
-				<Tabs.Trigger value={tab.slug} class="min-h-11 data-[state=active]:font-semibold">{tab.label}</Tabs.Trigger>
+				{@const count = tab.slug === 'roster' ? waiting : 0}
+				<Tabs.Trigger
+					value={tab.slug}
+					aria-label={count > 0 ? `${tab.label}, 처리할 요청 ${count}건` : undefined}
+					class="min-h-11 data-[state=active]:font-semibold"
+				>
+					{tab.label}
+					{#if count > 0}
+						<span class="ml-2 inline-flex min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-sm font-semibold text-secondary">{count}</span>
+					{/if}
+				</Tabs.Trigger>
 			{/each}
 		</Tabs.List>
 	</div>

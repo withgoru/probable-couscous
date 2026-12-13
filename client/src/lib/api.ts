@@ -320,6 +320,12 @@ export async function fetchPendingAuth(classroomId: number, fetchFn: FetchFn = f
 	return (await getJson<{ items: PendingAuth[] }>(fetchFn, `/api/classrooms/${classroomId}/pending-auth`)).items;
 }
 
+/** 수강생 탭 이름 옆에 보일 대기 건수(009 AC12). 개수만 오고 코드 열람 기록은 남지 않는다. */
+export type Waiting = { join_requests: number; pending_auth: number };
+export async function fetchWaiting(classroomId: number, fetchFn: FetchFn = fetch): Promise<Waiting> {
+	return getJson<Waiting>(fetchFn, `/api/classrooms/${classroomId}/waiting`);
+}
+
 // --- 명단에서 빼기와 로그인 끊기 (AC19, AC20) ---------------------------------------------------------------------------
 
 /** 명단에서 뺀다. 그 학생은 이 강좌에 입장할 수 없고 이 강좌의 로그인 유지도 끝난다(AC19). */

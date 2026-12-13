@@ -9,6 +9,15 @@ const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto
 const state = vi.hoisted(() => ({ url: new URL('http://localhost/courses/7/sessions') }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/state', () => ({ page: state }));
+// 009 T009: 실시간 연결은 레이아웃이 시작한다. 연결 자체는 courseWaiting.test.ts가 본다
+const waiting = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), push: null as null | ((n: number) => void) }));
+vi.mock('#lib/courseWaiting.js', () => ({
+	startCourseWaiting: (id: number, onTotal: (n: number) => void) => {
+		waiting.start(id);
+		waiting.push = onTotal;
+		return waiting.stop;
+	}
+}));
 
 import { load } from './+layout.js';
 import Layout from './+layout.svelte';
@@ -186,4 +195,39 @@ describe('강좌 레이아웃의 탭 줄 (009 T008)', () => {
 		render(Layout, { data: data({ classroom: null, sessions: null, notice: { status: 404, message: NOT_FOUND } }), children: body });
 		expect(screen.queryByRole('tablist')).toBeNull();
 	});
+});
+
+describe('강좌 레이아웃의 수강생 탭 대기 건수 (009 T009)', () => {
+	const data = (over: object = {}) => ({ me: ME, classroom: COURSE, sessions: [SESSION], sessionsFailed: false, notice: null, ...over });
+
+	it('탭 화면이 열리면 이 강좌의 실시간 연결을 시작하고, 알려 주는 건수가 수강생 탭에 보인다(다른 탭에서도)', async () => {
+		state.url = new URL('http://localhost/courses/7/sessions');
+		render(Layout, { data: data(), children: body });
+		expect(waiting.start).toHaveBeenCalledWith(7);
+		expect(screen.getByRole('tab', { name: '수강생' })).toBeTruthy();
+		waiting.push?.(3);
+		expect(await screen.findByRole('tab', { name: '수강생, 처리할 요청 3건' })).toBeTruthy();
+		waiting.push?.(0);
+		expect(await screen.findByRole('tab', { name: '수강생' })).toBeTruthy();
+	});
+
+	it('화면을 떠나면 연결을 닫는다', () => {
+		state.url = new URL('http://localhost/courses/7/invite');
+		const view = render(Layout, { data: data(), children: body });
+		view.unmount();
+		expect(waiting.stop).toHaveBeenCalled();
+	});
+
+	it('탭 줄이 없는 화면(옛 관리 페이지, 수업 화면, 없는 강좌 안내)에서는 연결하지 않는다', () => {
+		state.url = new URL('http://localhost/courses/7/admin');
+		render(Layout, { data: data(), children: body });
+		cleanup();
+		state.url = new URL('http://localhost/courses/7/live');
+		render(Layout, { data: data({ classroom: null, sessions: null }), children: body });
+		cleanup();
+		state.url = new URL('http://localhost/courses/7/sessions');
+		render(Layout, { data: data({ classroom: null, sessions: null, notice: { status: 404, message: NOT_FOUND } }), children: body });
+		expect(waiting.start).not.toHaveBeenCalled();
+	});
+
 });
