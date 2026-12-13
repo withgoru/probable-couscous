@@ -15,9 +15,22 @@
 
 	const classScreen = $derived(isClassScreen(page.url.pathname)); // 수업 중 화면에는 이동 경로를 덧씌우지 않는다
 	const tab = $derived(courseTabOf(page.url.pathname)); // 탭 주소가 아니면(옛 관리 페이지 등) 탭 줄을 덧씌우지 않는다
+	// 회차 화면(009 T012): 이동 경로가 한 칸 늘어 마지막 칸이 회차 이름이다. 없는 회차면 '회차'
+	const sessionKey = $derived(/^\/courses\/\d+\/sessions\/([^/]+)\/?$/.exec(page.url.pathname)?.[1] ?? null);
+	const sessionName = $derived(
+		sessionKey !== null && /^\d+$/.test(sessionKey)
+			? (data.sessions?.find((s) => s.id === Number(sessionKey))?.title ?? '회차')
+			: '회차'
+	);
 	const steps = $derived(
 		data.classroom
-			? [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom) }]
+			? sessionKey !== null
+				? [
+						{ label: '내 강좌', href: '/courses' },
+						{ label: courseCrumbLabel(data.classroom), href: `/courses/${data.classroom.id}/sessions` },
+						{ label: sessionName }
+					]
+				: [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom) }]
 			: [{ label: '내 강좌', href: '/courses' }, { label: '강좌' }]
 	);
 	// 009 T009. 수강생 탭의 대기 건수: 탭 줄이 보이는 동안 이 강좌의 실시간 연결을 레이아웃이 맡는다(탭을 옮겨도 이어진다)

@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
+const api = vi.hoisted(() => ({
+	fetchAttendanceTable: vi.fn(async () => ({ started: false })),
+	fetchSessionChat: vi.fn(async (): Promise<unknown[]> => []),
+	fetchLookups: vi.fn(async (): Promise<unknown[]> => []),
+	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => []),
+	fetchPdfInfo: vi.fn(async () => null),
+	startSession: vi.fn(async () => ({})),
+	resumeSession: vi.fn(async () => ({}))
+}));
+vi.mock('$app/navigation', () => nav);
+vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
+
+import { fireEvent, waitFor } from '@testing-library/svelte';
+import { load } from './+page.js';
+import SessionPage from './+page.svelte';
+
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+const COURSE = { id: 7, name: '자료구조', section_name: 'A분반', status: 'active', student_count: 3, session_count: 3, created_at: '' } as const;
+const session = (id: number, title: string, status: 'scheduled' | 'live' | 'ended', deck: unknown = null) => ({
+	id, title, status, sort_order: id, created_at: '', can_delete: status === 'scheduled', deck
+});
+const DECK = { id: 1, slide_count: 3, available: true, public: false, uploaded_at: '2026-01-01T00:00:00Z', size_bytes: 10, filename: 'a.zip' };
+const SESSIONS = [session(1, '1주차', 'ended'), session(2, '2주차', 'live'), session(3, '3주차', 'scheduled')];
+const show = (props: { data: never }) => render(SessionPage, { ...props, params: { id: '7', sessionId: '0' } } as never);
+const data = (sessionId: number | null, sessions: unknown = SESSIONS, over = {}) =>
+	({ classroom: COURSE, sessions, sessionsFailed: false, notice: null, sessionId, ...over }) as never;
+
+describe('회차 화면 load', () => {
+	it('주소의 회차 번호를 숫자로 돌려주고, 숫자가 아니면 null이다', () => {
+		expect(load({ params: { id: '7', sessionId: '3' } } as never)).toEqual({ sessionId: 3 });
+		expect(load({ params: { id: '7', sessionId: 'abc' } } as never)).toEqual({ sessionId: null });
+	});
+});
+
+describe('회차 화면 틀(AC24, AC25, AC28)', () => {
+	it('위쪽에 회차 이름(화면 대표 제목 하나)과 상태 배지가 있다', () => {
+		show({ data: data(3) });
+		const h1 = screen.getAllByRole('heading', { level: 1 });
+		expect(h1).toHaveLength(1);
+		expect(h1[0].textContent).toBe('3주차');
+		expect(screen.getByText('수업 전')).toBeTruthy();
+	});
+
+	it('상태 배지: 수업 중, 수업 종료', () => {
+		show({ data: data(2) });
+		expect(screen.getByText('수업 중')).toBeTruthy();
+		cleanup();
+		show({ data: data(1) });
+		expect(screen.getByText('수업 종료')).toBeTruthy();
+	});
+
+	it('수업 전에는 수업 시작, 수업 중에는 수업 화면으로, 수업 종료에는 이어서 수업하기 하나만 주 버튼이다', () => {
+		show({ data: data(3, [session(3, '3주차', 'scheduled')]) });
+		expect(screen.getByRole('button', { name: '수업 시작' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: '이어서 수업하기' })).toBeNull();
+		cleanup();
+		show({ data: data(2) });
+		expect(screen.getByRole('link', { name: '수업 화면으로' }).getAttribute('href')).toBe('/courses/7/live');
+		cleanup();
+		show({ data: data(1, [session(1, '1주차', 'ended')]) });
+		expect(screen.getByRole('button', { name: '이어서 수업하기' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: '수업 시작' })).toBeNull();
+	});
+
+	it('슬라이드가 없으면 수업 시작 전에 확인 문구를 보이고, 있으면 바로 시작한다', async () => {
+		show({ data: data(3, [session(3, '3주차', 'scheduled')]) });
+		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
+		expect(await screen.findByText('슬라이드 없이 시작할까요?')).toBeTruthy();
+		expect(api.startSession).not.toHaveBeenCalled();
+		cleanup();
+		show({ data: data(3, [session(3, '3주차', 'scheduled', DECK)]) });
+		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
+		await waitFor(() => expect(api.startSession).toHaveBeenCalledWith(7, 3));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/live'));
+	});
+
+	it('구역이 자료 → 출석 현황 → 퀴즈 → 채팅 기록과 작성자 확인 → 수업 후 공개 순서이고 모두 제목이다', () => {
+		show({ data: data(1) });
+		const names = ['자료', '출석 현황', '퀴즈', '채팅 기록과 작성자 확인', '수업 후 공개'];
+		const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.trim());
+		const at = names.map((n) => headings.indexOf(n));
+		expect(at.every((i) => i >= 0)).toBe(true);
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+	});
+
+	it('출석부 CSV는 이 화면에 없다', () => {
+		show({ data: data(1) });
+		expect(screen.queryByRole('button', { name: /출석부/ })).toBeNull();
+	});
+
+	it('기존 컴포넌트가 들어 있다(자료·퀴즈·출석 현황·작성자 확인·조회 기록)', () => {
+		show({ data: data(1) });
+		for (const name of ['이 회차의 자료', '퀴즈', '출석 현황', '작성자 확인', '조회 기록']) {
+			expect(screen.getByRole('heading', { name })).toBeTruthy();
+		}
+	});
+});
+
+describe('없는 회차·다른 강좌의 회차(오류와 예외)', () => {
+	it.each([[null], [99]])('회차 번호 %s는 같은 안내와 회차 목록으로 링크를 보인다', (sessionId) => {
+		show({ data: data(sessionId) });
+		expect(screen.getByRole('alert').textContent).toContain('찾을 수 없습니다. 주소를 확인하거나 회차 목록에서 다시 열어 주세요.');
+		expect(screen.getByRole('link', { name: '회차 목록으로' }).getAttribute('href')).toBe('/courses/7/sessions');
+		expect(screen.queryByRole('button', { name: '수업 시작' })).toBeNull();
+		expect(screen.queryByRole('heading', { name: '퀴즈' })).toBeNull();
+	});
+
+	it('회차 목록을 못 불러왔으면 안내는 레이아웃이 맡고 이 화면은 없다고 말하지 않는다', () => {
+		show({ data: data(3, null, { sessionsFailed: true }) });
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.queryByRole('link', { name: '회차 목록으로' })).toBeNull();
+	});
+});
