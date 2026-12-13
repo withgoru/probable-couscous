@@ -28,6 +28,7 @@
 		sessionId,
 		sessionTitle,
 		onBack,
+		backLabel = PREPARE.back,
 		onStarted = () => {},
 		resumeAttemptId = null,
 		republish = false
@@ -36,6 +37,8 @@
 		sessionId: number;
 		sessionTitle: string;
 		onBack: () => void;
+		/** 돌아가는 버튼의 글. 관리 페이지가 기본이고 수업 후 공개 탭은 자기 이름을 넘긴다 */
+		backLabel?: string;
 		onStarted?: (attemptId: number) => void;
 		resumeAttemptId?: number | null;
 		/** 다시 공개로 열었는지. 미리보기를 받기 전에도 제목이 맞게 한다. 받은 뒤에는 서버의 값을 쓴다. */
@@ -228,7 +231,7 @@
 <section class="flex flex-col gap-6" aria-labelledby="prep-title">
 	<!-- 기본 체크 상자는 box-shadow 링을 그리지 않아 체크 상자마다 2px 실선 outline으로 포커스를 보인다(C14) -->
 	<div class="flex flex-wrap items-center gap-3">
-		<button type="button" class="btn btn-outline" onclick={onBack}><Icon name="nav-arrow-left" />{PREPARE.back}</button>
+		<button type="button" class="btn btn-outline" onclick={onBack}><Icon name="nav-arrow-left" />{backLabel}</button>
 		<h2 id="prep-title" bind:this={heading} tabindex="-1" class="text-2xl font-bold tracking-tight">
 			{again ? PREPARE.again : PREPARE.titleFirst} · {sessionTitle}
 		</h2>
