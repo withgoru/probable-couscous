@@ -1,8 +1,23 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({
+	invalidate: vi.fn(() => Promise.resolve()),
+	goto: vi.fn(() => Promise.resolve()),
+	beforeNavigate: vi.fn()
+}));
+vi.mock('$app/navigation', () => nav);
+const api = vi.hoisted(() => ({ createSession: vi.fn() }));
+vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), createSession: api.createSession }));
+import { fireEvent, waitFor } from '@testing-library/svelte';
 import SessionsPage from './+page.svelte';
 
+beforeEach(() => {
+	nav.invalidate.mockClear();
+	nav.goto.mockClear();
+	api.createSession.mockReset();
+});
 afterEach(cleanup);
 
 const s = (id: number, title: string, status: 'scheduled' | 'live' | 'ended', extra: Record<string, unknown> = {}) => ({
@@ -37,18 +52,54 @@ describe('회차 탭 목록', () => {
 		render_({ sessions: [s(1, '1주차', 'ended')], publish: null });
 		expect(screen.getByText('확인하지 못함')).toBeTruthy();
 	});
-	it('제목(h1)과 목록 이름이 있고 새 회차 버튼 자리가 목록 위에 비어 있다', () => {
+	it('제목(h1)과 목록 이름이 있고 새 회차 버튼이 목록 위에 있다', () => {
 		render_({ sessions: [s(1, '1주차', 'ended')] });
 		expect(screen.getByRole('heading', { level: 1, name: '회차' })).toBeTruthy();
-		expect(screen.getByRole('list', { name: '회차 목록' })).toBeTruthy();
-		expect(document.querySelector('[data-slot="session-list-actions"]')).toBeTruthy();
+		const list = screen.getByRole('list', { name: '회차 목록' });
+		const button = screen.getByRole('button', { name: '새 회차' });
+		expect(button.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(document.querySelector('[data-slot="session-list-actions"]')?.contains(button)).toBe(true);
 	});
-	it('회차가 없으면 목록 대신 빈 상태 글이 있다', () => {
+	it('회차가 없으면 목록 대신 빈 상태 글과 첫 회차 만들기가 같은 자리에 있다', () => {
 		render_({ sessions: [] });
-		expect(screen.getByText('아직 회차가 없습니다. 첫 회차를 만들어 수업을 준비하세요.')).toBeTruthy();
+		const text = screen.getByText('아직 회차가 없습니다. 첫 회차를 만들어 수업을 준비하세요.');
+		const button = screen.getByRole('button', { name: '첫 회차 만들기' });
+		expect(text.parentElement).toBe(button.parentElement);
+		expect(screen.queryByRole('button', { name: '새 회차' })).toBeNull();
 	});
 	it('회차 목록을 못 불러왔으면(레이아웃이 안내함) 빈 상태 글을 보이지 않는다', () => {
 		render_({ sessions: null, sessionsFailed: true });
 		expect(screen.queryByText(/아직 회차가 없습니다/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /회차/ })).toBeNull();
+	});
+});
+
+describe('새 회차 만들기 (AC22)', () => {
+	it('만들면 이동하지 않고 목록을 다시 받고 "회차를 만들었습니다: 이름"을 알린다', async () => {
+		api.createSession.mockResolvedValue(s(9, '3주차 1회차', 'scheduled'));
+		render_({ sessions: [s(1, '1주차', 'ended')] });
+		await fireEvent.click(screen.getByRole('button', { name: '새 회차' }));
+		await fireEvent.input(screen.getByRole('textbox', { name: '회차 이름' }), { target: { value: '3주차 1회차' } });
+		await fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:sessions'));
+		expect(api.createSession).toHaveBeenCalledWith(3, '3주차 1회차');
+		expect(nav.goto).not.toHaveBeenCalled();
+		expect(screen.getByRole('status').textContent).toContain('회차를 만들었습니다: 3주차 1회차');
+		expect(screen.queryByRole('textbox', { name: '회차 이름' })).toBeNull();
+	});
+	it('첫 회차 만들기도 같은 폼을 열고 만든 뒤 안내가 남는다', async () => {
+		api.createSession.mockResolvedValue(s(1, '1주차', 'scheduled'));
+		render_({ sessions: [] });
+		await fireEvent.click(screen.getByRole('button', { name: '첫 회차 만들기' }));
+		await fireEvent.input(screen.getByRole('textbox', { name: '회차 이름' }), { target: { value: '1주차' } });
+		await fireEvent.click(screen.getByRole('button', { name: '만들기' }));
+		await waitFor(() => expect(screen.getByRole('status').textContent).toContain('회차를 만들었습니다: 1주차'));
+	});
+	it('취소하면 폼이 닫히고 버튼이 다시 보인다', async () => {
+		render_({ sessions: [s(1, '1주차', 'ended')] });
+		await fireEvent.click(screen.getByRole('button', { name: '새 회차' }));
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+		expect(screen.queryByRole('textbox', { name: '회차 이름' })).toBeNull();
+		expect(screen.getByRole('button', { name: '새 회차' })).toBeTruthy();
 	});
 });
