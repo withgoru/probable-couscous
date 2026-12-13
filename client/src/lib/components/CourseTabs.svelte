@@ -1,5 +1,11 @@
+<script lang="ts" module>
+	// 탭을 방향키·누름으로 옮겼으면 이동이 끝난 뒤 새로 열린 탭에 초점을 돌려준다. 이동하면서 화면이 다시 그려져도(요소가 새로 만들어져도) 이어서 방향키를 쓸 수 있게 모듈에 둔다.
+	let refocus = false;
+</script>
+
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { onMount, tick } from 'svelte';
+	import { afterNavigate, goto } from '$app/navigation';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { COURSE_TABS, type CourseTab } from '#lib/routes.js';
 
@@ -7,13 +13,27 @@
 	// 탭을 바꾸면 기록에 남아서 뒤로 가기·새로고침에 같은 탭이 열린다(AC5).
 	let { courseId, current, children }: { courseId: number; current: CourseTab; children: import('svelte').Snippet } = $props();
 
+	let root = $state<HTMLElement | null>(null);
+	async function restoreFocus() {
+		if (!refocus) return;
+		await tick();
+		const active = root?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+		if (!active) return;
+		refocus = false;
+		active.focus();
+	}
+	onMount(restoreFocus);
+	afterNavigate(restoreFocus);
+
 	function change(value: string) {
 		if (value === current) return;
+		refocus = true;
+		// 초점은 이동이 끝난 뒤 restoreFocus가 새 탭으로 돌려준다
 		void goto(`/courses/${courseId}/${value}`);
 	}
 </script>
 
-<Tabs.Root value={current} onValueChange={change} class="gap-0">
+<Tabs.Root bind:ref={root} value={current} onValueChange={change} class="gap-0">
 	<!-- 좁은 화면에서는 가로로 밀어 볼 수 있다(AC33) -->
 	<div class="overflow-x-auto">
 		<Tabs.List class="min-w-max">

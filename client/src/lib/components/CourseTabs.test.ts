@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const nav = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
+const nav = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()), afterNavigate: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 
 import CourseTabs from './CourseTabs.svelte';

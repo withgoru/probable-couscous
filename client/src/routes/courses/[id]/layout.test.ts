@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api.js';
 import { NOT_FOUND_MESSAGE as NOT_FOUND, SESSIONS_LOAD_FAILED as LOAD_FAILED } from '#lib/courseNotice.js';
 
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()) }));
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), afterNavigate: vi.fn() }));
 const state = vi.hoisted(() => ({ url: new URL('http://localhost/courses/7/sessions') }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/state', () => ({ page: state }));
