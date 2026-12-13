@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
 	import { tick } from 'svelte';
-	import { ApiError, createSession, deleteSession, renameSession, type ClassSession } from '#lib/api.js';
+	import { ApiError, deleteSession, renameSession, type ClassSession } from '#lib/api.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import NewSessionForm from '#lib/components/NewSessionForm.svelte';
 
 	// 관리 페이지 위쪽의 회차 선택과 회차 관리(002 AC1~AC4).
 	// 목록은 부르는 쪽이 갖고 있다. 바꾼 뒤 onChanged로 다시 불러오게 하고, 고른 회차는 onSelect로 알린다
@@ -50,11 +51,7 @@
 		error = null;
 		const title = form.title.trim();
 		try {
-			if (form.mode === 'create') {
-				const created = await createSession(classroomId, title);
-				await onChanged();
-				onSelect(created.id); // 만든 회차가 선택된다(AC2)
-			} else if (selected) {
+			if (selected) {
 				await renameSession(classroomId, selected.id, title);
 				await onChanged();
 			}
@@ -141,7 +138,18 @@
 		</div>
 	{/if}
 
-	{#if form}
+	{#if form?.mode === 'create'}
+		<NewSessionForm
+			{classroomId}
+			protect={false}
+			onCancel={() => (form = null)}
+			onCreated={async (created) => {
+				await onChanged();
+				onSelect(created.id); // 만든 회차가 선택된다(AC2)
+				form = null;
+			}}
+		/>
+	{:else if form}
 		<form class="card" onsubmit={submit}>
 			<div class="card-content flex flex-col gap-2">
 				<label for="session-title" class="label">회차 이름</label>
@@ -164,7 +172,7 @@
 				<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 					<button type="button" class="btn btn-outline" disabled={saving} onclick={() => (form = null)}>취소</button>
 					<button type="submit" class="btn btn-default" disabled={blank || saving}>
-						{form.mode === 'create' ? (saving ? '만드는 중…' : '만들기') : saving ? '저장하는 중…' : '저장'}
+						{saving ? '저장하는 중…' : '저장'}
 					</button>
 				</div>
 			</div>
