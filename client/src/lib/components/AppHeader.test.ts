@@ -31,9 +31,17 @@ describe('공통 메뉴바 (AC4)', () => {
 	it('상단 메뉴바에 서비스 이름 링크와 계정 버튼이 있다', () => {
 		render(AppHeader, { me });
 		expect(screen.getByRole('banner')).toBeTruthy();
-		const brand = screen.getByRole('link', { name: '강의 상호작용 도구' });
+		const brand = screen.getByRole('link', { name: /강의 상호작용 도구/ });
 		expect(brand.getAttribute('href')).toBe('/courses');
 		expect(screen.getByRole('button', { name: /@kim/ })).toBeTruthy();
+	});
+
+	it('서비스 이름 링크는 내 강좌로 가는 링크임을 보조 기술에 알린다 (009 AC4)', () => {
+		render(AppHeader, { me });
+		const brand = screen.getByRole('link', { name: /내 강좌로/ });
+		expect(brand.getAttribute('href')).toBe('/courses');
+		// 눈에 보이는 글이 이름의 앞에 그대로 들어 있다(WCAG 2.5.3)
+		expect(brand.textContent?.trim().startsWith('강의 상호작용 도구')).toBe(true);
 	});
 
 	it('계정 버튼은 처음에는 닫혀 있고 열면 expanded가 된다', async () => {
