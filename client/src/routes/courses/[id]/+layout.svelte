@@ -6,6 +6,7 @@
 	import { SESSIONS_LOAD_FAILED } from '#lib/courseNotice.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import CourseTabs from '#lib/components/CourseTabs.svelte';
+	import { startCourseWaiting } from '#lib/courseWaiting.js';
 	import { courseTabOf, isClassScreen } from '#lib/routes.js';
 	import type { CourseLayoutData } from './+layout.js';
 
@@ -19,6 +20,15 @@
 			? [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom) }]
 			: [{ label: '내 강좌', href: '/courses' }, { label: '강좌' }]
 	);
+	// 009 T009. 수강생 탭의 대기 건수: 탭 줄이 보이는 동안 이 강좌의 실시간 연결을 레이아웃이 맡는다(탭을 옮겨도 이어진다)
+	const tabCourseId = $derived(tab && data.classroom ? data.classroom.id : null);
+	let waiting = $state(0);
+	$effect(() => {
+		const id = tabCourseId;
+		if (id === null) return;
+		waiting = 0;
+		return startCourseWaiting(id, (n) => (waiting = n));
+	});
 	let retrying = $state(false);
 	async function retry() {
 		retrying = true;
@@ -56,7 +66,7 @@
 		{/if}
 		{#if tab && data.classroom}
 			<div class="mx-auto max-w-5xl px-6 pb-8 sm:px-8">
-				<CourseTabs courseId={data.classroom.id} current={tab}>
+				<CourseTabs courseId={data.classroom.id} current={tab} {waiting}>
 					{@render children()}
 				</CourseTabs>
 			</div>

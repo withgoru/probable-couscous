@@ -83,3 +83,24 @@ describe('강좌 탭 줄 (009 AC12, AC32)', () => {
 		for (const t of screen.getAllByRole('tab')) expect(t.className).toContain('min-h-11');
 	});
 });
+
+describe('수강생 탭 대기 건수 (009 T009, AC12)', () => {
+	it('건수가 있으면 수강생 탭 옆에 숫자가 보이고 보조 기술 이름은 "수강생, 처리할 요청 3건"이다', () => {
+		render(CourseTabs, { courseId: 7, current: 'sessions', waiting: 3, children: body });
+		const tab = screen.getByRole('tab', { name: '수강생, 처리할 요청 3건' });
+		expect(tab.textContent?.replace(/\s+/g, ' ').trim()).toBe('수강생 3');
+	});
+
+	it('0이면 숫자가 없고 이름은 그대로 "수강생"이다', () => {
+		render(CourseTabs, { courseId: 7, current: 'sessions', waiting: 0, children: body });
+		expect(screen.getByRole('tab', { name: '수강생' }).textContent?.trim()).toBe('수강생');
+		render(CourseTabs, { courseId: 7, current: 'sessions', children: body });
+		expect(screen.queryByText('0')).toBeNull();
+	});
+
+	it('다른 탭에는 숫자가 붙지 않고, 수강생 탭이 열려 있어도 숫자가 보인다', () => {
+		render(CourseTabs, { courseId: 7, current: 'roster', waiting: 2, children: body });
+		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 2', '초대 링크', '수업 후 공개', '설정']);
+	});
+
+});
