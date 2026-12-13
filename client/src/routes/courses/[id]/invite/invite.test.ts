@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()) }));
+const api = vi.hoisted(() => ({ regenerateInvite: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
+vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), regenerateInvite: api.regenerateInvite }));
+
+import { load } from './+page.js';
+import Page from './+page.svelte';
+
+const INVITE = { token: 'abc', url: 'http://localhost:8000/join/abc' };
+const clipboard = { writeText: vi.fn() };
+
+beforeEach(() => {
+	Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+});
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const run = (fetch: unknown, id = '7', depends = vi.fn()) =>
+	load({ fetch, params: { id }, depends } as never) as Promise<{ invite: unknown; inviteFailed: boolean }>;
+const show = (data: object = { classroom: { id: 7 }, invite: INVITE, inviteFailed: false }) => render(Page, { data: data as never });
+
+describe('초대 링크 탭 불러오기', () => {
+	it('초대 링크를 불러오고 app:invite에 의존한다', async () => {
+		const depends = vi.fn();
+		const fetch = vi.fn(async (..._a: unknown[]) => res(200, INVITE));
+		const result = await run(fetch, '7', depends);
+		expect(result.invite).toEqual(INVITE);
+		expect(result.inviteFailed).toBe(false);
+		expect(depends).toHaveBeenCalledWith('app:invite');
+		expect(String(fetch.mock.calls[0]?.[0])).toContain('/api/classrooms/7/invite');
+	});
+
+	it('숫자가 아닌 주소는 아무것도 부르지 않는다(안내는 강좌 틀이 보인다)', async () => {
+		const fetch = vi.fn();
+		const result = await run(fetch, 'abc');
+		expect(fetch).not.toHaveBeenCalled();
+		expect(result.invite).toBeNull();
+	});
+
+	it('불러오지 못하면 실패로 표시한다', async () => {
+		const result = await run(vi.fn(async () => res(500, { detail: '오류' })));
+		expect(result.invite).toBeNull();
+		expect(result.inviteFailed).toBe(true);
+	});
+});
+
+describe('초대 링크 탭 화면 (AC14)', () => {
+	it('화면 제목과 초대 링크, 복사 버튼, 다시 만들기가 있다', () => {
+		show();
+		expect(screen.getByRole('heading', { level: 1, name: '초대 링크' })).toBeTruthy();
+		expect((screen.getByLabelText('초대 링크 주소') as HTMLInputElement).value).toBe(INVITE.url);
+		expect(screen.getByRole('button', { name: '복사' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: '링크 다시 만들기' })).toBeTruthy();
+	});
+
+	it('복사하면 "복사했습니다"가 보인다', async () => {
+		clipboard.writeText.mockResolvedValue(undefined);
+		show();
+		await fireEvent.click(screen.getByRole('button', { name: '복사' }));
+		await waitFor(() => expect(screen.getByRole('status').textContent).toContain('복사했습니다'));
+		expect(clipboard.writeText).toHaveBeenCalledWith(INVITE.url);
+	});
+
+	it('다시 만들면 app:invite를 다시 불러온다', async () => {
+		api.regenerateInvite.mockResolvedValue({ token: 'new', url: 'x' });
+		show();
+		await fireEvent.click(screen.getByRole('button', { name: '링크 다시 만들기' }));
+		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:invite'));
+		expect(api.regenerateInvite).toHaveBeenCalledWith(7);
+	});
+
+	it('링크를 불러오지 못하면 이유와 다시 시도를 보인다', async () => {
+		show({ classroom: { id: 7 }, invite: null, inviteFailed: true });
+		expect(screen.getByRole('alert').textContent).toContain('초대 링크를 불러오지 못했습니다');
+		await fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+		expect(nav.invalidate).toHaveBeenCalledWith('app:invite');
+	});
+
+	it('강좌 안내(없는 강좌)일 때는 본문을 그리지 않는다', () => {
+		show({ classroom: null, invite: null, inviteFailed: false });
+		expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+	});
+});
