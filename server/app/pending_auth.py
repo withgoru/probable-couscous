@@ -69,3 +69,21 @@ def list_pending(granted: ViewGuard, db: Db, request: Request):
                 item["used_at"] = r["used_at"]
             items.append(item)
     return JSONResponse({"items": items}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/classrooms/{classroom_id}/waiting")
+def waiting(granted: ViewGuard, db: Db, request: Request):
+    """수강생 탭 이름 옆에 보일 대기 건수(009 AC12). 개수만 주고 코드·이메일·이름을 싣지 않는다.
+
+    `pending-auth` 목록은 코드를 보일 때마다 `code_revealed`를 기록하므로(C6, C9) 건수에는 쓸 수 없다.
+    이 API는 코드를 계산하지 않고 기록도 남기지 않는다. 대기 중인 인증은 목록과 같은 규칙(`_status`)으로 센다.
+    """
+    now = request.app.state.clock.now()
+    classroom_id = granted.resource.id
+    pending_auth = sum(1 for r in db.execute(_ROWS_SQL, (classroom_id,)) if _status(r, now) == "waiting")
+    join_requests = db.execute(
+        "SELECT COUNT(*) FROM join_requests WHERE classroom_id = ? AND status = 'pending'", (classroom_id,)
+    ).fetchone()[0]
+    return JSONResponse(
+        {"join_requests": join_requests, "pending_auth": pending_auth}, headers={"Cache-Control": "no-store"}
+    )
