@@ -36,7 +36,8 @@
 
 <Tabs.Root bind:ref={root} value={current} onValueChange={change} class="gap-0">
 	<!-- 좁은 화면에서는 가로로 밀어 볼 수 있다(AC33) -->
-	<div class="overflow-x-auto">
+	<!-- 스크롤해도 이동 경로 바로 아래에 남는다(009 AC23, 이동 경로 높이 3.75rem은 +layout.svelte) -->
+	<div class="sticky top-15 z-20 overflow-x-auto bg-background">
 		<Tabs.List class="min-w-max">
 			{#each COURSE_TABS as tab (tab.slug)}
 				{@const count = tab.slug === 'roster' ? waiting : 0}

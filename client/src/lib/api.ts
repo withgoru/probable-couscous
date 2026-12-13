@@ -370,6 +370,10 @@ export type ClassSession = {
 	created_at: string;
 	can_delete: boolean;
 	deck: SessionDeck | null;
+	/** 슬라이드 PDF(없으면 null). 회차 목록 응답에만 온다(009 T001). 옛 시험 자료와 맞추려고 선택 값으로 둔다. */
+	pdf?: { original_name: string; size_bytes: number } | null;
+	/** 회차의 퀴즈 개수(상태와 상관없이 모두). */
+	quiz_count?: number;
 };
 
 async function sendSession(fetchFn: FetchFn, url: string, method: string, title: string): Promise<ClassSession> {
