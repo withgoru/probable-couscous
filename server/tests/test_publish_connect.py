@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.config import PUBLISH_NOT_CONFIGURED
 from app.main import create_app
 from app.publish_connect import (
+    APP_KEY,
     EXPIRED,
     MADE_README,
     NOT_LISTED,
@@ -300,6 +301,28 @@ def test_deleted_repository_shows_unreachable(kim, room, fake_github):
     link(kim, room)
     fake_github.repo_id = 1
     assert card(kim, room)["connection"]["status"] == "unreachable"
+
+
+def break_app_key(pub):
+    """서버 `.env`의 개인 키가 PEM이 아닌 상태(줄바꿈이 사라진 한 줄 등)."""
+    pub.app.state.publish_github._private_key = "-----BEGIN RSA PRIVATE KEY-----MIIEow-----END RSA PRIVATE KEY-----"
+
+
+def test_unreadable_app_key_is_reported_as_a_server_setting_not_an_access_problem(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    break_app_key(pub)
+    listed = kim.get(f"/api/classrooms/{room}/publish/repos")
+    assert listed.status_code == 502
+    assert listed.json()["detail"] == APP_KEY != UNREACHABLE
+    assert ".env" in APP_KEY and "GITHUB_APP_PRIVATE_KEY" in APP_KEY and "다시 시작" in APP_KEY
+
+
+def test_unreadable_app_key_shows_on_the_connected_card(pub, kim, room, fake_github):
+    authorize(kim, room, fake_github)
+    link(kim, room)
+    break_app_key(pub)
+    connection = card(kim, room)["connection"]
+    assert connection == {"repo": "owner/repo", "status": "unknown", "visibility": "unknown", "message": APP_KEY}
 
 
 @pytest.mark.parametrize("failure", ["500", "502", "rate_limit"])
