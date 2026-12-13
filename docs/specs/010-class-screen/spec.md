@@ -2,7 +2,7 @@
 id: 010-class-screen
 title: 수업 화면 개선 (프로젝터 사이드바, 학생 데스크톱 화면, 출석 안내)
 milestone: M2
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 depends_on: [002-slide-sync, 003-attendance, 004-chat-identity, 005-quiz-min]
 screens: [프로젝터 화면(Projector), 학생 모바일 화면(Student), 교수 수업 화면(Main)]
 updated: 2026-12-14
