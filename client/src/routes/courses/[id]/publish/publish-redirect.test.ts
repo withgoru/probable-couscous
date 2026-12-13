@@ -14,16 +14,17 @@ function redirectOf(id: string, search = '') {
 	return null;
 }
 
-describe('임시 경로: 수업 후 공개 탭이 생기기 전까지 옛 관리 페이지로 넘긴다 (009 T003)', () => {
+describe('임시 경로: 연결 결과가 오면 T016 전까지 옛 관리 페이지로 넘긴다 (009 T003, T008)', () => {
 	it.each(['choose', 'refused', 'cancelled', 'github', 'not_installed'])('연결 결과 %s를 그대로 넘긴다', (code) => {
 		expect(redirectOf('41', `?publish=${code}`)).toEqual({ status: 302, location: `/courses/41/admin?publish=${code}` });
 	});
 
-	it('쿼리가 없어도 관리 페이지로 간다', () => {
-		expect(redirectOf('41')).toEqual({ status: 302, location: '/courses/41/admin' });
+	it('연결 결과(?publish=)가 없으면 넘기지 않고 탭 화면을 그대로 연다', () => {
+		expect(redirectOf('41')).toBeNull();
+		expect(redirectOf('41', '?x=1')).toBeNull();
 	});
 
 	it('이상한 강좌 번호는 주소에 안전하게 넣는다', () => {
-		expect(redirectOf('x/../y')?.location).toBe('/courses/x%2F..%2Fy/admin');
+		expect(redirectOf('x/../y', '?publish=choose')?.location).toBe('/courses/x%2F..%2Fy/admin?publish=choose');
 	});
 });
