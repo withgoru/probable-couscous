@@ -38,12 +38,16 @@ def _clock(request: Request) -> Clock:
 ClockDep = Annotated[Clock, Depends(_clock)]
 
 _COLUMNS = "id, title, status, sort_order, first_started_at, created_at"
-# 회차와 그 회차의 살아 있는 슬라이드 묶음(AC5: 업로드됨/비어 있음, 파일 이름, 시각, 슬라이드 수)
+# 회차와 그 회차의 살아 있는 슬라이드 묶음(AC5: 업로드됨/비어 있음, 파일 이름, 시각, 슬라이드 수),
+# 살아 있는 슬라이드 PDF(009 AC19)와 퀴즈 수. 회차마다 따로 부르지 않게 한 번의 조회로 함께 가져온다
 _LIST_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.first_started_at, s.created_at,
-       d.id AS deck_id, d.original_name, d.slide_count, d.size_bytes, d.uploaded_at, d.public
+       d.id AS deck_id, d.original_name, d.slide_count, d.size_bytes, d.uploaded_at, d.public,
+       p.original_name AS pdf_name, p.size_bytes AS pdf_size,
+       (SELECT COUNT(*) FROM quizzes q WHERE q.session_id = s.id AND q.classroom_id = s.classroom_id) AS quiz_count
   FROM class_sessions s
   LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL
+  LEFT JOIN session_pdfs p ON p.session_id = s.id AND p.classroom_id = s.classroom_id AND p.removed_at IS NULL
  WHERE s.classroom_id = ?
 """
 
@@ -94,6 +98,8 @@ def _item(row: sqlite3.Row, store: DeckStore, classroom_id: int) -> dict:
         "created_at": row["created_at"],
         "can_delete": row["first_started_at"] is None,  # AC4: 한 번도 시작하지 않은 회차만
         "deck": deck,
+        "pdf": None if row["pdf_name"] is None else {"original_name": row["pdf_name"], "size_bytes": row["pdf_size"]},
+        "quiz_count": row["quiz_count"],
     }
 
 
