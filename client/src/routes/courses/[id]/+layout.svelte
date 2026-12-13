@@ -5,6 +5,7 @@
 	import Breadcrumb from '#lib/components/Breadcrumb.svelte';
 	import { SESSIONS_LOAD_FAILED } from '#lib/courseNotice.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import ArchivedBanner from '#lib/components/ArchivedBanner.svelte';
 	import CourseTabs from '#lib/components/CourseTabs.svelte';
 	import { startCourseWaiting } from '#lib/courseWaiting.js';
 	import { courseTabOf, isClassScreen } from '#lib/routes.js';
@@ -73,7 +74,8 @@
 			</div>
 		</main>
 	{:else}
-		<!-- 보관 배너와 다시 열기 자리(T007 범위 밖: 보관 동작은 이후 작업) -->
+		<!-- 보관 배너와 다시 열기(009 T017). 보관 여부는 각 탭이 data.classroom.status로 읽는다 -->
+		{#if data.classroom}<ArchivedBanner classroom={data.classroom} />{/if}
 		{#if data.sessionsFailed}
 			<div class="mx-auto flex max-w-5xl flex-col items-start gap-3 px-6 pt-4 sm:px-8">
 				<ErrorNotice title={SESSIONS_LOAD_FAILED} />
