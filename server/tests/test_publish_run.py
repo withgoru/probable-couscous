@@ -14,6 +14,7 @@ from test_publish_preview import NOTE, Room, deck_zip, ended
 
 from app.main import create_app
 from app.publish_build import File
+from app.publish_connect import APP_KEY
 from app.publish_run import MAX_BYTES, MAX_FILES, check_limits
 
 LIMIT = "한 번에 파일 300개, 60MB까지 공개할 수 있습니다. 항목을 줄여 주세요."
@@ -476,6 +477,29 @@ def test_unreachable_repository_is_refused_before_an_attempt_is_made(pub, fake_g
     )
     refused(res, 409, "unreachable")
     assert attempts(pub) == []
+
+
+def test_unreadable_app_key_is_refused_with_the_server_setting_message(pub):
+    room, item = ready(pub)
+    payload = body(room, sel([item]))
+    pub.app.state.publish_github._private_key = "-----BEGIN RSA PRIVATE KEY-----MIIEow-----END RSA PRIVATE KEY-----"
+    res = room.prof.post(
+        f"/api/classrooms/{room.cid}/sessions/{room.sid}/publish", json=payload, headers=ORIGIN
+    )
+    refused(res, 502, "github", APP_KEY)
+    assert attempts(pub) == []
+
+
+def test_app_key_lost_during_an_upload_is_shown_as_a_server_setting_problem(pub):
+    room, item = ready(pub)
+    res = publish(room, sel([item]))
+    got = settle(pub, room, res.json()["attempt_id"])
+    assert got["state"] == "succeeded"
+    room2, item2 = ready(pub)
+    pub.app.state.publish_runner._github._private_key = "-----BEGIN RSA PRIVATE KEY-----MIIEow-----END RSA PRIVATE KEY-----"
+    res2 = publish(room2, sel([item2]))
+    failed = settle(pub, room2, res2.json()["attempt_id"])
+    assert failed["state"] == "failed" and failed["error_code"] == "app_key" and failed["message"] == APP_KEY
 
 
 # ---- 연결과 회차 상태

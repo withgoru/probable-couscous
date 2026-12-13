@@ -37,7 +37,7 @@ from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db, transaction
 from app.decks import live_deck
 from app.publish_build import File, PublishInputs, SentItem, build_files
-from app.publish_connect import RATE_LIMITED, SHA, UNKNOWN, current_link, open_connection
+from app.publish_connect import APP_KEY, RATE_LIMITED, SHA, UNKNOWN, current_link, open_connection
 from app.publish_deck import BLOCKED, deck_base_path, prepare_deck
 from app.publish_github import COMMITS_PER_PAGE, GitHubClient, PublishError
 from app.publish_oauth import WEB_URL
@@ -369,7 +369,7 @@ def _runner(request: Request) -> PublishRunner:
 def _github_failure(err: PublishError) -> HTTPException:
     if err.code == "no_access":
         return refuse(409, "unreachable", UNREACHABLE)
-    message = RATE_LIMITED if err.code == "rate_limit" else UNKNOWN
+    message = {"rate_limit": RATE_LIMITED, "app_key": APP_KEY}.get(err.code, UNKNOWN)
     return refuse(502, "github", message)
 
 
@@ -451,7 +451,7 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
     if repo is None:
         if connection["status"] == "unreachable":
             raise refuse(409, "unreachable", UNREACHABLE)
-        raise refuse(502, "github", UNKNOWN)
+        raise refuse(502, "github", connection["message"] or UNKNOWN)
     folder = session_folder_for(db, classroom_id, session_id, session["title"])
     started = None if session["started_at"] is None else datetime.fromisoformat(session["started_at"])
     try:
@@ -570,7 +570,7 @@ def unpublish(session_id: int, body: UnpublishBody, request: Request, granted: R
     if repo is None:
         if connection["status"] == "unreachable":
             raise refuse(409, "unreachable", UNREACHABLE)
-        raise refuse(502, "github", UNKNOWN)
+        raise refuse(502, "github", connection["message"] or UNKNOWN)
     token = secrets.token_urlsafe(24)
     now = request.app.state.clock.now().isoformat()
     with transaction(db):  # 쓰기 잠금 안에서 다시 확인한다(두 번 눌러도 한 번, AC17)
@@ -624,5 +624,5 @@ def publish_attempt(session_id: int, attempt_id: int, request: Request, granted:
         }
     else:
         code = row["error_kind"]
-        body = {"state": "failed", "error_code": code, "message": RATE_LIMITED if code == "rate_limit" else FAILED}
+        body = {"state": "failed", "error_code": code, "message": {"rate_limit": RATE_LIMITED, "app_key": APP_KEY}.get(code, FAILED)}
     return JSONResponse(body, headers={"Cache-Control": "no-store"})

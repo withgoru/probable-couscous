@@ -44,7 +44,7 @@ _PROTECTED = ("protected branch", "rule violation", "through a pull request")
 
 
 class PublishError(Exception):
-    """올리지 못했다. `code`는 `rate_limit`·`no_access`·`conflict`·`protected`·`unknown` 중 하나다."""
+    """올리지 못했다. `code`는 `rate_limit`·`no_access`·`app_key`·`conflict`·`protected`·`unknown` 중 하나다."""
 
     def __init__(self, code: str, *, uncertain: bool = False) -> None:
         super().__init__(code)
@@ -169,8 +169,8 @@ class GitHubClient:
     def _token(self, installation_id: int, body: dict) -> str:
         try:
             jwt_token = app_jwt(self._app_id, self._private_key, int(self._clock.now().timestamp()))
-        except AppKeyError:
-            raise PublishError("no_access") from None
+        except AppKeyError:  # 서버 설정 문제라 저장소 접근 문제와 문구를 나눈다
+            raise PublishError("app_key") from None
         reply = self._send("POST", f"/app/installations/{int(installation_id)}/access_tokens", jwt_token, body)
         if reply.status == 422:  # 설치에서 뺀 저장소는 토큰 발급이 422다
             raise PublishError("no_access")

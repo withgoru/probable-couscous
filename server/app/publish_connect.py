@@ -33,6 +33,10 @@ MADE_README = "빈 저장소라 published/README.md를 만들었습니다."
 EXPIRED = "GitHub 확인 시간이 지났습니다. '저장소 연결'을 다시 눌러 주세요."
 NOT_LISTED = "고를 수 없는 저장소입니다. GitHub 설치 설정에서 저장소를 추가한 뒤 다시 골라 주세요."
 UNREACHABLE = "저장소에 접근할 수 없습니다. GitHub에서 설치 상태를 확인하고 다시 연결해 주세요."
+APP_KEY = (
+    "서버의 GitHub 앱 개인 키를 읽을 수 없습니다. 서버 .env의 GITHUB_APP_PRIVATE_KEY가 PEM 형식인지"
+    " (한 줄로 쓸 때는 줄바꿈을 \\n으로) 확인하고 서버를 다시 시작해 주세요."
+)
 UNKNOWN = "저장소 상태를 확인하지 못했습니다. 잠시 뒤 다시 열어 주세요."
 RATE_LIMITED = "GitHub가 잠시 요청을 막았습니다. 잠시 뒤 다시 눌러 주세요."
 
@@ -164,7 +168,7 @@ def _allowed(request: Request, granted: Granted) -> dict[int, int]:
 
 
 def _github_failure(err: PublishError) -> HTTPException:
-    message = {"no_access": UNREACHABLE, "rate_limit": RATE_LIMITED}.get(err.code, UNKNOWN)
+    message = {"no_access": UNREACHABLE, "rate_limit": RATE_LIMITED, "app_key": APP_KEY}.get(err.code, UNKNOWN)
     return HTTPException(status_code=502, detail=message)
 
 
@@ -285,7 +289,10 @@ def open_connection(github: GitHubClient | None, link: sqlite3.Row) -> tuple[dic
             repo = github.open(link["installation_id"], link["repo_id"])
             name, status, visibility = repo.full_name, "connected", _visibility(repo.private)
         except PublishError as err:
-            status, message = ("unreachable", UNREACHABLE) if err.code == "no_access" else ("unknown", UNKNOWN)
+            status, message = {
+                "no_access": ("unreachable", UNREACHABLE),
+                "app_key": ("unknown", APP_KEY),
+            }.get(err.code, ("unknown", UNKNOWN))
     return {"repo": name, "status": status, "visibility": visibility, "message": message}, repo
 
 
