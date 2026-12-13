@@ -1,5 +1,5 @@
 import { isRedirect } from '@sveltejs/kit';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSession, urlOutOfSync } from './auth';
 
 const ME = { github_id: 101, login: 'kim' };
@@ -91,5 +91,62 @@ describe('뒤로 가기 뒤 주소 맞추기 (AC4)', () => {
 
 	it('해시는 비교하지 않는다', () => {
 		expect(urlOutOfSync(shown, { pathname: '/login', search: '' })).toBe(false);
+	});
+});
+
+describe('로그인 뒤 돌아오기 (009 오류와 예외: 로그인이 끊김)', () => {
+	let data: Map<string, string>;
+	beforeEach(() => {
+		data = new Map();
+		vi.stubGlobal('sessionStorage', {
+			getItem: (k: string) => data.get(k) ?? null,
+			setItem: (k: string, v: string) => void data.set(k, v),
+			removeItem: (k: string) => void data.delete(k)
+		});
+	});
+
+	it('로그인 없이 강좌 화면을 열면 가려던 경로를 적고 로그인 화면으로 보낸다', async () => {
+		const result = await redirectOf(loadSession(loggedOut, at('/courses/42/sessions?x=1')));
+		expect(result).toEqual({ status: 302, location: '/login' }); // 주소에 경로를 싣지 않는다
+		expect([...data.values()]).toEqual(['/courses/42/sessions?x=1']);
+	});
+
+	it('강좌 화면이 아닌 곳에서 로그인으로 보내질 때는 적지 않는다', async () => {
+		await redirectOf(loadSession(loggedOut, at('/mypage')));
+		expect(data.size).toBe(0);
+	});
+
+	it('로그인한 뒤 첫 화면(/courses)에서 적어 둔 경로로 간다', async () => {
+		await redirectOf(loadSession(loggedOut, at('/courses/42/sessions')));
+		const result = await redirectOf(loadSession(loggedIn, at('/courses')));
+		expect(result).toEqual({ status: 302, location: '/courses/42/sessions' });
+	});
+
+	it('한 번 쓴 경로는 지워서 다음에 /courses를 열면 그대로 열린다', async () => {
+		await redirectOf(loadSession(loggedOut, at('/courses/42')));
+		await redirectOf(loadSession(loggedIn, at('/courses')));
+		expect(data.size).toBe(0);
+		expect(await loadSession(loggedIn, at('/courses'))).toEqual({ me: ME });
+	});
+
+	it.each(['//evil.example', 'https://evil.example/courses/1', '/courses/x', ''])(
+		'적혀 있는 값이 %j처럼 이상하면 무시하고 /courses를 연다',
+		async (bad) => {
+			data.set('login-return', bad);
+			expect(await redirectOf(loadSession(loggedIn, at('/courses')))).toBeNull();
+			expect(data.size).toBe(0);
+		}
+	);
+
+	it('로그인하지 않은 채 로그인 화면을 열 때는 적어 둔 경로를 건드리지 않는다', async () => {
+		data.set('login-return', '/courses/42');
+		await loadSession(loggedOut, at('/login'));
+		expect(data.get('login-return')).toBe('/courses/42');
+	});
+
+	it('/courses가 아닌 화면에서는 이동하지 않는다(적어 둔 경로는 지운다)', async () => {
+		data.set('login-return', '/courses/42');
+		expect(await loadSession(loggedIn, at('/mypage'))).toEqual({ me: ME });
+		expect(data.size).toBe(0);
 	});
 });

@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import { fetchMe, type Me } from './api';
+import { rememberReturn, takeReturn } from './loginReturn';
 
 /** 로그인하지 않아도 열리는 화면. 나머지는 모두 로그인이 필요하다(없는 주소도 로그인 화면으로 보낸다). */
 const PUBLIC_PATHS = new Set(['/login']);
@@ -22,7 +23,15 @@ export async function loadSession(
 ): Promise<{ me: Me | null }> {
 	if (isStudentPath(url.pathname)) return { me: null }; // 학생 화면은 교수 로그인을 묻지 않는다
 	const me = await fetchMe(fetchFn);
-	if (!me && !isPublic(url.pathname)) redirect(302, '/login');
+	if (!me && !isPublic(url.pathname)) {
+		rememberReturn(url); // 로그인한 뒤 가려던 강좌 화면으로 돌아온다(009)
+		redirect(302, '/login');
+	}
+	if (me) {
+		// 로그인 뒤 첫 화면(/courses)이면 적어 둔 곳으로 간다. 어디서든 한 번 보면 지운다(오래된 값이 나중에 튀지 않게)
+		const back = takeReturn();
+		if (back && url.pathname === '/courses') redirect(302, back);
+	}
 	return { me };
 }
 
