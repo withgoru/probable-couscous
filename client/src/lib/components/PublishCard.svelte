@@ -29,6 +29,7 @@
 		archived,
 		sessions,
 		returned = null,
+		only = null,
 		onPublish = () => {},
 		onReturnedHandled = () => {},
 		navigate = (url: string) => location.assign(url)
@@ -37,6 +38,8 @@
 		archived: boolean;
 		sessions: ClassSession[];
 		returned?: string | null;
+		/** 009 AC26. 회차 번호를 주면 회차 화면의 공개 구역 모양이다: 그 회차 한 줄만 보이고 연결·바꾸기·끊기·공개 기록은 없다(강좌의 수업 후 공개 탭에서만 한다). */
+		only?: number | null;
 		onPublish?: (sessionId: number, republish?: boolean) => void;
 		onReturnedHandled?: () => void;
 		navigate?: (url: string) => void;
@@ -113,7 +116,10 @@
 	const connection = $derived(data?.connection ?? null);
 	const configured = $derived(data?.configured ?? false);
 	const states = $derived(new Map((data?.sessions ?? []).map((s) => [s.session_id, s])));
-	const canChange = $derived(!archived && configured && connection !== null);
+	const zone = $derived(only !== null);
+	const shown = $derived(zone ? sessions.filter((s) => s.id === only) : sessions);
+	const canChange = $derived(!zone && !archived && configured && connection !== null);
+	const tabHref = $derived(`/courses/${classroomId}/publish`);
 
 	// 연결 전에 공개를 눌렀을 때의 안내(AC8)
 	let needConnect = $state(false);
@@ -166,7 +172,7 @@
 
 	onMount(() => {
 		load();
-		if (returned && !archived) {
+		if (!zone && returned && !archived) {
 			if (returned === 'choose') choose();
 			else if (returned in PROVISIONAL.returned) returnedProblem = PROVISIONAL.returned[returned];
 		}
@@ -196,8 +202,8 @@
 	}
 </script>
 
-<section class="card" aria-labelledby="publish-title">
-	<div class="card-header">
+<section class="card" aria-labelledby={zone ? undefined : 'publish-title'} aria-label={zone ? SPEC.title : undefined}>
+	{#if !zone}<div class="card-header">
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<h2 id="publish-title" class="card-title flex items-center gap-2 text-xl">
 				<Icon name="git-branch" />{SPEC.title}
@@ -213,7 +219,7 @@
 				</div>
 			{/if}
 		</div>
-	</div>
+	</div>{/if}
 	<div class="card-content flex flex-col gap-4">
 		{#if loadFailed && !data}
 			<ErrorNotice title={PROVISIONAL.loadFailed.title} hint={PROVISIONAL.loadFailed.hint} />
@@ -228,6 +234,12 @@
 				<Icon name="warning-circle" />
 				<div class="alert-description">{data.message}</div>
 			</div>
+		{:else if zone && data && connection === null && !archived}
+			<p class="text-sm">
+				저장소가 연결되어 있지 않습니다. <a href={tabHref} class="underline">수업 후 공개 탭</a>에서 연결하세요.
+			</p>
+		{:else if zone}
+			<!-- 연결된 저장소의 상태와 바꾸기·끊기는 수업 후 공개 탭에 있다 -->
 		{:else if data && connection === null && !archived}
 			<p class="text-sm">{SPEC.intro}</p>
 			{#if choosing === null}
@@ -323,7 +335,14 @@
 			</div>
 		{/if}
 
-		{#if needConnect && !archived && connection === null && configured}
+		{#if needConnect && !archived && connection === null && configured && zone}
+			<div role="status" class="alert alert-info">
+				<Icon name="info-circle" />
+				<div class="alert-description">
+					{SPEC.needConnect} <a href={tabHref} class="underline">수업 후 공개 탭</a>으로 가세요.
+				</div>
+			</div>
+		{:else if needConnect && !archived && connection === null && configured}
 			<div role="status" class="alert alert-info">
 				<Icon name="info-circle" />
 				<div class="flex flex-col items-start gap-2">
@@ -363,9 +382,9 @@
 
 		<!-- 회차 행: 공개 상태, 공개 버튼, 슬라이드 PDF -->
 		<div class="flex flex-col">
-			<h3 class="pb-2 text-sm font-semibold">{SPEC.sessions}</h3>
+			{#if !zone}<h3 class="pb-2 text-sm font-semibold">{SPEC.sessions}</h3>{/if}
 			<ul class="flex flex-col">
-				{#each sessions as session (session.id)}
+				{#each shown as session (session.id)}
 					<PublishSessionRow
 						{classroomId}
 						{session}
@@ -381,13 +400,14 @@
 							confirmingUnpublish = id;
 						}}
 						busy={confirmingUnpublish !== null || (job !== null && (job.phase === 'running' || job.phase === 'checking'))}
+						showPdf={!zone}
 						onNeedConnect={() => (needConnect = true)}
 					/>
 				{/each}
 			</ul>
 		</div>
 
-		{#if data?.configured}
+		{#if data?.configured && !zone}
 			<PublishRecords {classroomId} version={recordsVersion} />
 		{/if}
 	</div>

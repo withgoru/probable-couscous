@@ -18,6 +18,7 @@
 		onRepublish = () => {},
 		onUnpublish = () => {},
 		busy = false,
+		showPdf = true,
 		onNeedConnect
 	}: {
 		classroomId: number;
@@ -31,6 +32,8 @@
 		onUnpublish?: (sessionId: number) => void;
 		/** 이 강좌의 회차 하나를 내리는 중이면 다시 공개·내리기를 막는다. */
 		busy?: boolean;
+		/** 회차 화면의 공개 구역은 PDF를 자료 구역에서 다루므로 숨긴다. */
+		showPdf?: boolean;
 		onNeedConnect: () => void;
 	} = $props();
 
@@ -108,5 +111,7 @@
 			<Icon name="refresh" class="size-4" />공개 결과를 확인하는 중…
 		</p>
 	{/if}
-	<SessionPdfLine {classroomId} sessionId={session.id} title={session.title} editable={!archived} />
+	{#if showPdf}
+		<SessionPdfLine {classroomId} sessionId={session.id} title={session.title} editable={!archived} />
+	{/if}
 </li>
