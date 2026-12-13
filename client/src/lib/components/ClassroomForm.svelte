@@ -2,6 +2,8 @@
 	import { onMount } from 'svelte';
 	import { ApiError, type Classroom } from '#lib/api.js';
 	import Icon from '#lib/components/Icon.svelte';
+	import UnsavedDialog from '#lib/components/UnsavedDialog.svelte';
+	import { unsavedGuard } from '#lib/unsavedGuard.svelte.js';
 
 	// 새로 만들기와 복제가 같은 폼을 쓴다. 무엇을 보낼지(save)와 처음 채울 값은 부르는 쪽이 정한다
 	let {
@@ -34,6 +36,11 @@
 	let saving = $state(false);
 	let error = $state<string | null>(null);
 	let nameInput: HTMLInputElement;
+	let saved = $state(false); // 저장한 뒤에는 입력이 남아 있어도 묻지 않는다
+
+	// 처음 값에서 바뀐 입력이 있고 아직 저장하지 않았을 때만 나가기 전에 묻는다(009 오류와 예외)
+	// svelte-ignore state_referenced_locally
+	const guard = unsavedGuard(() => !saved && (name !== initialName || section !== initialSection));
 
 	const blank = $derived(name.trim() === '');
 	const describedBy = $derived([blank ? 'name-hint' : null, error ? 'create-error' : null].filter(Boolean).join(' '));
@@ -53,6 +60,7 @@
 				name: name.trim(),
 				section_name: section.trim() === '' ? null : section.trim()
 			});
+			saved = true;
 			await onCreated(created);
 		} catch (e) {
 			// 서버가 준 안내(ApiError)는 그대로, 연결 문제는 해결 방법과 함께 알려 준다
@@ -113,3 +121,4 @@
 		<button type="button" class="btn btn-outline" onclick={onCancel}>취소</button>
 	</div>
 </form>
+<UnsavedDialog {guard} />

@@ -5,6 +5,7 @@
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
 	import ClassroomCard from '#lib/components/ClassroomCard.svelte';
 	import ClassroomForm from '#lib/components/ClassroomForm.svelte';
+	import EmptyCourses from '#lib/components/EmptyCourses.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { PROVISIONAL, SPEC } from '#lib/publishText.js';
@@ -35,13 +36,9 @@
 		active: data.classrooms.filter((c) => c.status === 'active'),
 		archived: data.classrooms.filter((c) => c.status === 'archived')
 	});
-	const EMPTY = {
-		active: "진행 중인 강좌가 없습니다. '새 강좌 만들기'로 시작하세요.",
-		archived: '보관된 강좌가 없습니다.'
-	};
 
-	function startCreate() {
-		form = { key: ++formCount, source: null, opener: createButton };
+	function startCreate(opener: HTMLElement = createButton) {
+		form = { key: ++formCount, source: null, opener };
 		created = null;
 		tab = 'active'; // 새 강좌는 진행 중 목록 맨 앞에 생긴다
 	}
@@ -110,7 +107,7 @@
 			class="btn btn-default"
 			aria-expanded={form !== null && form.source === null}
 			aria-controls="create-form"
-			onclick={startCreate}
+			onclick={() => startCreate()}
 		>
 			<Icon name="plus" />새 강좌 만들기
 		</button>
@@ -171,7 +168,11 @@
 		{#each ['active', 'archived'] as const as status (status)}
 			<Tabs.Content value={status} class="pt-4">
 				{#if byStatus[status].length === 0}
-					<p class="text-sm text-muted-foreground">{EMPTY[status]}</p>
+					{#if status === 'active'}
+						<EmptyCourses onCreate={startCreate} />
+					{:else}
+						<p class="text-sm text-muted-foreground">보관된 강좌가 없습니다.</p>
+					{/if}
 				{:else}
 					<ul class="grid grid-cols-[repeat(auto-fit,minmax(min(20rem,100%),1fr))] gap-4">
 						{#each byStatus[status] as classroom (classroom.id)}

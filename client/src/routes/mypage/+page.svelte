@@ -1,4 +1,9 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { tick } from 'svelte';
+	import { createClassroom, type Classroom } from '#lib/api.js';
+	import ClassroomForm from '#lib/components/ClassroomForm.svelte';
+	import EmptyCourses from '#lib/components/EmptyCourses.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import type { PageProps } from './$types';
 
@@ -9,13 +14,70 @@
 		{ label: '보관된 강좌', value: data.counts.archived },
 		{ label: '진행 중 수강생', value: data.active_students }
 	]);
+
+	// 새 강좌 폼(내 강좌와 같은 폼). key가 바뀌면 폼이 새로 만들어져 이전 입력이 남지 않는다
+	let form = $state<{ key: number; opener: HTMLElement } | null>(null);
+	let formCount = 0;
+	let created = $state<string | null>(null);
+	let createButton: HTMLButtonElement;
+
+	function startCreate(opener: HTMLElement = createButton) {
+		form = { key: ++formCount, opener };
+		created = null;
+	}
+
+	async function closeForm(backToOpener = true) {
+		const opener = form?.opener;
+		form = null;
+		await tick();
+		// 만든 뒤에는 눌렀던 빈 상태 버튼이 사라질 수 있어 새 강좌 만들기 버튼으로 간다
+		(backToOpener && opener && opener.isConnected ? opener : createButton)?.focus();
+	}
+
+	async function onCreated(classroom: Classroom) {
+		await invalidate('app:classrooms'); // 진행 중 목록 맨 앞에 새 강좌가 온다
+		created = classroom.name;
+		await closeForm(false);
+	}
+
 	const openName = (name: string, section: string | null) => `열기: ${name}${section ? ` (${section})` : ''}`;
 </script>
 
 <svelte:head><title>마이페이지 · 강의 상호작용 도구</title></svelte:head>
 
 <main class="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-8 sm:px-8">
-	<h1 class="text-3xl font-bold tracking-tight">마이페이지</h1>
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		<h1 class="text-3xl font-bold tracking-tight">마이페이지</h1>
+		<button
+			bind:this={createButton}
+			type="button"
+			class="btn btn-default"
+			aria-expanded={form !== null}
+			aria-controls="create-form"
+			onclick={() => startCreate()}
+		>
+			<Icon name="plus" />새 강좌 만들기
+		</button>
+	</div>
+
+	{#if created}
+		<div role="status" class="alert alert-info">
+			<Icon name="check" />
+			<div class="alert-title">강좌를 만들었습니다: {created}</div>
+		</div>
+	{/if}
+
+	{#if form}
+		{#key form.key}
+			<ClassroomForm
+				title="새 강좌 만들기"
+				description="분반 이름은 비워 둘 수 있습니다."
+				save={createClassroom}
+				{onCreated}
+				onCancel={() => closeForm()}
+			/>
+		{/key}
+	{/if}
 
 	<section class="card" aria-label="프로필">
 		<div class="card-content flex items-center gap-4">
@@ -45,9 +107,7 @@
 	<section class="flex flex-col gap-3">
 		<h2 class="text-xl font-semibold">진행 중 강좌</h2>
 		{#if data.active_classrooms.length === 0}
-			<p class="text-sm text-muted-foreground">
-				진행 중인 강좌가 없습니다. <a href="/courses" class="underline">내 강좌에서 만들기</a>
-			</p>
+			<EmptyCourses onCreate={startCreate} />
 		{:else}
 			<ul class="flex flex-col gap-3">
 				{#each data.active_classrooms as classroom (classroom.id)}
@@ -60,7 +120,7 @@
 								</p>
 							</div>
 							<a
-								href="/courses/{classroom.id}/admin"
+								href="/courses/{classroom.id}"
 								class="btn btn-default"
 								aria-label={openName(classroom.name, classroom.section_name)}>열기</a
 							>
