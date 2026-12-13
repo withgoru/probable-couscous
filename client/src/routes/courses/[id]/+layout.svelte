@@ -1,0 +1,57 @@
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { courseCrumbLabel } from '#lib/breadcrumb.js';
+	import Breadcrumb from '#lib/components/Breadcrumb.svelte';
+	import { SESSIONS_LOAD_FAILED } from '#lib/courseNotice.js';
+	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import { isClassScreen } from '#lib/routes.js';
+	import type { CourseLayoutData } from './+layout.js';
+
+	// 009 T007. 강좌 화면의 틀: 이동 경로, (T008) 탭 줄, 본문. 강좌와 회차 목록은 +layout.ts가 불러온다.
+	let { data, children }: { data: CourseLayoutData; children: import('svelte').Snippet } = $props();
+
+	const classScreen = $derived(isClassScreen(page.url.pathname)); // 수업 중 화면에는 이동 경로를 덧씌우지 않는다
+	const steps = $derived(
+		data.classroom
+			? [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom) }]
+			: [{ label: '내 강좌', href: '/courses' }, { label: '강좌' }]
+	);
+	let retrying = $state(false);
+	async function retry() {
+		retrying = true;
+		try {
+			await invalidate('app:sessions');
+		} finally {
+			retrying = false;
+		}
+	}
+</script>
+
+{#if classScreen}
+	{@render children()}
+{:else}
+	<div class="mx-auto flex max-w-5xl flex-col gap-4 px-6 pt-4 sm:px-8">
+		<Breadcrumb {steps} />
+	</div>
+	{#if data.notice}
+		<main class="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-8 sm:px-8">
+			<ErrorNotice title={data.notice.message} />
+			<div class="flex flex-wrap gap-2 self-start">
+				{#if data.notice.status !== 404}
+					<button type="button" class="btn btn-outline" disabled={retrying} onclick={retry}>다시 시도</button>
+				{/if}
+				<a href="/courses" class="btn btn-outline">내 강좌로 돌아가기</a>
+			</div>
+		</main>
+	{:else}
+		<!-- 보관 배너와 다시 열기 자리(T007 범위 밖: 보관 동작은 이후 작업) -->
+		{#if data.sessionsFailed}
+			<div class="mx-auto flex max-w-5xl flex-col items-start gap-3 px-6 pt-4 sm:px-8">
+				<ErrorNotice title={SESSIONS_LOAD_FAILED} />
+				<button type="button" class="btn btn-outline" disabled={retrying} onclick={retry}>다시 시도</button>
+			</div>
+		{/if}
+		{@render children()}
+	{/if}
+{/if}
