@@ -121,7 +121,7 @@ def setup(
     ):
         return back("/courses?publish=expired")
     classroom_id = started["classroom"]
-    card = f"/courses/{classroom_id}/admin?publish="
+    card = f"/courses/{classroom_id}/publish?publish="
     classroom = load_classroom(classroom_id, db)
     if classroom is None or not decide(granted.actor, Action.PUBLISH_RUN, classroom):
         return back(card + "refused")
