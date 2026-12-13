@@ -28,7 +28,7 @@
 		<span class="flex items-center gap-2"><Icon name="presentation" class="size-4" />진행 회차 {classroom.session_count}</span>
 	</div>
 	<div class="card-footer flex-wrap">
-		<a href="/courses/{classroom.id}/admin" class="btn btn-default flex-1">{archived ? '기록 보기' : '열기'}</a>
+		<a href="/courses/{classroom.id}" class="btn btn-default flex-1">{archived ? '기록 보기' : '열기'}</a>
 		<button
 			type="button"
 			class="btn btn-outline flex-1"

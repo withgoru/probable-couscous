@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
+const nav = vi.hoisted(() => ({ beforeNavigate: vi.fn(), invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
 const api = vi.hoisted(() => ({ createClassroom: vi.fn(), cloneClassroom: vi.fn(), archiveClassroom: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('#lib/api.js', async (original) => ({
@@ -69,8 +69,8 @@ describe('내 강좌 목록 (AC7)', () => {
 		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
 		expect(cardTitles()).toEqual(['데이터베이스', '웹 프로그래밍']);
 		expect(screen.getAllByRole('link', { name: '열기' }).map((a) => a.getAttribute('href'))).toEqual([
-			'/courses/3/admin',
-			'/courses/2/admin'
+			'/courses/3',
+			'/courses/2'
 		]);
 		expect(screen.queryByRole('link', { name: '기록 보기' })).toBeNull();
 	});
@@ -104,7 +104,7 @@ describe('내 강좌 목록 (AC7)', () => {
 		const card = screen.getByRole('heading', { level: 2, name: '웹 프로그래밍' }).closest('li') as HTMLElement;
 		expect(within(card).getByText('월수반')).toBeTruthy();
 		expect(within(card).getByText('보관됨').className).toContain('badge-secondary');
-		expect(within(card).getByRole('link', { name: '기록 보기' }).getAttribute('href')).toBe('/courses/1/admin');
+		expect(within(card).getByRole('link', { name: '기록 보기' }).getAttribute('href')).toBe('/courses/1');
 		expect(screen.queryByRole('link', { name: '열기' })).toBeNull();
 	});
 
@@ -131,10 +131,43 @@ describe('내 강좌 목록 (AC7)', () => {
 		await waitFor(() => expect(tab(/보관됨/).getAttribute('aria-selected')).toBe('true'));
 	});
 
-	it('강좌가 없으면 빈 화면이 아니라 다음에 할 일을 알려 준다', async () => {
+	it('진행 중 강좌가 없으면 "아직 강좌가 없습니다."와 큰 첫 강좌 만들기가 보이고, 누르면 같은 폼이 열린다 (AC8)', async () => {
 		render(CoursesPage, { params: {}, data: { me: null, classrooms: [], counts: { active: 0, archived: 0 } } });
-		expect(screen.getByText(/진행 중인 강좌가 없습니다/)).toBeTruthy();
-		expect(screen.getByText(/새 강좌 만들기/, { selector: 'p *, p' })).toBeTruthy();
+		expect(screen.getByText('아직 강좌가 없습니다.')).toBeTruthy();
+		const first = screen.getByRole('button', { name: '첫 강좌 만들기' });
+		expect(first.className).toContain('btn-lg');
+		await fireEvent.click(first);
+		expect(screen.getByRole('heading', { name: '새 강좌 만들기' })).toBeTruthy();
+		expect(screen.getByLabelText('강좌 이름')).toBeTruthy();
+	});
+
+	it('진행 중 강좌만 없고 보관된 강좌가 있어도 첫 강좌 만들기가 보인다 (AC8)', () => {
+		render(CoursesPage, { params: {}, data: { me: null, classrooms: [item(1, '옛 강좌', null, 'archived', 3)], counts: { active: 0, archived: 1 } } });
+		expect(screen.getByRole('button', { name: '첫 강좌 만들기' })).toBeTruthy();
+	});
+
+	it('강좌가 있으면 첫 강좌 만들기는 없다', () => {
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(screen.queryByRole('button', { name: '첫 강좌 만들기' })).toBeNull();
+		expect(screen.queryByText('아직 강좌가 없습니다.')).toBeNull();
+	});
+
+	it('폼에 입력이 있으면 입력 보호를 건다 (AC7)', async () => {
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		await fireEvent.click(screen.getByRole('button', { name: /새 강좌 만들기/ }));
+		const navigate = nav.beforeNavigate.mock.calls.at(-1)![0] as (n: unknown) => void;
+		const cancel = vi.fn();
+		const attempt = () => navigate({ cancel, to: { url: new URL('http://localhost/mypage') }, type: 'link', willUnload: false });
+		attempt();
+		expect(cancel).not.toHaveBeenCalled(); // 비어 있으면 묻지 않는다
+		await fireEvent.input(screen.getByLabelText('강좌 이름'), { target: { value: '알고' } });
+		attempt();
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect(await screen.findByText('입력한 내용이 사라집니다. 나갈까요?')).toBeTruthy();
+	});
+
+	it('보관된 강좌가 없으면 그렇게 알린다', async () => {
+		render(CoursesPage, { params: {}, data: { me: null, classrooms: [], counts: { active: 0, archived: 0 } } });
 		await openTab(/보관됨/);
 		expect(screen.getByText('보관된 강좌가 없습니다.')).toBeTruthy();
 	});

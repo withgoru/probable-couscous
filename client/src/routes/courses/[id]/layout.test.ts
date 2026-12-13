@@ -151,14 +151,15 @@ describe('강좌 레이아웃 화면', () => {
 });
 
 describe('강좌 주소 /courses/[id]', () => {
-	it('회차 탭으로 보낸다', async () => {
+	// 임시(T018): 탭 라우트가 생기는 T008 전까지 기존 관리 페이지로 보낸다. T008이 `/sessions`로 되돌린다
+	it('기존 관리 페이지로 보낸다(T008 전 임시)', async () => {
 		const page = await import('./+page.js');
 		try {
 			page.load({ params: { id: '7' }, url: new URL('http://localhost/courses/7') } as never);
 			expect.unreachable();
 		} catch (e) {
 			expect((e as { status: number; location: string }).status).toBe(302);
-			expect((e as { location: string }).location).toBe('/courses/7/sessions');
+			expect((e as { location: string }).location).toBe('/courses/7/admin');
 		}
 	});
 });
