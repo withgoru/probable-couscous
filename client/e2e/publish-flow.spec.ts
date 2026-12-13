@@ -32,7 +32,7 @@ async function professor(browser: import('@playwright/test').Browser) {
 }
 
 async function connect(page: Page, roomId: number) {
-	await page.goto(`/courses/${roomId}/admin`);
+	await page.goto(`/courses/${roomId}/admin`); // 공개 흐름의 나머지는 T021에서 새 주소로 옮긴다
 	await noTransitions(page);
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	// GitHub 설치 화면(가짜 서버에는 화면이 없다)에서 돌아오는 것을 흉내 낸다. 링크가 가리키는 설치 주소는 실제 서버가 받아
@@ -46,7 +46,7 @@ async function connect(page: Page, roomId: number) {
 	const state = location.searchParams.get('state');
 	const { code } = await (await page.request.post('/api/test/github/oauth-code', { headers: { Origin: BASE } })).json();
 	await page.goto(`/api/publish/github/setup?state=${state}&code=${code}`);
-	await expect(page).toHaveURL(new RegExp(`/courses/${roomId}/admin$`));
+	await expect(page).toHaveURL(new RegExp(`/courses/${roomId}/publish$`));
 	await expect(card.getByText('연결됨')).toBeVisible();
 	await expect(card.getByText('owner/repo').first()).toBeVisible();
 	return card;
@@ -145,7 +145,7 @@ test('수업 → 학생 데이터 → 종료 → 연결 → 공개 → 다시 �
 	noStudentData(g);
 
 	// 회차 상태와 두 번 누름: 카드는 "공개됨 · 날짜"
-	await page.getByRole('button', { name: '관리 페이지로' }).first().click();
+	await page.getByRole('button', { name: '수업 후 공개로' }).first().click();
 	await expect(card.getByText(/공개됨 · \d{4}-\d{2}-\d{2}/)).toBeVisible();
 
 	// 다시 공개: 같은 준비 화면, 보낸 항목 하나를 뺀다 → 그 파일이 저장소에서 사라지고 확인 상자는 다시 눌러야 한다
@@ -166,7 +166,7 @@ test('수업 → 학생 데이터 → 종료 → 연결 → 공개 → 다시 �
 	noStudentData(g);
 
 	// 내리기: 확인 문구 → 이 회차 폴더의 파일이 모두 사라지고 회차는 "공개 안 함"
-	await page.getByRole('button', { name: '관리 페이지로' }).first().click();
+	await page.getByRole('button', { name: '수업 후 공개로' }).first().click();
 	await row.getByRole('button', { name: /^내리기: / }).click();
 	const dialog = page.getByRole('alertdialog');
 	await expect(dialog).toContainText('저장소에서 이 회차 폴더를 지우는 새 기록을 남깁니다. 이전에 올린 내용은 저장소 기록에 계속 남아 있습니다.');
