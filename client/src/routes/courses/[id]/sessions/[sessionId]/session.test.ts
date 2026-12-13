@@ -2,20 +2,23 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn(), beforeNavigate: vi.fn() }));
 const api = vi.hoisted(() => ({
 	fetchAttendanceTable: vi.fn(async () => ({ started: false })),
 	fetchSessionChat: vi.fn(async (): Promise<unknown[]> => []),
 	fetchLookups: vi.fn(async (): Promise<unknown[]> => []),
 	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => []),
 	fetchPdfInfo: vi.fn(async () => null),
+	fetchPublishCard: vi.fn(async () => ({ configured: true, message: null, connection: null, settings_url: null, sessions: [] })),
 	startSession: vi.fn(async () => ({})),
-	resumeSession: vi.fn(async () => ({}))
+	resumeSession: vi.fn(async () => ({})),
+	renameSession: vi.fn(),
+	deleteSession: vi.fn()
 }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
 
-import { fireEvent, waitFor } from '@testing-library/svelte';
+import { fireEvent, waitFor, within } from '@testing-library/svelte';
 import { load } from './+page.js';
 import SessionPage from './+page.svelte';
 
@@ -102,6 +105,41 @@ describe('회차 화면 틀(AC24, AC25, AC28)', () => {
 		for (const name of ['이 회차의 자료', '퀴즈', '출석 현황', '작성자 확인', '조회 기록']) {
 			expect(screen.getByRole('heading', { name })).toBeTruthy();
 		}
+	});
+});
+
+describe('이름 바꾸기와 삭제(AC27)', () => {
+	it('회차 화면 위쪽에 이름 바꾸기와 삭제가 있다', () => {
+		show({ data: data(3) });
+		expect(screen.getByRole('button', { name: '이름 바꾸기' })).toBeTruthy();
+		expect((screen.getByRole('button', { name: '삭제' }) as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	it('시작한 회차는 삭제가 꺼져 있고 이유가 보인다', () => {
+		show({ data: data(1) });
+		expect((screen.getByRole('button', { name: '삭제' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.getByText('수업을 시작한 회차는 지울 수 없습니다.')).toBeTruthy();
+	});
+
+	it('삭제 뒤에는 회차 목록을 다시 받고 회차 목록으로 돌아간다', async () => {
+		api.deleteSession.mockResolvedValue(undefined);
+		show({ data: data(3) });
+		await fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '삭제' }));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/sessions'));
+		expect(api.deleteSession).toHaveBeenCalledWith(7, 3);
+		expect(nav.invalidate).toHaveBeenCalledWith('app:sessions');
+	});
+
+	it('이름을 바꾸면 회차 목록을 다시 받는다', async () => {
+		api.renameSession.mockResolvedValue({});
+		show({ data: data(1) });
+		await fireEvent.click(screen.getByRole('button', { name: '이름 바꾸기' }));
+		await fireEvent.input(await screen.findByRole('textbox', { name: '회차 이름' }), { target: { value: '새 이름' } });
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:sessions'));
+		expect(api.renameSession).toHaveBeenCalledWith(7, 1, '새 이름');
 	});
 });
 

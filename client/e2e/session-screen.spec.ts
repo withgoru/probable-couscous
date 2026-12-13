@@ -40,3 +40,27 @@ test('회차 화면: 이름·배지·주 버튼·구역 순서, 이동 경로, �
 	await page.getByRole('link', { name: '회차 목록으로' }).click();
 	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
 });
+
+test('회차 화면: 수업 후 공개 구역, 이름 바꾸기, 삭제 후 목록으로 (009 AC26, AC27)', async ({ browser }) => {
+	const room = await classroomWith([], `회차 동작 ${Date.now()}`);
+	const made = await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '지울 회차' } });
+	const session = await made.json();
+	const page = await login(browser);
+	await page.goto(`/courses/${room.id}/sessions/${session.id}`);
+	await noTransitions(page);
+
+	// 공개 구역: 연결이 없으면 수업 후 공개 탭으로 가는 링크, 연결·끊기 버튼은 없다
+	const zone = page.getByRole('region', { name: '수업 후 공개' });
+	await expect(zone.getByRole('button', { name: /저장소 바꾸기|연결 끊기/ })).toHaveCount(0);
+	await expect(zone.getByText('지울 회차')).toBeVisible();
+
+	await page.getByRole('button', { name: '이름 바꾸기' }).click();
+	await page.getByRole('textbox', { name: '회차 이름' }).fill('바꾼 회차');
+	await page.getByRole('button', { name: '저장' }).click();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('바꾼 회차');
+
+	await page.getByRole('button', { name: '삭제', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: '삭제' }).click();
+	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
+	await expect(page.getByText('바꾼 회차')).toHaveCount(0);
+});

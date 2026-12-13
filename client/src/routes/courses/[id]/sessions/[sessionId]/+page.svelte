@@ -4,6 +4,7 @@
 	import type { ClassSession } from '#lib/api.js';
 	import ClassStart from '#lib/components/ClassStart.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import SessionActions from '#lib/components/SessionActions.svelte';
 	import AttendanceZone from './AttendanceZone.svelte';
 	import ChatZone from './ChatZone.svelte';
 	import MaterialsZone from './MaterialsZone.svelte';
@@ -44,6 +45,12 @@
 						onChanged={reload}
 						onSelect={(id) => goto(`/courses/${classroom.id}/sessions/${id}`)}
 					/>
+					<SessionActions
+						classroomId={classroom.id}
+						{session}
+						onChanged={reload}
+						onDeleted={() => goto(listHref)}
+					/>
 				{/key}
 			</header>
 			{#key session.id}
@@ -51,7 +58,7 @@
 				<AttendanceZone classroomId={classroom.id} {session} />
 				<QuizZone classroomId={classroom.id} {session} archived={classroom.status === 'archived'} onChanged={reload} />
 				<ChatZone classroomId={classroom.id} {session} />
-				<PublishZone />
+				<PublishZone classroomId={classroom.id} {session} archived={classroom.status === 'archived'} />
 			{/key}
 		</div>
 	{:else if !data.sessionsFailed}
