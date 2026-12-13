@@ -1,2 +1,33 @@
-<!-- 탭 뼈대(009 T008). 본문은 T013이 채운다. -->
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import InviteCard from '#lib/components/InviteCard.svelte';
+	import type { CourseLayoutData } from '../+layout.js';
+	import type { InviteTabData } from './+page.js';
+
+	// 009 T015. 초대 링크 탭 본문: 링크, 복사, 다시 만들기는 기존 InviteCard가 맡는다.
+	let { data }: { data: InviteTabData & CourseLayoutData } = $props();
+	let retrying = $state(false);
+	async function retry() {
+		retrying = true;
+		try {
+			await invalidate('app:invite');
+		} finally {
+			retrying = false;
+		}
+	}
+</script>
+
 <svelte:head><title>초대 링크 · 강의 상호작용 도구</title></svelte:head>
+
+{#if data.classroom}
+	<div class="flex flex-col gap-4 py-4">
+		<h1 class="text-2xl font-semibold">초대 링크</h1>
+		{#if data.invite}
+			<InviteCard classroomId={data.classroom.id} invite={data.invite} onChanged={() => invalidate('app:invite')} />
+		{:else if data.inviteFailed}
+			<ErrorNotice title="초대 링크를 불러오지 못했습니다." hint="네트워크를 확인하고 다시 시도해 주세요." />
+			<button type="button" class="btn btn-outline self-start" disabled={retrying} onclick={retry}>다시 시도</button>
+		{/if}
+	</div>
+{/if}
