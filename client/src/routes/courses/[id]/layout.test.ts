@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api.js';
 import { NOT_FOUND_MESSAGE as NOT_FOUND, SESSIONS_LOAD_FAILED as LOAD_FAILED } from '#lib/courseNotice.js';
 
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()) }));
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), afterNavigate: vi.fn() }));
 const state = vi.hoisted(() => ({ url: new URL('http://localhost/courses/7/sessions') }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/state', () => ({ page: state }));
@@ -151,15 +151,39 @@ describe('강좌 레이아웃 화면', () => {
 });
 
 describe('강좌 주소 /courses/[id]', () => {
-	// 임시(T018): 탭 라우트가 생기는 T008 전까지 기존 관리 페이지로 보낸다. T008이 `/sessions`로 되돌린다
-	it('기존 관리 페이지로 보낸다(T008 전 임시)', async () => {
+	it('회차 탭으로 보낸다', async () => {
 		const page = await import('./+page.js');
 		try {
 			page.load({ params: { id: '7' }, url: new URL('http://localhost/courses/7') } as never);
 			expect.unreachable();
 		} catch (e) {
 			expect((e as { status: number; location: string }).status).toBe(302);
-			expect((e as { location: string }).location).toBe('/courses/7/admin');
+			expect((e as { location: string }).location).toBe('/courses/7/sessions');
 		}
+	});
+});
+
+describe('강좌 레이아웃의 탭 줄 (009 T008)', () => {
+	const data = (over: object = {}) => ({ me: ME, classroom: COURSE, sessions: [SESSION], sessionsFailed: false, notice: null, ...over });
+
+	it('탭 주소에서는 탭 줄을 보이고 현재 탭을 연다', () => {
+		state.url = new URL('http://localhost/courses/7/roster');
+		render(Layout, { data: data(), children: body });
+		expect(screen.getAllByRole('tab')).toHaveLength(5);
+		expect(screen.getByRole('tab', { selected: true }).textContent).toContain('수강생');
+		expect(screen.getByRole('tabpanel').textContent).toContain('본문');
+	});
+
+	it('탭이 아닌 주소(옛 관리 페이지)에서는 탭 줄을 덧씌우지 않는다', () => {
+		state.url = new URL('http://localhost/courses/7/admin');
+		render(Layout, { data: data(), children: body });
+		expect(screen.queryByRole('tablist')).toBeNull();
+		expect(screen.getByText('본문')).toBeTruthy();
+	});
+
+	it('없는 강좌 안내에는 탭 줄이 없다', () => {
+		state.url = new URL('http://localhost/courses/7/sessions');
+		render(Layout, { data: data({ classroom: null, sessions: null, notice: { status: 404, message: NOT_FOUND } }), children: body });
+		expect(screen.queryByRole('tablist')).toBeNull();
 	});
 });

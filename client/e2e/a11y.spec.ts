@@ -34,6 +34,9 @@ test('키보드만으로 교수 로그인 → 강좌 만들기 → 명단 올리
 
 	await tabTo(prof, prof.getByRole('link', { name: '열기' }).first(), issues);
 	await prof.keyboard.press('Enter');
+	// 009 T008: 열기는 회차 탭으로 간다. 탭 본문은 T009~T016이 채우므로, 그때까지 이 흐름이 쓰는 옛 관리 페이지로 직접 간다(T021~T023에서 새 화면 흐름으로 바꾼다)
+	await expect(prof.getByRole('tab', { name: '회차', selected: true })).toBeVisible();
+	await prof.goto(prof.url().replace(/\/sessions$/, '/admin'));
 	await expect(prof.getByRole('heading', { level: 1, name: '관리 페이지' })).toBeVisible();
 	await noTransitions(prof);
 

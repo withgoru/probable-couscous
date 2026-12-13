@@ -111,3 +111,9 @@ export async function expectNoHorizontalScroll(page: Page, screen: string) {
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow, `${screen}: 가로로 ${overflow}px 넘침`).toBeLessThanOrEqual(0);
 }
+
+/** 제목이 아직 없는 화면용: 화면이 그려진 뒤 문서 전체가 가로로 넘치지 않는지만 본다. */
+export async function expectNoHorizontalScrollOf(page: Page, screen: string) {
+	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+	expect(overflow, `${screen}: 가로로 ${overflow}px 넘침`).toBeLessThanOrEqual(0);
+}

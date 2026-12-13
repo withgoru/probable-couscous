@@ -5,13 +5,15 @@
 	import Breadcrumb from '#lib/components/Breadcrumb.svelte';
 	import { SESSIONS_LOAD_FAILED } from '#lib/courseNotice.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
-	import { isClassScreen } from '#lib/routes.js';
+	import CourseTabs from '#lib/components/CourseTabs.svelte';
+	import { courseTabOf, isClassScreen } from '#lib/routes.js';
 	import type { CourseLayoutData } from './+layout.js';
 
 	// 009 T007. 강좌 화면의 틀: 이동 경로, (T008) 탭 줄, 본문. 강좌와 회차 목록은 +layout.ts가 불러온다.
 	let { data, children }: { data: CourseLayoutData; children: import('svelte').Snippet } = $props();
 
 	const classScreen = $derived(isClassScreen(page.url.pathname)); // 수업 중 화면에는 이동 경로를 덧씌우지 않는다
+	const tab = $derived(courseTabOf(page.url.pathname)); // 탭 주소가 아니면(옛 관리 페이지 등) 탭 줄을 덧씌우지 않는다
 	const steps = $derived(
 		data.classroom
 			? [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom) }]
@@ -52,6 +54,14 @@
 				<button type="button" class="btn btn-outline" disabled={retrying} onclick={retry}>다시 시도</button>
 			</div>
 		{/if}
-		{@render children()}
+		{#if tab && data.classroom}
+			<div class="mx-auto max-w-5xl px-6 pb-8 sm:px-8">
+				<CourseTabs courseId={data.classroom.id} current={tab}>
+					{@render children()}
+				</CourseTabs>
+			</div>
+		{:else}
+			{@render children()}
+		{/if}
 	{/if}
 {/if}
