@@ -1,0 +1,42 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Browser } from '@playwright/test';
+import { noTransitions } from './a11y-helpers';
+import { classroomWith } from './helpers';
+
+// 009 T012(AC24, AC25, AC28): 회차 화면의 틀, 주 버튼, 구역 순서와 접근성.
+async function login(browser: Browser, viewport = { width: 1280, height: 900 }) {
+	const page = await (await browser.newContext({ viewport })).newPage();
+	await page.goto('/api/auth/github/login');
+	await page.waitForURL('**/courses');
+	return page;
+}
+
+test('회차 화면: 이름·배지·주 버튼·구역 순서, 이동 경로, 없는 회차 안내, axe (009 AC24, AC25, AC28)', async ({ browser }) => {
+	const room = await classroomWith([], `회차 화면 ${Date.now()}`);
+	const made = await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '1주차 개요' } });
+	expect(made.ok(), await made.text()).toBeTruthy();
+	const session = await made.json();
+	const page = await login(browser);
+	await page.goto(`/courses/${room.id}/sessions/${session.id}`);
+	await noTransitions(page);
+
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('1주차 개요');
+	await expect(page.getByText('수업 전', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: '수업 시작' })).toBeVisible();
+	await expect(page.getByRole('tab', { name: '회차' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByRole('navigation', { name: '이동 경로' }).locator('[aria-current="page"]')).toHaveText('1주차 개요');
+
+	const names = ['자료', '출석 현황', '퀴즈', '채팅 기록과 작성자 확인', '수업 후 공개'];
+	const headings = (await page.getByRole('heading', { level: 2 }).allTextContents()).map((t) => t.trim());
+	const at = names.map((n) => headings.indexOf(n));
+	expect(at.every((i) => i >= 0), headings.join(' | ')).toBe(true);
+	expect([...at].sort((a, b) => a - b)).toEqual(at);
+
+	const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+	expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+
+	await page.goto(`/courses/${room.id}/sessions/999999`);
+	await expect(page.getByText('찾을 수 없습니다. 주소를 확인하거나 회차 목록에서 다시 열어 주세요.')).toBeVisible();
+	await page.getByRole('link', { name: '회차 목록으로' }).click();
+	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
+});

@@ -2,3 +2,5 @@
 export const NOT_FOUND_MESSAGE = '찾을 수 없습니다. 주소를 확인하거나 내 강좌에서 다시 열어 주세요.';
 export const COURSE_LOAD_FAILED = '강좌를 불러오지 못했습니다. 네트워크를 확인하고 다시 시도해 주세요.';
 export const SESSIONS_LOAD_FAILED = '목록을 불러오지 못했습니다. 네트워크를 확인하고 다시 시도해 주세요.';
+// 009 T012. 없는 회차와 다른 강좌의 회차는 같은 문구다.
+export const SESSION_NOT_FOUND_MESSAGE = '찾을 수 없습니다. 주소를 확인하거나 회차 목록에서 다시 열어 주세요.';
