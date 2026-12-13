@@ -13,7 +13,7 @@
 | 006-publish | 수업 후 공개 | M3 | approved | approved | approved | 대기 |
 | 007-chat-moderation | 채팅 보강(승인제, 필터, 조교) | M2 | 없음 | 없음 | 없음 | 대기 |
 | 008-daily-participation | 데일리퀴즈, 참여 점수 | M3 | 없음 | 없음 | 없음 | 대기 |
-| 009-information-architecture | 화면 구조와 이동 (계정·강좌·회차) | M2 | draft | 없음 | 없음 | 대기 |
+| 009-information-architecture | 화면 구조와 이동 (계정·강좌·회차) | M2 | approved | 없음 | 없음 | 대기 |
 
 상태 값: 없음 / draft / approved / stale
 
