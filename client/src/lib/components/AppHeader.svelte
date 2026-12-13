@@ -27,7 +27,7 @@
 			href="/courses"
 			class="flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-foreground no-underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
 		>
-			<Icon name="presentation" />강의 상호작용 도구
+			<Icon name="presentation" />강의 상호작용 도구<span class="sr-only"> · 내 강좌로 이동</span>
 		</a>
 	</div>
 
