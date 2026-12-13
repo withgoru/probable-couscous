@@ -33,8 +33,11 @@
 {#if classScreen}
 	{@render children()}
 {:else}
-	<div class="mx-auto flex max-w-5xl flex-col gap-4 px-6 pt-4 sm:px-8">
-		<Breadcrumb {steps} />
+	<!-- 탭 화면에서는 스크롤해도 이동 경로와 탭 줄이 위에 남는다(AC23). 높이는 CourseTabs의 sticky top-15와 같은 3.75rem(pt-4 + 링크 44px)이다 -->
+	<div class={tab ? 'sticky top-0 z-30 h-15 bg-background' : ''}>
+		<div class="mx-auto flex max-w-5xl flex-col gap-4 px-6 pt-4 sm:px-8">
+			<Breadcrumb {steps} />
+		</div>
 	</div>
 	{#if data.notice}
 		<main class="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-8 sm:px-8">
