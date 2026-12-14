@@ -21,6 +21,11 @@
 	let publishExpired = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('publish') === 'expired');
 	onMount(() => {
 		if (publishExpired) replaceState('/courses', {});
+		// 이동 경로의 강좌 바꾸기 목록에서 온 새 강좌 만들기(009 AC9): 폼을 열고 주소에서 지운다
+		else if (new URLSearchParams(location.search).get('new') === '1') {
+			replaceState('/courses', {});
+			startCreate();
+		}
 	});
 
 	let tab = $state('active');

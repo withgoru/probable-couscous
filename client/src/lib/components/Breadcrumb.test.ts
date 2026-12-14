@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import Breadcrumb from './Breadcrumb.svelte';
@@ -79,5 +80,30 @@ describe('이동 경로 (009 AC1~AC3)', () => {
 		const list = items();
 		expect(list).toHaveLength(5);
 		expect(list.map((li) => li.className.includes('hidden'))).toEqual([true, true, true, false, false]);
+	});
+});
+
+describe('칸 대신 그릴 내용 (009 AC9)', () => {
+	const mark = createRawSnippet((step: () => { label: string }) => ({
+		render: () => `<button type="button" data-switcher>${step().label}</button>`
+	}));
+
+	it('switcher 표시가 있는 칸은 넘긴 내용으로 그리고, 링크나 글자 칸으로는 그리지 않는다', () => {
+		render(Breadcrumb, {
+			steps: [{ label: '내 강좌', href: '/courses' }, { label: '자료구조', switcher: true }],
+			switcher: mark
+		});
+		expect(screen.getByRole('button', { name: '자료구조' }).hasAttribute('data-switcher')).toBe(true);
+		expect(screen.getAllByRole('link')).toHaveLength(1);
+		expect(screen.getByRole('navigation').querySelectorAll('[data-separator]')).toHaveLength(1);
+	});
+
+	it('마지막 칸이 아닌 강좌 칸도 같은 내용으로 그린다', () => {
+		render(Breadcrumb, {
+			steps: [{ label: '내 강좌', href: '/courses' }, { label: '자료구조', href: '/courses/7/sessions', switcher: true }, { label: '1주차' }],
+			switcher: mark
+		});
+		expect(screen.getByRole('button', { name: '자료구조' })).toBeTruthy();
+		expect(screen.getByText('1주차').getAttribute('aria-current')).toBe('page');
 	});
 });

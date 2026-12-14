@@ -17,7 +17,7 @@ test('첫 회차 만들기와 새 회차: 이동 없이 안내가 보이고 목�
 	await expect(page.getByRole('status')).toContainText('회차를 만들었습니다: 1주차');
 	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
 
-	await page.getByRole('button', { name: '새 회차' }).click();
+	await page.getByRole('button', { name: '새 회차', exact: true }).click();
 	await page.getByRole('textbox', { name: '회차 이름' }).fill('2주차');
 	// 입력 중 이동 경로로 나가려 하면 입력 보호 확인이 나온다
 	await page.getByRole('navigation', { name: '이동 경로' }).getByRole('link', { name: '내 강좌' }).click();

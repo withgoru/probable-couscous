@@ -586,3 +586,18 @@ describe('GitHub 확인 시간이 지났을 때(006 AC2, ?publish=expired)', () 
 		expect(nav.replaceState).not.toHaveBeenCalled();
 	});
 });
+
+describe('강좌 바꾸기 목록에서 온 새 강좌 만들기(009 AC9, ?new=1)', () => {
+	it('폼이 열려 있고 주소에서 new를 지운다', async () => {
+		window.history.replaceState(null, '', '/courses?new=1');
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(await screen.findByRole('textbox', { name: /강좌 이름/ })).toBeTruthy();
+		expect(nav.replaceState).toHaveBeenCalledWith('/courses', {});
+	});
+
+	it('값이 없으면 폼은 닫혀 있다', () => {
+		window.history.replaceState(null, '', '/courses');
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(screen.queryByRole('textbox', { name: /강좌 이름/ })).toBeNull();
+	});
+});
