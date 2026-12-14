@@ -549,6 +549,28 @@ describe('메시지·자료 보내기 탭 (AC31, C12)', () => {
 	});
 });
 
+describe('수업 화면에서 나가기 (009 AC29)', () => {
+	it('이동 경로와 메뉴바 없이 관리 화면으로 링크와 수업 종료만 있고, 링크는 그 회차의 회차 화면으로 간다', async () => {
+		await open();
+		expect(screen.queryByRole('navigation', { name: '이동 경로' })).toBeNull();
+		const link = screen.getByRole('link', { name: '관리 화면으로' });
+		expect(link.getAttribute('href')).toBe('/courses/7/sessions/5');
+		expect(screen.getByRole('button', { name: '수업 종료' })).toBeTruthy();
+	});
+
+	it('링크를 눌러도 수업을 끝내지 않는다', async () => {
+		await open();
+		await fireEvent.click(screen.getByRole('link', { name: '관리 화면으로' }));
+		expect(api.endSession).not.toHaveBeenCalled();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('링크는 눈에 띄는 버튼이 아니라 글 링크다', async () => {
+		await open();
+		expect(screen.getByRole('link', { name: '관리 화면으로' }).className).not.toMatch(/btn-(default|outline)/);
+	});
+});
+
 describe('수업 종료 (AC37)', () => {
 	// AC37 문구: 제목 "수업을 끝낼까요?" + 설명. 설명은 묶음의 공개 여부에 따라 다르다(2026-11-26)
 	const PUBLIC = '학생은 슬라이드와 받은 자료를 계속 볼 수 있습니다.';
@@ -581,12 +603,12 @@ describe('수업 종료 (AC37)', () => {
 		expect(dialog.textContent).toContain(PRIVATE);
 	});
 
-	it('확인하면 회차를 끝내고 관리 페이지로 돌아간다', async () => {
+	it('확인하면 회차를 끝내고 그 회차의 회차 화면으로 간다', async () => {
 		api.endSession.mockResolvedValue({ id: 5, status: 'ended', version: 7 });
 		await open();
 		await fireEvent.click(screen.getByRole('button', { name: '수업 종료' }));
 		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '수업 종료' }));
-		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/admin'));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/sessions/5'));
 		expect(api.endSession).toHaveBeenCalledWith(7, 5);
 	});
 
@@ -653,7 +675,8 @@ describe('수업 종료 (AC37)', () => {
 		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 종료' }));
 		await waitFor(() => expect(api.endSession).toHaveBeenCalled());
 		expect(api.endSession).toHaveBeenCalledWith(7, 5);
-		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/admin'));
+		// 연 때의 회차(5)의 회차 화면으로 간다. 그 사이 바뀐 6번이 아니다
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/sessions/5'));
 	});
 
 	it('끝내는 중에 화면을 떠났으면 다 끝난 뒤에 관리 페이지로 끌고 가지 않는다', async () => {
@@ -807,16 +830,20 @@ describe('수업이 없거나 끝났을 때', () => {
 		expect(screen.queryByText('진행 중인 수업이 없습니다.')).toBeNull();
 	});
 
-	it('진행 중인 수업이 없으면 관리 페이지로 가는 길을 알린다', async () => {
+	it('진행 중인 수업이 없으면 회차 목록으로 가는 길을 알린다 (009 AC29)', async () => {
 		await open(snapshot({ state: null, liveSessionId: null }));
 		expect(screen.getByText('진행 중인 수업이 없습니다.')).toBeTruthy();
-		expect(screen.getByRole('link', { name: '관리 페이지로' }).getAttribute('href')).toBe('/courses/7/admin');
+		expect(screen.getByRole('link', { name: '회차 목록으로' }).getAttribute('href')).toBe('/courses/7/sessions');
+		expect(document.querySelector('a[href$="/admin"]')).toBeNull();
 	});
 
 	it('수업이 끝났으면 그렇게 알린다', async () => {
 		await open(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' } }, liveSessionId: null }));
 		expect(screen.getByText('수업이 끝났습니다.')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: '다음' })).toBeNull();
+		// 끝난 수업 안내의 링크는 그 회차의 회차 화면으로 간다(009 AC29)
+		const links = screen.getAllByRole('link', { name: '회차 화면으로' });
+		expect(links.some((a) => a.getAttribute('href') === '/courses/7/sessions/5')).toBe(true);
 	});
 
 	it('권한이 없거나 없는 강좌면 안내만 보인다', () => {

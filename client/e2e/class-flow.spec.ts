@@ -284,14 +284,14 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
       .poll(() => hashOf(b.page, "수업 슬라이드"))
       .toMatch(/^#\/2\?clicks=2/);
 
-    // 수업을 끝낸다: 교수는 관리 페이지로, 학생은 새로 고치지 않고 같은 회차의 다시 보기로(AC37, AC38)
+    // 수업을 끝낸다: 교수는 그 회차의 회차 화면으로, 학생은 새로 고치지 않고 같은 회차의 다시 보기로(AC37, AC38)
     await teacher.getByRole("button", { name: "수업 종료" }).click();
     const confirm = teacher.getByRole("alertdialog");
     await expect(confirm).toContainText(
       "학생은 슬라이드와 받은 자료를 계속 볼 수 있습니다.",
     ); // 공개 묶음
     await confirm.getByRole("button", { name: "수업 종료" }).click();
-    await expect(teacher).toHaveURL(new RegExp(`/courses/${room.id}/admin$`));
+    await expect(teacher).toHaveURL(new RegExp(`/courses/${room.id}/sessions/${(await serverState()).session.id}$`));
     expect((await serverState()).session.status).toBe("ended");
     for (const phone of [a.page, b.page]) {
       await expect(
