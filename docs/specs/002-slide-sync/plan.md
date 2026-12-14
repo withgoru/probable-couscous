@@ -1,6 +1,6 @@
 ---
 spec: 002-slide-sync
-status: stale           # draft | approved | stale
+status: draft           # draft | approved | stale
 updated: 2026-12-14
 ---
 
@@ -11,6 +11,21 @@ updated: 2026-12-14
 ## 접근 요약
 
 회차와 그 회차의 **현재 위치, 묶음의 공개 여부는 서버 DB가 진실**이다(C13). 교수가 넘기면 서버가 먼저 DB에 쓰고 같은 강좌의 수업 방(`RoomBus`)에 위치를 발행하며, 교수 화면·프로젝터·학생 화면은 그 발행을 받아 따라간다. 슬라이드는 교수가 **저장소에 둔 슬라이드 템플릿**(동기화 애드온과 빌드 설정이 들어 있음)으로 로컬에서 빌드한 zip을 올리고, 서버는 이를 검사해 강좌별 폴더에 풀어 같은 출처의 `/decks/{묶음}/`에서 권한을 확인하며 내려준다. 우리 SvelteKit 화면은 슬라이드를 **iframe으로 얹고**, iframe 안의 애드온과는 `postMessage`로만 대화한다(위치 지시, 슬라이드 수와 단계 수 보고). WebSocket 연결은 우리 화면이 가지며 슬라이드 묶음 안에는 인증이나 연결 코드가 없다. 보낸 항목은 HTTP로 저장한 뒤 같은 방으로 발행하고, 다시 연결한 화면은 HTTP로 현재 상태를 통째로 다시 받아 놓친 것을 채운다.
+
+## spec 변경(2026-12-14)에 따른 개정
+
+009 T024(#367)가 spec의 AC1~AC4·AC7·AC9·AC18·AC37·AC40·AC42·AC49와 용어를 새 화면 구조에 맞췄다. 이 plan은 **처음부터 다시 설계하지 않고** 아래만 고쳤다. 나머지(서버 설계, 데이터 모델, 실시간, 슬라이드 형식, 위험 1~10)는 승인됐던 그대로다.
+
+| spec 변경 | 이 plan에서 달라진 것 | 구현 상태(2026-12-14 main) |
+|---|---|---|
+| AC1·AC3: 회차 선택 → 강좌 화면 회차 탭의 목록과 회차 화면. AC2: 만든 회차를 선택하지 않고 목록 끝에 둠 | 클라이언트 행에 화면 배치를 다시 썼다. 회차 목록·만들기는 009가 소유(009 AC18~AC22)하고 이 plan은 서버의 회차 만들기·목록 계약만 책임진다 | 009 T007~T011로 구현됨(`sessions/+page.svelte`, `SessionRow`, `NewSessionForm`) |
+| AC9·AC18·AC40: 수업 시작·수업 화면으로·이어서 수업하기가 회차 화면(목록 줄은 수업 화면으로만) | 같은 행 | `ClassStart`가 회차 화면(`sessions/[sessionId]`)에 있고 `SessionRow`는 '수업 화면으로' 링크만 가짐 |
+| AC37: 수업 종료 뒤 그 회차의 회차 화면으로 이동 | 같은 행 | `live/+page.svelte`가 종료 뒤 `/courses/{id}/sessions/{회차}`로 이동 |
+| AC4·AC7: 삭제·자료 올리기·바꾸기·지우기·공개 스위치가 회차 화면 | 인터페이스의 스위치 위치 문장을 '회차 화면의 이 회차의 자료'로 고쳤다 | `DeckSection`(제목 '이 회차의 자료')과 `SessionActions`가 회차 화면에 있음 |
+| 상태 글: 예정/진행 중/종료 → 수업 전/수업 중/수업 종료 | 데이터 모델에 "화면 글만 바뀌고 내부 값 `scheduled`/`live`/`ended`는 그대로"를 명시 | 009 plan이 같은 결정(상태 글 행). 서버·DB 변경 없음 |
+| 회차 목록 응답에 `pdf`, `quiz_count` 추가(009 plan) | 인터페이스에 기존 필드가 그대로임을 적었다 | 009에서 구현됨. 002 계약 호환 |
+
+**새 구현 작업은 필요 없다.** 바뀐 것은 화면이 놓이는 자리와 글이고, 동작·서버·데이터는 그대로다. 구현은 모두 009가 했으므로 `/sdd-tasks 002`에서는 tasks.md의 문구와 상태를 현재 spec에 맞게 정리하는 일만 남을 것으로 본다(새 T번호가 필요한지는 거기서 판단). 이 판단은 파일과 라우트를 읽어 확인한 것이고, 각 AC를 다시 시험한 것은 아니다(위험 11).
 
 ## 기술 선택과 근거
 
@@ -28,7 +43,7 @@ updated: 2026-12-14
 | 실시간 | 새 방 `class:{강좌}`와 WebSocket `/ws/class/{강좌}`. 교수 넘기기만 WebSocket으로 받고(응답 확인 포함), 그 밖의 바꾸기는 HTTP | 넘기기는 잦고 지연에 민감하다. 보내기·거두기·시작·종료는 드물고 중복 방지가 중요해 HTTP가 단순하다 | 넘기기도 HTTP: 요청마다 연결 비용이 들어 지연이 는다 |
 | 놓친 것 채우기 | 회차마다 `version`(바뀔 때마다 1 증가). 화면은 연결 → 구독 → `GET …/live`로 상태 통째로 받기 → 받은 `version`보다 큰 발행만 적용. 끊겼다 붙거나 `resync`를 받으면 다시 통째로 받는다. 휴대폰 화면이 다시 보이면(`visibilitychange`) 연결을 확인한다 | C12. 001의 관리 화면과 같은 방식(이벤트는 신호, 진실은 HTTP 응답). 프로토타입 5번이 확인한 재접속 복구 | 서버가 놓친 메시지를 쌓아 두기: 메모리가 늘고 서버 재시작에 약하다 |
 | 동기화 현황 | 연결마다 메모리에 `follow`/`browse` 상태를 두고 바뀌면 교수에게만 숫자 두 개를 보낸다. DB에 쓰지 않는다 | AC15, C7. 연결 상태는 진실이 아니라 현황이다 | DB 기록: 의미가 없고 쓰기만 는다 |
-| 클라이언트 | SvelteKit SPA, Svelte 5, Tailwind v4, bits-ui, Iconoir(001과 같음). 새 화면 `/courses/[id]/live`(교수 수업 화면), `/courses/[id]/projector`, 학생은 기존 `/join/[token]`의 입장 뒤 화면을 수업 화면으로 바꾼다 | CLAUDE.md 확정 스택 | 없음 |
+| 클라이언트 | SvelteKit SPA, Svelte 5, Tailwind v4, bits-ui, Iconoir(001과 같음). 새 화면 `/courses/[id]/live`(교수 수업 화면), `/courses/[id]/projector`. 회차 관리(만들기·이름 바꾸기·삭제·자료·수업 시작·이어서 하기·종료 뒤 돌아오는 곳)는 009의 강좌 레이아웃 아래 `/courses/[id]/sessions`(목록)와 `/courses/[id]/sessions/[sessionId]`(회차 화면)에 있고, 002는 이 화면들이 부르는 서버 API와 `ClassStart`·`DeckSection`·`SessionActions` 컴포넌트를 책임진다. 학생은 기존 `/join/[token]`의 입장 뒤 화면을 수업 화면으로 바꾼다 | CLAUDE.md 확정 스택 | 없음 |
 
 ### 의존성 확인 (C17, 2026-11-24)
 
@@ -42,7 +57,7 @@ updated: 2026-12-14
 
 ## 데이터 모델 변경
 
-마이그레이션 `0002_class_sessions.sql`. 공개·비공개(2026-11-26 스펙 변경)는 `0003_deck_visibility.sql`에서 `decks.public`(0/1, 기본 0)을 더하고 `class_sessions.furthest_slide`, `furthest_click`을 지운다. 두 열이 CHECK(현재 위치보다 앞일 수 없음)에 걸려 있어 SQLite `DROP COLUMN`이 안 되므로 `class_sessions`를 새로 만들어 옮긴다(열·기본값·CHECK·색인은 0002와 같다). 이 표는 `decks`와 `session_items`가 가리켜 외래 키를 켠 채로는 다시 만들 수 없어, 마이그레이션 실행기(`db.migrate`)가 첫 줄이 `-- migrate: foreign_keys=off`인 파일을 외래 키를 끄고 돌린다. 끝나기 전에 `foreign_key_check`로 어긋난 행이 없는지 확인해 있으면 되돌리고, 성공·실패와 관계없이 외래 키를 다시 켠다. 다른 표가 가리키는 표를 다시 만들 때 같은 방법을 쓴다(T032). 세 표 모두 강좌 소속이라 `classroom_id`를 가진다(C5). 학생을 가리키는 열이 없다(C7).
+상태 값은 `scheduled`/`live`/`ended`이고 화면 글은 각각 수업 전/수업 중/수업 종료다(009 결정, 값은 바꾸지 않는다). 마이그레이션 `0002_class_sessions.sql`. 공개·비공개(2026-11-26 스펙 변경)는 `0003_deck_visibility.sql`에서 `decks.public`(0/1, 기본 0)을 더하고 `class_sessions.furthest_slide`, `furthest_click`을 지운다. 두 열이 CHECK(현재 위치보다 앞일 수 없음)에 걸려 있어 SQLite `DROP COLUMN`이 안 되므로 `class_sessions`를 새로 만들어 옮긴다(열·기본값·CHECK·색인은 0002와 같다). 이 표는 `decks`와 `session_items`가 가리켜 외래 키를 켠 채로는 다시 만들 수 없어, 마이그레이션 실행기(`db.migrate`)가 첫 줄이 `-- migrate: foreign_keys=off`인 파일을 외래 키를 끄고 돌린다. 끝나기 전에 `foreign_key_check`로 어긋난 행이 없는지 확인해 있으면 되돌리고, 성공·실패와 관계없이 외래 키를 다시 켠다. 다른 표가 가리키는 표를 다시 만들 때 같은 방법을 쓴다(T032). 세 표 모두 강좌 소속이라 `classroom_id`를 가진다(C5). 학생을 가리키는 열이 없다(C7).
 
 - `class_sessions`: `id`, `classroom_id`, `name`, `sort_order`, `status`(scheduled/live/ended), `deck_id`(비어 있을 수 있음), `current_slide`, `current_click`, `version`, `first_started_at`(AC8 "진행 회차"와 AC4 삭제 가능 여부), `started_at`, `ended_at`, `created_at`. 부분 고유 색인: 강좌당 `status='live'` 하나(AC10, 경쟁 상태도 DB가 막는다).
 - `decks`: `id`, `classroom_id`, `session_id`, `original_name`, `slide_count`(노트 파일 기준), `size_bytes`, `public`, `uploaded_at`, `removed_at`. 올리거나 바꾸면 새 행이라 `public=0`으로 시작한다(AC47, AC41). 파일은 `DATA_DIR/decks/{classroom_id}/{id}/`. 묶음 행은 바꾸지 않고, 지우면 `removed_at`을 쓰고 파일을 지운다.
@@ -60,9 +75,10 @@ updated: 2026-12-14
 - HTTP, 교수:
   - `GET/POST /classrooms/{id}/sessions`, `PATCH/DELETE /classrooms/{id}/sessions/{s}`
   - `PUT /classrooms/{id}/sessions/{s}/deck`(zip 업로드), `DELETE …/deck`, `GET …/deck/notes`
-  - `PUT …/deck/visibility {public}`(회차 상태와 관계없이, AC47). DB에 쓰고 `events`에 남긴 뒤 회차 `version`을 올리고 `deck.updated`를 발행한다(AC48). 스위치는 관리 페이지의 '이 회차의 자료'에만 두고 교수 수업 화면에는 두지 않는다(사용자 결정 2026-11-26)
+  - `PUT …/deck/visibility {public}`(회차 상태와 관계없이, AC47). DB에 쓰고 `events`에 남긴 뒤 회차 `version`을 올리고 `deck.updated`를 발행한다(AC48). 스위치는 회차 화면의 '이 회차의 자료'에만 두고 교수 수업 화면에는 두지 않는다(사용자 결정 2026-11-26)
   - `POST …/sessions/{s}/start`, `POST …/end`, `POST …/resume` (진행 중인 다른 회차가 있으면 409와 그 회차 번호)
   - `POST …/sessions/{s}/items`(`client_key` 포함), `POST …/items/{i}/retract`
+- `GET /classrooms/{id}/sessions` 응답은 009가 `pdf`, `quiz_count`를 더했다. 002의 기존 필드와 권한은 그대로다.
 - HTTP, 교수와 학생(`class.view`):
   - `GET /class/{id}/sessions`(학생은 종료·진행 중과 공개 묶음이 있는 예정 회차만, 교수는 전부. 회차마다 묶음의 `public`)
   - `GET /class/{id}/sessions/{s}/live`(상태 통째로: 회차 상태, 묶음 번호·슬라이드 수·`public`·열 수 있는지, 현재 위치, 거두지 않은 항목, `version`. 학생에게는 거둔 항목을 빼고 준다. 학생의 예정 회차는 공개 묶음일 때만 → AC49)
@@ -95,6 +111,8 @@ updated: 2026-12-14
 | 8. 휴대폰이 화면을 끄거나 브라우저를 뒤로 보내면 연결이 끊긴다(특히 iOS Safari) | 다시 보일 때 연결을 확인하고 상태를 통째로 다시 받는다. 배포 뒤 실기기 확인 목록(001 notes 위험 4)에 "화면을 껐다 켜면 교수 위치로 돌아온다"를 더한다 | 미확인 |
 | 9. 묶음 파일이 DB 밖에 있어 백업·복원 때 DB와 어긋날 수 있다 | `DATA_DIR`을 DB와 같은 폴더에 두고, 서버가 뜰 때 파일이 없는 묶음은 "슬라이드를 열 수 없습니다" 상태로 보이게 한다(스펙 오류 동작). 백업 방법은 배포 대상이 정해질 때 정한다 | 미확인(배포 대상 미정) |
 | 10. 교수가 '수업 종료'를 잊으면 회차가 계속 진행 중이다(스펙 미결정) | 자동 종료를 만들지 않는다. 스펙에서 정해지면 001의 정리 작업처럼 주기 작업으로 더한다 | 미결정 |
+| 11. 이 plan의 개정은 라우트·컴포넌트를 읽어 한 대조이고 AC1~AC4·AC9·AC18·AC37·AC40의 화면 동작을 다시 시험하지 않았다 | 009 T022·T023의 화면·E2E 시험이 이 AC들의 새 위치를 덮는지 `/sdd-tasks 002`에서 대조하고, 빠진 AC가 있으면 시험 보강 작업으로 적는다 | 미확인 |
+| 12. 010 T012가 같은 spec.md를 고친다(009 T024 메모) | 010 T012는 이 plan이 approved된 뒤 하거나 draft 상태 안에서 한다. 조항은 겹치지 않는다 | 확인 필요 |
 
 ## constitution 점검
 
@@ -109,7 +127,7 @@ updated: 2026-12-14
 | C8 | 새 행동 4개를 `authz.decide`에 더하고, 정적 묶음 경로와 WebSocket도 `guard`를 거친다. 학생의 비공개 묶음 열람 조건(AC50)도 `/decks/…`의 판단 한 곳에 둔다. 001의 라우트 전수 검사 테스트가 새 라우트도 검사한다 |
 | C12 | 연결이 끊겨도 화면은 마지막 상태를 두고, 다시 붙으면 HTTP로 상태를 통째로 받아 위치와 놓친 항목을 되찾는다. 묶음이 열리지 않아도 보내기는 쓸 수 있다 |
 | C13 | 진행 중 여부, 위치, 묶음의 공개 여부, 항목은 DB에 쓴 뒤에 발행한다. 넘기기 확인(`ack`)도 DB 기록 뒤에 보낸다. 서버를 재시작하면 화면은 다시 붙어 DB 값으로 이어진다 |
-| C14 | 001의 토큰과 포커스 링. 상태는 아이콘과 글을 함께. 도착 알림은 `aria-live="polite"`, 교수 화면의 키보드 넘기기는 입력 칸에 초점이 있으면 무시. 학생 화면 390px 기준. iframe에는 `title`을 붙인다 |
+| C14 | 회차 상태(수업 전/수업 중/수업 종료)는 아이콘과 글로 함께 보인다(AC3). 001의 토큰과 포커스 링. 상태는 아이콘과 글을 함께. 도착 알림은 `aria-live="polite"`, 교수 화면의 키보드 넘기기는 입력 칸에 초점이 있으면 무시. 학생 화면 390px 기준. iframe에는 `title`을 붙인다 |
 | C15 | `RoomBus`, `DeckStore`를 인터페이스 뒤에 둔다. 오브젝트 저장소, 여러 서버, 보조 화면은 만들지 않는다 |
 | C16 | 출석, 채팅, PDF, 파일 첨부, 자동 종료, 보관 시 회차 자동 종료는 만들지 않는다(수업 중 보관은 막는다, AC46) |
 | C17 | 서버·클라이언트에 새 의존성 없음. Slidev는 교수용 템플릿에만, 버전 고정과 lockfile |
