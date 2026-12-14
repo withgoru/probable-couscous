@@ -664,13 +664,14 @@ test.describe('003 출석 (AC28)', () => {
 		await expect(field).toHaveAttribute('aria-invalid', 'true');
 		await expectNoAxeViolations(phone, '틀린 코드 안내가 있는 출석코드 단계');
 
-		// 맞는 코드: "출석했습니다."가 낭독되고 배지는 아이콘과 글(AC12, AC28).
+		// 맞는 코드: 보이는 성공 문구 없이 "출석했습니다"만 낭독되고(010 AC21, AC22) 배지는 아이콘과 글(AC12, AC28).
 		// 틀리면 칸이 비고 초점이 칸에 남는다(키보드로 바로 다시 넣는다)
 		await expect(field).toBeFocused();
 		await expect(field).toHaveValue('');
 		await phone.keyboard.type(await room.code());
 		await phone.keyboard.press('Enter');
-		await expectAnnounced(phone, '출석했습니다.');
+		await expectAnnounced(phone, '출석했습니다');
+		await expect(phone.getByText('출석했습니다.', { exact: true })).toHaveCount(0);
 		const badge = phone.locator('[data-attendance-badge]');
 		await expect(badge).toHaveText('출석 완료');
 		await expect(badge.locator('svg')).toHaveCount(1);

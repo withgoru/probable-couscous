@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import type { AttendanceWindow, ClassSnapshot, LiveState } from '#lib/classLive.js';
 import type { DeckSnapshot } from '#lib/deckBridge.js';
 
@@ -1582,20 +1582,71 @@ describe('코드 입력 결과와 출석 완료 배지 (003 AC12~AC14, AC16, T02
 		live.reload.mockReset();
 	});
 
-	it('맞는 코드를 넣으면 "출석했습니다."가 보이고 수업 화면으로 가며, 수업 정보 줄에 배지가 생긴다', async () => {
+	const spoken = () => (document.querySelector('[data-class-status]') as HTMLElement).textContent;
+
+	it('맞는 코드를 넣으면 성공 알림 상자 없이 수업 화면으로 가고, 수업 정보 줄에 배지가 생긴다 (010 AC21)', async () => {
 		api.checkInAttendance.mockResolvedValue({ status: 'present', already: false });
 		mount();
 		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
 		await press('482913');
-		await waitFor(() => expect(notice().textContent).toContain('출석했습니다.'));
+		await waitFor(() => expect(step()).toBeNull()); // 서버의 다음 상태 전에도 단계가 닫힌다
+		expect(screen.queryByText('출석했습니다.')).toBeNull();
+		expect(document.querySelector('[data-attendance-notice] .alert')).toBeNull();
 		// 서버가 내 상태를 알린다(attendance.mine) → 수업 화면
 		await server(withAttendance({ window: OPEN, status: 'present', request: 'none' }));
 		expect(step()).toBeNull();
-		expect(notice().textContent).toContain('출석했습니다.');
-		expect(notice().getAttribute('role')).toBe('status');
+		expect(screen.queryByText('출석했습니다.')).toBeNull();
+		expect(document.querySelector('[data-attendance-notice] .alert')).toBeNull();
 		const b = badge()!;
 		expect(b.closest('[data-attendance-badge]')?.querySelector('svg')).not.toBeNull(); // 아이콘과 글
 		expect(b.closest('[data-attendance-badge]')?.parentElement?.textContent).toContain('3주차 1회차'); // 수업 정보 줄
+	});
+
+	it('출석하면 보이지 않는 알림 영역에 "출석했습니다"가 한 번 읽힌다 (010 AC22)', async () => {
+		api.checkInAttendance.mockResolvedValue({ status: 'present', already: false });
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		const status = document.querySelector('[data-class-status]') as HTMLElement;
+		expect(status.className).toContain('sr-only');
+		await press('482913');
+		await waitFor(() => expect(spoken()).toBe('출석했습니다'));
+		// 서버의 다음 상태가 와도 다시 읽지 않는다(한 번): 비웠다 다시 쓰는 일이 없다
+		const seen: string[] = [];
+		const watch = new MutationObserver(() => seen.push(status.textContent ?? ''));
+		watch.observe(status, { childList: true, characterData: true, subtree: true });
+		await server(withAttendance({ window: OPEN, status: 'present', request: 'none' }));
+		await tick();
+		watch.disconnect();
+		expect(seen).toEqual([]);
+		expect(spoken()).toBe('출석했습니다');
+	});
+
+	it('처음 불러올 때 이미 출석한 상태이면 읽지 않는다 (010 AC22)', async () => {
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'present', request: 'none' }));
+		expect(badge()).toBeTruthy(); // 다시 접속해도 배지가 보인다(AC21)
+		expect(spoken()).toBe('');
+	});
+
+	it('교수의 수기 출석 승인(결석 → 수기 출석)도 배지가 나타나고 한 번 읽힌다 (010 AC21, AC22)', async () => {
+		mount();
+		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'pending' }));
+		expect(badge()).toBeNull();
+		expect(spoken()).toBe('');
+		await server(withAttendance({ window: CLOSED, status: 'manual', request: 'approved' }));
+		expect(badge()).toBeTruthy();
+		expect(spoken()).toBe('출석했습니다');
+	});
+
+	it('제출 중에는 "확인하는 중…"이 보이고 출석하기를 누를 수 없다 (010 AC23)', async () => {
+		api.checkInAttendance.mockReturnValue(new Promise(() => {}));
+		mount();
+		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
+		await press('482913');
+		const busy = await screen.findByRole('button', { name: /확인하는 중/ });
+		expect(screen.getByText('확인하는 중…')).toBeTruthy();
+		await fireEvent.click(busy);
+		expect(api.checkInAttendance).toHaveBeenCalledTimes(1);
 	});
 
 	it('수기 출석(승인, 교수가 직접)도 배지가 생기고, 요청이 남아 있어도 배지가 먼저다', async () => {
@@ -1682,13 +1733,13 @@ describe('코드 입력 결과와 출석 완료 배지 (003 AC12~AC14, AC16, T02
 	});
 
 	it('회차가 바뀌면 지난 안내를 지운다', async () => {
-		api.checkInAttendance.mockResolvedValue({ status: 'present', already: false });
+		api.checkInAttendance.mockResolvedValue({ status: 'present', already: true });
 		mount();
 		await server(withAttendance({ window: OPEN, status: 'absent', request: 'none' }));
 		await press('482913');
-		await waitFor(() => expect(notice().textContent).toContain('출석했습니다.'));
+		await waitFor(() => expect(notice().textContent).toContain('이미 출석했습니다.'));
 		await server(withAttendance({ window: null, status: 'absent', request: 'none' }, { ...STATE.session, id: 6, title: '3주차 2회차' }));
-		expect(notice()?.textContent ?? '').not.toContain('출석했습니다.');
+		expect(notice()?.textContent ?? '').not.toContain('이미 출석했습니다.');
 	});
 });
 
@@ -1715,12 +1766,7 @@ describe('출석 결과: 검증에서 더한 경우', () => {
 		live.reload.mockReset();
 	});
 
-	it('안내의 모양: 출석은 성공, 이미 출석은 정보, 마감은 경고', async () => {
-		api.checkInAttendance.mockResolvedValueOnce({ status: 'present', already: false });
-		await onStep();
-		await press('482913');
-		await waitFor(() => expect(noticeBox().className).toContain('alert-success'));
-		cleanup();
+	it('안내의 모양: 이미 출석은 정보, 마감은 경고(출석 성공은 보이는 안내가 없다, 010 AC21)', async () => {
 		api.checkInAttendance.mockResolvedValueOnce({ status: 'present', already: true });
 		await onStep();
 		await press('482913');
@@ -1808,14 +1854,14 @@ describe('출석 결과: 검증에서 더한 경우', () => {
 		expect(notice().textContent).not.toContain('출석 시간이 끝났습니다');
 	});
 
-	it('안내가 지금 상태와 맞지 않게 되면 지운다: 출석 뒤 결석으로 바뀜, 마감 뒤 출석함', async () => {
-		api.checkInAttendance.mockResolvedValue({ status: 'present', already: false });
+	it('안내가 지금 상태와 맞지 않게 되면 지운다: 이미 출석 안내 뒤 결석으로 바뀜, 마감 뒤 출석함', async () => {
+		api.checkInAttendance.mockResolvedValue({ status: 'present', already: true });
 		await onStep();
 		await press('482913');
 		await server(withAttendance({ window: OPEN, status: 'present', request: 'none' }));
-		expect(notice().textContent).toContain('출석했습니다.');
+		expect(notice().textContent).toContain('이미 출석했습니다.');
 		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' })); // 교수님이 결석으로 바꿈
-		expect(notice().textContent).not.toContain('출석했습니다.');
+		expect(notice().textContent).not.toContain('이미 출석했습니다.');
 		cleanup();
 		await onStep();
 		await server(withAttendance({ window: CLOSED, status: 'absent', request: 'none' }));

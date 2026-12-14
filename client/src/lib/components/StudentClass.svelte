@@ -32,7 +32,7 @@
 	const UNPUBLISHED = '교수님이 슬라이드를 비공개로 바꿨습니다. 교수 화면을 따라갑니다.';
 	const CLOSE_GRACE_MS = 500; // 마감 시각이 지난 뒤 조금 기다려 다시 받는다(시계 차이)
 	// 출석 결과 안내(003 AC12, AC14, AC16). 서버 문구와 같다
-	const CHECKED_IN = '출석했습니다.';
+	const CHECKED_IN_SPOKEN = '출석했습니다'; // 화면에는 나오지 않고 낭독 알림으로만 읽힌다(010 AC21, AC22)
 	const ALREADY = '이미 출석했습니다.';
 	const CLOSED_NOTICE = '출석 시간이 끝났습니다. 교수님께 수기 출석을 요청하세요.';
 	// 코드로 출석했는데 교수님이 결석으로 바꾼 뒤 다시 넣었다(서버는 already, absent). 스펙에 없는 문구(T008 노트, T021에서 정함)
@@ -282,13 +282,17 @@
 	}
 
 	// 단계가 사라진 뒤에도 수업 화면에 남는 결과 안내. 회차가 바뀌면 지운다
-	let attendanceNotice = $state<{ tone: 'success' | 'info' | 'warning'; text: string } | null>(null);
+	let attendanceNotice = $state<{ tone: 'info' | 'warning'; text: string } | null>(null);
 	let noticeSession: number | null = null;
 	$effect(() => {
 		const id = liveState?.session.id ?? null;
 		if (id !== noticeSession) {
 			noticeSession = id;
-			untrack(() => (attendanceNotice = null));
+			untrack(() => {
+				attendanceNotice = null;
+				wasAttended = null; // 다른 회차의 출석 상태와 견주어 읽지 않는다
+				spokenAttended = false;
+			});
 		}
 	});
 	// 안내가 지금 상태와 맞지 않게 되면 지운다(리뷰): 출석 안내 뒤 교수님이 결석으로 바꿈, 마감 안내 뒤 출석·요청함
@@ -304,6 +308,22 @@
 	});
 	// 출석 완료 배지(AC12, AC19): 코드 출석이나 수기 출석. 요청이 남아 있어도 출석이 먼저다(T010 노트)
 	const attended = $derived(attendance?.status === 'present' || attendance?.status === 'manual');
+	// 출석이 인정되면(코드 출석, 교수의 수기 승인) 낭독 알림으로 한 번 읽는다(010 AC22). 처음 불러올 때 이미 출석이면 읽지 않고,
+	// 코드를 보낸 응답에서 이미 읽었으면 서버의 다음 상태가 와도 다시 읽지 않는다
+	let wasAttended: boolean | null = null;
+	let spokenAttended = false;
+	function announceAttended() {
+		spokenAttended = true;
+		announce(CHECKED_IN_SPOKEN);
+	}
+	$effect(() => {
+		const now = attendance ? attended : null; // 아직 상태를 못 받았으면 비교하지 않는다
+		untrack(() => {
+			if (wasAttended === false && now === true && !spokenAttended) announceAttended();
+			if (now === false) spokenAttended = false;
+			wasAttended = now;
+		});
+	});
 	// 요청 상태 안내(AC17, AC19). 지금 상태에서 정한다. 출석했으면 보이지 않는다(배지가 먼저)
 	const requestNotice = $derived.by(() => {
 		if (attended || !attendance) return null;
@@ -363,7 +383,8 @@
 			const res = await checkInAttendance(classroomId, sessionId, code, key);
 			pressKey = null;
 			if (res.already && res.status === 'absent') return { message: MARKED_ABSENT, clear: true };
-			attendanceNotice = res.already ? { tone: 'info', text: ALREADY } : { tone: 'success', text: CHECKED_IN };
+			if (res.already) attendanceNotice = { tone: 'info', text: ALREADY };
+			else announceAttended(); // 성공은 보이는 안내 없이 낭독 알림만(010 AC21, AC22)
 			justCheckedIn = true;
 			classLive?.reload(); // 출석 상태를 확인한다(보통은 attendance.mine이 먼저 와서 수업 화면으로 바뀐다)
 			return null;
@@ -669,13 +690,9 @@
 <div role="status" data-attendance-notice data-request-status class={shownNotice ? '' : 'sr-only'}>
 	{#if shownNotice}
 		<p
-			class="alert {shownNotice.tone === 'warning'
-				? 'alert-warning'
-				: shownNotice.tone === 'success'
-					? 'alert-success'
-					: 'alert-info'}"
+			class="alert {shownNotice.tone === 'warning' ? 'alert-warning' : 'alert-info'}"
 		>
-			<Icon name={shownNotice.tone === 'warning' ? 'warning-circle' : shownNotice.tone === 'success' ? 'check' : 'info-circle'} />
+			<Icon name={shownNotice.tone === 'warning' ? 'warning-circle' : 'info-circle'} />
 			{shownNotice.text}
 		</p>
 	{/if}
