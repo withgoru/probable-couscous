@@ -84,13 +84,13 @@ test('교수·프로젝터·학생 둘이 함께: 공개 대기, 교수 글, 대
 	const pchat = projector.getByRole('region', { name: '채팅' });
 	const pbodies = pchat.locator('[data-body]');
 
-	// 1) 출석을 받는 동안 프로젝터 표시를 켜고 끈다: 카드 아래에 나타나고, 끄면 카드만 남는다(AC20, AC22)
+	// 1) 출석을 받는 동안 프로젝터 표시를 켜고 끈다: 사이드바가 열려 채팅이 나타나고(출석코드는 슬라이드 위 배너), 끄면 배너만 남는다(AC20, AC22)
 	await expect(card).toBeVisible();
 	await expect(pchat).toHaveCount(0);
 	await onProjector.click();
 	await expect(pchat).toBeVisible({ timeout: 1_000 });
 	const cardBox = (await card.boundingBox())!;
-	expect((await pchat.boundingBox())!.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height); // 카드와 겹치지 않고 아래(리뷰)
+	expect(cardBox.x + cardBox.width).toBeLessThanOrEqual((await pchat.boundingBox())!.x); // 배너는 사이드바 위에 얹히지 않는다(리뷰)
 	await expect(projector.getByRole('switch')).toHaveCount(0); // 프로젝터에는 조작이 없다
 	await expect(projector.getByRole('checkbox')).toHaveCount(0);
 	await onProjector.click();

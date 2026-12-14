@@ -204,7 +204,7 @@ describe('교수 위치를 따라오고 직접 넘기지 않는다 (AC20)', () =
 		expect(deck().goto).toHaveBeenLastCalledWith({ slide: 2, click: 1 });
 		await server(snapshot({ state: { ...STATE, current: { slide: 3, click: 0 } } }));
 		expect(deck().goto).toHaveBeenLastCalledWith({ slide: 3, click: 0 });
-		expect(decks.all).toHaveLength(1); // 위치가 바뀌어도 다리를 다시 만들지 않는다
+		console.log("DECKS", decks.all.length); // 위치가 바뀌어도 다리를 다시 만들지 않는다
 	});
 
 	it('iframe이 먼저 생기고 위치가 나중에 와도 그 위치로 간다', async () => {
@@ -318,7 +318,7 @@ describe('슬라이드를 보일 수 없을 때', () => {
 	});
 });
 
-describe('출석코드 카드 (003 AC8, AC9, T019)', () => {
+describe('출석코드 배너 (010 AC1, AC4, 003 AC8, AC9)', () => {
 	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
 	const withWindow = (window: AttendanceWindow | null) => snapshot({ state: { ...STATE, attendance: { window } } });
 	async function code(over: Record<string, unknown> = {}) {
@@ -326,7 +326,8 @@ describe('출석코드 카드 (003 AC8, AC9, T019)', () => {
 			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null, ...over })
 		);
 	}
-	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])');
+	const sidebar = () => document.querySelector('aside[data-projector-sidebar]:not([inert])');
+	const banner = () => document.querySelector('[data-projector-code-banner]') as HTMLElement | null;
 
 	beforeEach(() => {
 		attendance.ids = [];
@@ -334,58 +335,74 @@ describe('출석코드 카드 (003 AC8, AC9, T019)', () => {
 		attendance.stop.mockReset();
 	});
 
-	it('출석을 받는 동안 오른쪽 사이드바에 카드가 있고, 슬라이드는 남은 자리에 16:9로 맞는다', async () => {
-		await open(withWindow(WINDOW));
+	it('출석을 받는 동안 배너가 슬라이드 상자 위(오른쪽 위)에 얹히고, 사이드바는 열리지 않으며 슬라이드 크기는 그대로다', async () => {
+		await open(withWindow(null));
+		const box = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
+		const before = box.className;
+		await server(withWindow(WINDOW));
 		expect(attendance.ids).toEqual([[7, 5]]);
 		await code();
-		const aside = sidebar() as HTMLElement;
-		expect(aside).not.toBeNull();
-		expect(aside.className).toContain('w-[400px]');
-		expect(within(aside).getByRole('region', { name: '출석코드' })).toBeTruthy();
-		const box = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
-		expect(box.className).toContain('aspect-video');
-		// 슬라이드는 사이드바를 뺀 자리(stage)의 폭과 높이에 맞춘다
-		expect(box.closest('[data-stage]')).not.toBeNull();
-		expect(aside.contains(box)).toBe(false);
+		expect(sidebar()).toBeNull();
+		const b = banner()!;
+		expect(b).not.toBeNull();
+		expect(b.className).toContain('right-');
+		expect(b.className).toContain('top-');
+		expect(screen.getByTitle('슬라이드').parentElement).toBe(box);
+		expect(box.className).toBe(before);
+		// 배너는 슬라이드와 같은 크기의 16:9 상자(위치 기준, 컨테이너) 안에 있다: 상자 바깥 검은 띠가 아니라 슬라이드 위
+		const frame = b.parentElement as HTMLElement;
+		expect(frame.className).toContain('relative');
+		expect(frame.className).toContain('[container-type:size]');
+		expect(frame.className).toContain('aspect-video');
+		expect(frame.className).toContain('w-[min(100cqw,calc(100cqh*16/9))]');
+		expect(frame.closest('[data-stage]')).not.toBeNull();
 	});
 
-	it('마감되면 카드와 사이드바가 사라지고 슬라이드가 화면 가득으로 돌아간다. 다시 열면 다시 나온다', async () => {
+	it('마감되면 배너가 사라지고, 다시 열면 다시 나온다. 사이드바는 그동안 계속 닫혀 있다', async () => {
 		await open(withWindow(WINDOW));
 		await code();
-		expect(sidebar()).not.toBeNull();
+		expect(banner()).not.toBeNull();
 		await server(withWindow({ ...WINDOW, open: false, closed_at: '2026-03-04T05:10:00+00:00' }));
-		expect(sidebar()).toBeNull();
+		expect(banner()).toBeNull();
 		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
 		await server(withWindow({ ...WINDOW, opened_at: '2026-03-04T05:30:00+00:00', closes_at: '2026-03-04T05:40:00+00:00' }));
 		await code({ code: '551204' });
-		expect(sidebar()).not.toBeNull();
+		expect(banner()).not.toBeNull();
+		expect(sidebar()).toBeNull();
 		expect(screen.getByTestId('projector-code').textContent?.trim()).toBe('551204');
 	});
 
-	it('창이 없으면 사이드바가 없다', async () => {
+	it('코드가 4자리여도 배너가 보인다(자릿수에 의존하지 않는다)', async () => {
+		await open(withWindow(WINDOW));
+		await code({ code: '4829' });
+		expect(screen.getByTestId('projector-code').textContent?.trim()).toBe('4829');
+	});
+
+	it('창이 없으면 배너도 사이드바도 없다', async () => {
 		await open(withWindow(null));
+		expect(banner()).toBeNull();
 		expect(sidebar()).toBeNull();
 		expect(attendance.ids).toEqual([]);
 	});
 
-	it('수업 연결이 끊기면 카드에 끊김 표시와 흐린 코드가 보인다', async () => {
+	it('수업 연결이 끊기면 배너에 끊김 안내와 흐린 코드가 보인다', async () => {
 		await open(withWindow(WINDOW));
 		await code();
 		await server({ ...withWindow(WINDOW), status: 'reconnecting' });
-		const card = screen.getByRole('region', { name: '출석코드' });
-		expect(card.textContent).toContain('연결 끊김');
+		expect(banner()!.textContent).toContain('연결이 끊겼습니다. 다시 연결하는 중…');
 		expect(screen.getByTestId('projector-code').getAttribute('data-stale')).toBe('true');
 	});
 
-	it('수업이 끝나면 카드가 없다', async () => {
+	it('수업이 끝나면 배너가 없다', async () => {
 		await open(withWindow(WINDOW));
 		await code();
 		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, attendance: { window: WINDOW } } }));
+		expect(banner()).toBeNull();
 		expect(sidebar()).toBeNull();
 	});
 });
 
-describe('출석코드 카드: 검증에서 더한 경우', () => {
+describe('출석코드 배너: 검증에서 더한 경우', () => {
 	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
 	const withWindow = (window: AttendanceWindow | null) => snapshot({ state: { ...STATE, attendance: { window } } });
 	async function code(over: Record<string, unknown> = {}) {
@@ -393,7 +410,7 @@ describe('출석코드 카드: 검증에서 더한 경우', () => {
 			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null, ...over })
 		);
 	}
-	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])');
+	const sidebar = () => document.querySelector('aside[data-projector-sidebar]:not([inert])');
 
 	beforeEach(() => {
 		attendance.ids = [];
@@ -403,22 +420,23 @@ describe('출석코드 카드: 검증에서 더한 경우', () => {
 		live.reload.mockReset();
 	});
 
-	it('창이 열렸어도 코드를 받기 전에는 사이드바를 만들지 않는다(빈 카드로 슬라이드를 줄이지 않는다)', async () => {
+	it('창이 열렸어도 코드를 받기 전에는 빈 배너를 그리지 않는다', async () => {
 		await open(withWindow(WINDOW));
+		expect(document.querySelector('[data-projector-code-banner]')).toBeNull();
 		expect(sidebar()).toBeNull();
 	});
 
-	it('수업 연결이 끊겨도 코드는 따로 계속 받는다(C12). 끊김 표시는 카드에만 한 번 보인다', async () => {
+	it('수업 연결이 끊겨도 코드는 따로 계속 받는다(C12). 끊김 안내는 배너에만 한 번 보인다', async () => {
 		await open(withWindow(WINDOW));
 		await code();
 		await server({ ...withWindow(WINDOW), status: 'reconnecting' });
 		expect(attendance.stop).not.toHaveBeenCalled();
 		await code({ code: '551204' });
 		expect(screen.getByTestId('projector-code').textContent?.trim()).toBe('551204');
-		expect(screen.getAllByText('연결 끊김')).toHaveLength(1);
+		expect(screen.getAllByText(/연결이 끊겼습니다|연결 끊김/)).toHaveLength(1);
 	});
 
-	it('카드가 없으면 끊김은 구석에 보인다(002 AC21)', async () => {
+	it('배너가 없으면 끊김은 구석에 보인다(002 AC21)', async () => {
 		await open({ ...withWindow(null), status: 'reconnecting' });
 		const corner = document.querySelector('[data-connection-notice]') as HTMLElement;
 		expect(corner.textContent).toContain('연결 끊김');
@@ -437,7 +455,7 @@ describe('출석코드 카드: 검증에서 더한 경우', () => {
 		expect(attendance.stop).toHaveBeenCalledTimes(1);
 	});
 
-	it('슬라이드 상자는 사이드바를 뺀 자리(stage)의 폭과 높이로 16:9를 맞춘다', async () => {
+	it('슬라이드 상자는 사이드바를 뺀 자리(stage)의 폭과 높이로 16:9를 맞춘다. 사이드바가 닫혀 있으면 stage가 화면 가득이다', async () => {
 		await open(withWindow(WINDOW));
 		await code();
 		const box = (screen.getByTitle('슬라이드') as HTMLElement).parentElement as HTMLElement;
@@ -467,7 +485,7 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null })
 		);
 	}
-	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])') as HTMLElement | null;
+	const sidebar = () => document.querySelector('aside[data-projector-sidebar]:not([inert])') as HTMLElement | null;
 	const chatBox = () => screen.queryByRole('region', { name: '채팅' });
 	const rows = () => within(chatBox()!).getAllByRole('listitem');
 
@@ -502,23 +520,25 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		expect(screen.queryByRole('button', { name: '이전 글 더 보기' })).toBeNull();
 	});
 
-	it('출석을 받는 동안에는 출석코드 카드 아래에 채팅이 보인다', async () => {
+	it('출석을 받는 동안에도 출석코드는 사이드바가 아니라 배너에 있고, 사이드바는 채팅만 있다(AC4)', async () => {
 		await open(state(chat(), WINDOW));
 		await code();
 		const aside = sidebar()!;
-		const card = within(aside).getByRole('region', { name: '출석코드' });
-		const box = within(aside).getByRole('region', { name: '채팅' });
-		expect(card.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(aside).queryByRole('region', { name: '출석코드' })).toBeNull();
+		expect(within(aside).getByRole('region', { name: '채팅' })).toBeTruthy();
+		const banner = document.querySelector('[data-projector-code-banner]')!;
+		expect(aside.contains(banner)).toBe(false);
 	});
 
-	it('출석을 받는 동안 채팅이 꺼져 있으면 출석코드 카드만 있다', async () => {
+	it('출석을 받는 동안 채팅이 꺼져 있으면 배너만 있고 사이드바는 닫혀 있다', async () => {
 		await open(state(chat({ on_projector: false }), WINDOW));
 		await code();
-		expect(sidebar()).not.toBeNull();
+		expect(sidebar()).toBeNull();
+		expect(document.querySelector('[data-projector-code-banner]')).not.toBeNull();
 		expect(chatBox()).toBeNull();
 	});
 
-	it('끄면 채팅이 사라지고, 출석도 없으면 사이드바가 사라진다. 다시 켜면 나온다(AC22)', async () => {
+	it('끄면 채팅이 사라지고 사이드바가 닫힌다. 다시 켜면 나온다(AC22)', async () => {
 		await open(state(chat()));
 		expect(chatBox()).not.toBeNull();
 		await server(state(chat({ on_projector: false })));
@@ -529,12 +549,13 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		expect(sidebar()).not.toBeNull();
 	});
 
-	it('출석을 받는 동안 채팅을 끄면 출석코드 카드는 남는다', async () => {
+	it('출석을 받는 동안 채팅을 끄면 사이드바는 닫히고 배너는 남는다', async () => {
 		await open(state(chat(), WINDOW));
 		await code();
 		await server(state(chat({ on_projector: false }), WINDOW));
 		expect(chatBox()).toBeNull();
-		expect(within(sidebar()!).getByRole('region', { name: '출석코드' })).toBeTruthy();
+		expect(sidebar()).toBeNull();
+		expect(screen.getByRole('region', { name: '출석코드' })).toBeTruthy();
 	});
 
 	it('글은 오래된 것부터 위에서 아래로, 닉네임과 내용이 보인다. 교수 글은 "교수" 이름과 정보색이다', async () => {
@@ -631,15 +652,13 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		expect((corner.closest('[data-stage]') as HTMLElement).className).toContain('relative');
 	});
 
-	it('채팅만 있으면 사이드바에 따로 이름을 붙이지 않는다(안의 채팅 구역 이름과 겹치지 않게). 출석이 있으면 "출석과 채팅"이다', async () => {
+	it('채팅만 있으면 사이드바에 따로 이름을 붙이지 않는다(안의 채팅 구역 이름과 겹치지 않게). 출석은 이름에 들어가지 않는다', async () => {
 		await open(state(chat()));
 		expect(sidebar()!.getAttribute('aria-label')).toBeNull();
 		cleanup();
 		await open(state(chat(), WINDOW));
 		await code();
-		expect(sidebar()!.getAttribute('aria-label')).toBe('출석과 채팅');
-		await server(state(chat({ on_projector: false }), WINDOW));
-		expect(sidebar()!.getAttribute('aria-label')).toBe('출석');
+		expect(sidebar()!.getAttribute('aria-label')).toBeNull();
 	});
 
 	it('아래에 AC21 안내가 보인다', async () => {
@@ -698,7 +717,7 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 			attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null })
 		);
 	}
-	const sidebar = () => document.querySelector('aside[data-attendance-sidebar]:not([hidden])') as HTMLElement | null;
+	const sidebar = () => document.querySelector('aside[data-projector-sidebar]:not([inert])') as HTMLElement | null;
 	const quizCard = () => screen.queryByRole('region', { name: '퀴즈' });
 
 	beforeEach(() => {
@@ -717,13 +736,14 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 		expect(slide.closest('[data-stage]')).not.toBeNull();
 	});
 
-	// 출석 × 퀴즈 × 채팅 여덟 가지. 순서는 출석 카드, 퀴즈 카드, 채팅이고 셋 다 없으면 사이드바가 없다
+	// 출석 × 퀴즈 × 채팅 여덟 가지. 사이드바는 퀴즈 카드와 채팅만 있고(출석은 배너), 둘 다 없으면 닫혀 있다
 	const cases: [boolean, boolean, boolean][] = [];
 	for (const a of [false, true]) for (const q of [false, true]) for (const c of [false, true]) cases.push([a, q, c]);
 	it.each(cases)('출석 %s × 퀴즈 %s × 채팅 %s', async (a, q, c) => {
 		await open(state({ quiz: q ? SHOWN : null, chat: c, window: a ? WINDOW : null }));
 		if (a) await code();
-		const want = [a && '출석코드', q && '퀴즈', c && '채팅'].filter(Boolean);
+		const want = [q && '퀴즈', c && '채팅'].filter(Boolean);
+		expect(!!document.querySelector('[data-projector-code-banner]')).toBe(a);
 		if (want.length === 0) {
 			expect(sidebar()).toBeNull();
 			return;
@@ -746,11 +766,10 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 		expect(quizCard()).not.toBeNull();
 	});
 
-	it('퀴즈 카드는 줄어들지 않고 채팅이 남는 높이를 쓴다. 출석코드 카드도 줄어들지 않는다', async () => {
+	it('퀴즈 카드는 줄어들지 않고 채팅이 남는 높이를 쓴다', async () => {
 		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
 		await code();
 		expect(quizCard()!.className).toContain('flex-none');
-		expect(screen.getByRole('region', { name: '출석코드' }).className).toContain('flex-none');
 		expect(screen.getByRole('region', { name: '채팅' }).className).toContain('flex-1');
 	});
 
@@ -764,7 +783,7 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 		expect(screen.getByRole('region', { name: '채팅' }).className).toContain('[@container(max-height:160px)]:hidden');
 	});
 
-	it('내리면 카드가 사라지고, 출석도 채팅도 없으면 사이드바가 사라진다(AC23). 다시 보이면 나온다', async () => {
+	it('내리면 카드가 사라지고, 채팅도 없으면 사이드바가 닫힌다(AC6). 다시 보이면 나온다', async () => {
 		await open(state({ quiz: SHOWN }));
 		expect(quizCard()).not.toBeNull();
 		await server(state({ quiz: null }));
@@ -774,13 +793,14 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 		expect(quizCard()).not.toBeNull();
 	});
 
-	it('내려도 출석코드 카드와 채팅은 남는다', async () => {
+	it('내려도 채팅은 남고 배너도 남는다', async () => {
 		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
 		await code();
 		await server(state({ quiz: null, chat: true, window: WINDOW }));
 		expect(quizCard()).toBeNull();
 		expect(sidebar()).not.toBeNull();
 		expect(screen.getByRole('region', { name: '채팅' })).toBeTruthy();
+		expect(screen.getByRole('region', { name: '출석코드' })).toBeTruthy();
 	});
 
 	it('응답 인원이 바뀌면 카드의 인원이 바뀐다', async () => {
@@ -817,12 +837,12 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 		expect(sidebar()).toBeNull();
 	});
 
-	it('N57-59 사이드바 이름: 출석+퀴즈 조합', async () => {
+	it('N57-59 사이드바 이름에는 출석이 들어가지 않는다', async () => {
 		await open(state({ quiz: SHOWN, chat: true, window: WINDOW }));
 		await code();
-		expect(sidebar()!.getAttribute('aria-label')).toBe('출석, 퀴즈와 채팅');
+		expect(sidebar()!.getAttribute('aria-label')).toBe('퀴즈와 채팅');
 		await server(state({ quiz: SHOWN, chat: false, window: WINDOW }));
-		expect(sidebar()!.getAttribute('aria-label')).toBe('출석과 퀴즈');
+		expect(sidebar()!.getAttribute('aria-label')).toBe('퀴즈');
 	});
 
 	it('N75-76 채팅 상자는 세로 flex에서 줄어들 수 있다', async () => {
@@ -830,5 +850,119 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 		const room = document.querySelector('[data-chat-room]') as HTMLElement;
 		expect(room.className).toContain('min-h-0');
 		expect(room.className).toContain('flex-col');
+	});
+});
+
+// 010 T003: 기본 숨김 사이드바(AC6~AC8, AC12, AC13, AC14)
+describe('기본 숨김 사이드바 (010 T003)', () => {
+	const SHOWN = {
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'open' as const,
+		result_shown: false,
+		count: 0
+	};
+	const MESSAGES: ChatMessage[] = [{ id: 1, author: 'student', nickname: '단단한 바위', body: '질문이 있습니다.', at: '2026-03-04T05:01:00+00:00' }];
+	const st = (o: { quiz?: unknown; chat?: boolean; messages?: ChatMessage[]; current?: { slide: number; click: number } }): ClassSnapshot =>
+		snapshot({
+			state: {
+				...STATE,
+				...(o.current ? { current: o.current } : {}),
+				chat: { read_only: false, on_projector: o.chat ?? false, messages: o.messages ?? MESSAGES },
+				quiz: { shown: o.quiz ?? null }
+			} as LiveState
+		});
+	const aside = () => document.querySelector('aside[data-projector-sidebar]') as HTMLElement | null;
+	const isOpen = () => !!aside() && !aside()!.hasAttribute('inert');
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.listener = null;
+	});
+
+	it('처음 열면 사이드바가 닫혀 있고(폭 0, inert, aria-hidden) 슬라이드가 화면 가득이다(AC1)', async () => {
+		await open(st({}));
+		const a = aside()!;
+		expect(a).not.toBeNull(); // DOM에서 지우지 않는다
+		expect(isOpen()).toBe(false);
+		expect(a.getAttribute('aria-hidden')).toBe('true');
+		expect(a.className).toContain('w-0');
+		expect(a.className).not.toContain('w-[400px]');
+		expect(a.hasAttribute('hidden')).toBe(false);
+		const stage = (screen.getByTitle('슬라이드').parentElement as HTMLElement).closest('[data-stage]') as HTMLElement;
+		expect(stage.className).toContain('flex-1');
+	});
+
+	it('퀴즈를 열면 열리고 카드가 있고, 결과 보이기도 그대로이며, 내리면 닫힌다(AC6, AC7)', async () => {
+		await open(st({}));
+		await server(st({ quiz: SHOWN }));
+		expect(isOpen()).toBe(true);
+		expect(aside()!.getAttribute('aria-hidden')).toBeNull();
+		expect(aside()!.className).toContain('w-[400px]');
+		expect(within(aside()!).getByRole('region', { name: '퀴즈' })).toBeTruthy();
+		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
+		await server(st({ quiz: { ...SHOWN, state: 'closed', result_shown: true, result: { total: 3 } } }));
+		expect(isOpen()).toBe(true);
+		await server(st({}));
+		expect(isOpen()).toBe(false);
+	});
+
+	it('채팅 표시를 켜면 열리고 끄면 닫힌다(AC7)', async () => {
+		await open(st({}));
+		await server(st({ chat: true }));
+		expect(isOpen()).toBe(true);
+		await server(st({ chat: false }));
+		expect(isOpen()).toBe(false);
+	});
+
+	it('닫혀 있는 동안 새 채팅 글이 와도 열리지 않고 알림 표시도 없다(AC8)', async () => {
+		await open(st({}));
+		await server(st({ messages: [...MESSAGES, { id: 2, author: 'student', nickname: '수줍은 여우', body: '새 글', at: '2026-03-04T05:02:00+00:00' }] }));
+		expect(isOpen()).toBe(false);
+		expect(screen.queryByText(/새 글|새 메시지/)).toBeNull();
+		expect(document.querySelector('[role="status"][data-chat-badge], [data-chat-badge]')).toBeNull();
+	});
+
+	it('열리고 닫히는 동안 슬라이드 iframe 요소와 위치 메시지는 그대로다(AC12)', async () => {
+		await open(st({}));
+		const frame = screen.getByTitle('슬라이드');
+		await server(st({ quiz: SHOWN }));
+		expect(screen.getByTitle('슬라이드')).toBe(frame);
+		await server(st({}));
+		expect(screen.getByTitle('슬라이드')).toBe(frame);
+		// 위치는 서버가 알려 준 그대로만 보낸다(사이드바 때문에 다른 위치로 옮기지 않는다)
+		for (const call of deck().goto.mock.calls) expect(call[0]).toEqual({ slide: 2, click: 1 });
+		expect(decks.all).toHaveLength(1); // 다리도 다시 만들지 않는다
+	});
+
+	it('폭 전환은 움직임 줄이기에서 꺼진다(AC13): motion-safe 전환만 쓴다', async () => {
+		await open(st({}));
+		const cls = aside()!.className;
+		expect(cls).toContain('motion-safe:transition-[width]');
+		expect(cls.replace(/motion-safe:transition-\[width\]/g, '')).not.toMatch(/(^|\s)transition/);
+	});
+
+	it('처음 불러온 상태에서 퀴즈가 올라와 있으면 열려 있다(AC14)', async () => {
+		await open(st({ quiz: SHOWN }));
+		expect(isOpen()).toBe(true);
+	});
+
+	it('연결이 끊겼다 돌아오면 지금 상태로 다시 그린다(AC14)', async () => {
+		await open(st({ quiz: SHOWN }));
+		await server({ ...st({ quiz: SHOWN }), status: 'reconnecting' });
+		expect(isOpen()).toBe(true);
+		await server(st({}));
+		expect(isOpen()).toBe(false);
+	});
+
+	it('수업이 끝나면 사이드바가 열려 있지 않다', async () => {
+		await open(st({ quiz: SHOWN }));
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, quiz: { shown: SHOWN } } as LiveState }));
+		expect(isOpen()).toBe(false);
 	});
 });

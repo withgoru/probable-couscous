@@ -64,16 +64,19 @@ test('교수가 켜면 프로젝터 사이드바에 채팅이 나타나고(출�
 	await expect(card).toBeVisible(); // 수업을 시작하면 출석을 받는다
 	await expect(chat).toHaveCount(0); // 처음에는 꺼져 있다
 
-	// 교수 화면의 스위치로 켠다: 1초 안에 출석 카드 아래에 나타난다
+	// 교수 화면의 스위치로 켠다: 1초 안에 사이드바가 열리고 채팅이 나타난다. 출석코드는 사이드바가 아니라 슬라이드 위 배너다(010 AC4)
 	await teacher.getByRole('banner').getByRole('switch', { name: '프로젝터에 채팅 표시' }).click();
 	await expect(chat).toBeVisible({ timeout: 1_000 });
-	const below = async () => (await chat.boundingBox())!.y >= (await card.boundingBox())!.y + (await card.boundingBox())!.height;
-	expect(await below()).toBe(true);
+	const cardBox = (await card.boundingBox())!;
+	const stageBox = (await stage.boundingBox())!;
+	expect(cardBox.x).toBeGreaterThanOrEqual(stageBox.x);
+	expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(stageBox.x + stageBox.width); // 배너는 슬라이드 자리 안
+	expect(cardBox.x + cardBox.width).toBeLessThanOrEqual((await chat.boundingBox())!.x); // 사이드바(채팅) 위가 아니다
 	await expect(chat.getByRole('listitem')).toHaveCount(2);
 	await expect(chat.getByRole('listitem').first()).toContainText('교수');
 	await expect(chat).toContainText(NOTICE);
 	// 슬라이드는 사이드바에 가리지 않는다
-	expect((await stage.boundingBox())!.x + (await stage.boundingBox())!.width).toBeLessThanOrEqual((await chat.boundingBox())!.x);
+	await expect.poll(async () => (await stage.boundingBox())!.x + (await stage.boundingBox())!.width).toBeLessThanOrEqual((await chat.boundingBox())!.x);
 	await expect(projector.getByRole('switch')).toHaveCount(0); // 프로젝터에는 켜고 끄는 조작이 없다(AC22)
 	await projector.screenshot({ path: `${SHOTS}projector-1280x720-card.png` });
 	await expectNoAxeViolations(projector, '프로젝터(출석 카드와 채팅)');
@@ -82,7 +85,7 @@ test('교수가 켜면 프로젝터 사이드바에 채팅이 나타나고(출�
 	await skipAttendance(room.api, room.id, room.sessionId);
 	await expect(card).toHaveCount(0);
 	await expect(chat).toBeVisible();
-	const aside = projector.locator('aside[data-attendance-sidebar]');
+	const aside = projector.locator('aside[data-projector-sidebar]');
 	expect((await chat.boundingBox())!.height).toBeGreaterThan(P720.height * 0.8);
 	await projector.screenshot({ path: `${SHOTS}projector-1280x720-nocard.png` });
 
@@ -146,13 +149,14 @@ test('프로젝터에는 공개된 글만 보이고, 최근 글이 아래이며 
 	await expect(row).toHaveCount(0, { timeout: 1_000 });
 	await expectNoAxeViolations(projector, '프로젝터(채팅만)');
 
-	// 출석을 다시 받으면 카드 아래로 줄어든다(1080p)
+	// 출석을 다시 받으면 배너가 슬라이드 위에 나타나고 채팅은 사이드바에 그대로 있다(1080p)
 	const reopened = await room.api.post(`/api/classrooms/${room.id}/sessions/${room.sessionId}/attendance/reopen`);
 	expect(reopened.status(), await reopened.text()).toBe(200);
 	const card = projector.getByRole('region', { name: '출석코드' });
 	await expect(card).toBeVisible();
-	await expect(projector.getByTestId('projector-code')).toHaveText(/^\d{6}$/);
-	expect((await chat.boundingBox())!.y).toBeGreaterThanOrEqual((await card.boundingBox())!.y + (await card.boundingBox())!.height);
+	await expect(projector.getByTestId('projector-code')).toHaveText(/^\d{4,8}$/); // 자릿수에 의존하지 않는다
+	const banner = (await card.boundingBox())!;
+	expect(banner.x + banner.width).toBeLessThanOrEqual((await chat.boundingBox())!.x);
 	await expect(items.last()).toBeInViewport();
 	await projector.screenshot({ path: `${SHOTS}projector-1920x1080-card.png` });
 });
