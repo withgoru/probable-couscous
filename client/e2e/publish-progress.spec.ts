@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, openCourse } from './helpers';
 
 // 006 T024: 공개 진행·결과·실패. 회차·강좌는 실제 서버이고, GitHub에 닿는 카드·미리보기·공개하기·시도 조회는 page.route 가짜다.
 const SHOTS = fileURLToPath(new URL('../../docs/specs/006-publish/notes/T024/', import.meta.url));
@@ -67,7 +67,7 @@ async function login(browser: import('@playwright/test').Browser) {
 }
 
 async function open(page: Page, roomId: number) {
-	await page.goto(`/courses/${roomId}/admin`);
+	await openCourse(page, roomId, 'publish');
 	await noTransitions(page);
 	await page.getByRole('button', { name: /^공개: / }).click();
 	await page.getByRole('checkbox', { name: /^공개하면 저장소 기록에 남아/ }).check();
@@ -114,7 +114,7 @@ test('공개하는 중 → 확인하는 중 → 공개했습니다. 두 번 눌�
 
 	// 돌아가면 회차는 "공개됨 · 날짜"
 	fake.markPublished();
-	await page.getByRole('button', { name: '관리 페이지로' }).first().click();
+	await page.getByRole('button', { name: '수업 후 공개로' }).first().click();
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	await expect(card.getByText(/공개됨 · \d{4}-\d{2}-\d{2}/)).toBeVisible();
 });

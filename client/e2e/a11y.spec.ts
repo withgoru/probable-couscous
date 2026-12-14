@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique, type FocusIssue } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode, type Student } from './helpers';
+import { classroomWith, lastCode, openCourse, requestCode, skipAttendance, student, typeCode, type Student } from './helpers';
 
 // T034(AC50, AC51, C14): 키보드만으로 끝까지 가는지, 지나가는 모든 요소의 포커스 링과 44px, 390px 가로 스크롤,
 // 그리고 axe로 화면마다 WCAG 2.2 AA 자동 점검.
@@ -34,11 +34,11 @@ test('키보드만으로 교수 로그인 → 강좌 만들기 → 명단 올리
 
 	await tabTo(prof, prof.getByRole('link', { name: '열기' }).first(), issues);
 	await prof.keyboard.press('Enter');
-	// 009 T008: 열기는 회차 탭으로 간다. 탭 본문은 T009~T016이 채우므로, 그때까지 이 흐름이 쓰는 옛 관리 페이지로 직접 간다(T021~T023에서 새 화면 흐름으로 바꾼다)
+	// 009: 열기는 회차 탭으로 간다. 명단은 수강생 탭에 있다(키보드 이동은 T022에서 따로 점검한다)
 	await expect(prof.getByRole('tab', { name: '회차', selected: true })).toBeVisible();
-	await prof.goto(prof.url().replace(/\/sessions$/, '/admin'));
-	await expect(prof.getByRole('heading', { level: 1, name: '관리 페이지' })).toBeVisible();
 	await noTransitions(prof);
+	await prof.getByRole('tab', { name: '수강생' }).click();
+	await expect(prof.getByRole('tab', { name: '수강생', selected: true })).toBeVisible();
 
 	// CSV 올리기: 파일 칸에서 Space로 파일 선택 창을 연다
 	await tabTo(prof, prof.getByLabel('CSV 파일'), issues);
@@ -53,7 +53,9 @@ test('키보드만으로 교수 로그인 → 강좌 만들기 → 명단 올리
 	await prof.keyboard.press('Enter');
 	const table = prof.getByRole('region', { name: '수강생 명단 표' });
 	await expect(table.getByRole('cell', { name: '김철수', exact: true })).toBeVisible();
+	await prof.getByRole('tab', { name: '초대 링크' }).click();
 	const link = await prof.getByLabel('초대 링크 주소').inputValue();
+	await prof.getByRole('tab', { name: '수강생' }).click();
 
 	// --- 학생: 휴대폰 화면 ---
 	const phone = await (await browser.newContext({ viewport: PHONE })).newPage();
@@ -107,7 +109,7 @@ test.describe('교수 화면 (노트북)', () => {
 		expect(unique(issues)).toEqual([]);
 	});
 
-	test('내 강좌, 새 강좌 폼, 보관 확인 창, 마이페이지, 관리 페이지, 빼기 확인 창', async ({ page, context }) => {
+	test('내 강좌, 새 강좌 폼, 보관 확인 창, 마이페이지, 수강생 탭, 빼기 확인 창, 회차 만들기와 회차 화면', async ({ page, context }) => {
 		const room = await classroomWith([student('a11y'), student('a11y', '이영희', '20240002')], '접근성 강좌');
 		// 같은 브라우저로 교수 로그인(가짜 GitHub)
 		await page.goto('/api/auth/github/login');
@@ -138,24 +140,29 @@ test.describe('교수 화면 (노트북)', () => {
 			headers: { Origin: new URL(page.url()).origin },
 			data: { email: student('req').email, name: '박민수', student_no: '9' }
 		});
-		await page.goto(`/courses/${room.id}/admin`);
+		await openCourse(page, room.id, 'roster');
 		await noTransitions(page);
 		await expect(page.getByText('박민수')).toBeVisible();
-		await expectNoAxeViolations(page, '관리 페이지');
+		await expectNoAxeViolations(page, '수강생 탭');
 		await tabAround(page, issues, 120);
 		await page.getByRole('button', { name: /^빼기: / }).first().click();
 		await expect(page.getByRole('alertdialog')).toBeVisible();
 		await expectNoAxeViolations(page, '빼기 확인 창');
 		await page.keyboard.press('Escape');
 
-		// 회차 선택(002 AC1~AC4): 키보드만으로 만들고, 목록을 열고, 지우기 확인 창까지 간다
-		await page.getByRole('button', { name: '회차 만들기' }).focus();
+		// 회차 만들기(002 AC1~AC4, 009 AC22): 회차 탭에서 키보드만으로 만들고, 회차 화면에서 자료를 올리고, 지우기 확인 창까지 간다
+		await openCourse(page, room.id, 'sessions');
+		await noTransitions(page);
+		await page.getByRole('button', { name: '첫 회차 만들기' }).focus();
 		await page.keyboard.press('Enter');
 		await page.keyboard.type('1주차 1회차');
 		await page.keyboard.press('Enter');
-		const picker = page.getByRole('button', { name: /^회차 선택: 1주차 1회차/ });
-		await expect(picker).toBeVisible();
-		await expectNoAxeViolations(page, '회차를 만든 관리 페이지');
+		await expect(page.getByText('회차를 만들었습니다: 1주차 1회차')).toBeVisible();
+		await expectNoAxeViolations(page, '회차를 만든 회차 탭');
+		await page.getByRole('link', { name: '1주차 1회차' }).click();
+		await expect(page.getByRole('heading', { level: 1, name: '1주차 1회차' })).toBeVisible();
+		await noTransitions(page);
+		await expectNoAxeViolations(page, '회차를 만든 회차 화면');
 		// 슬라이드 없이 시작하려 하면 먼저 묻는다(AC9). 여기서는 취소한다
 		await page.getByRole('button', { name: '수업 시작' }).click();
 		await expect(page.getByRole('alertdialog')).toContainText('슬라이드 없이 시작할까요?');
@@ -166,7 +173,7 @@ test.describe('교수 화면 (노트북)', () => {
 		const materials = page.getByRole('region', { name: '이 회차의 자료' });
 		await expect(materials.getByText('업로드됨')).toBeVisible();
 		await expect(materials.getByText('슬라이드 4장')).toBeVisible();
-		await expectNoAxeViolations(page, '묶음을 올린 관리 페이지');
+		await expectNoAxeViolations(page, '묶음을 올린 회차 화면');
 		// 학생에게 공개(AC47): 키보드만으로 켠다
 		const publicSwitch = page.getByRole('switch', { name: '학생에게 공개' });
 		await publicSwitch.focus();
@@ -174,16 +181,9 @@ test.describe('교수 화면 (노트북)', () => {
 		await page.keyboard.press('Space');
 		await expect(publicSwitch).toHaveAttribute('aria-checked', 'true');
 		await expect(materials.getByText('공개 · 학생이 언제든 처음부터 끝까지 볼 수 있습니다.')).toBeVisible();
-		await expectNoAxeViolations(page, '슬라이드를 공개한 관리 페이지');
-		if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/session-picker.png`, fullPage: true });
-		await picker.focus();
-		await page.keyboard.press('Enter');
-		await expect(page.getByRole('menuitemradio', { name: /1주차 1회차/ })).toBeVisible();
-		await expectNoAxeViolations(page, '회차 선택 목록');
-		if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/session-menu.png` });
-		await page.keyboard.press('Escape');
+		await expectNoAxeViolations(page, '슬라이드를 공개한 회차 화면');
 		await page.getByRole('button', { name: '삭제', exact: true }).click();
-		await expect(page.getByRole('alertdialog')).toContainText('1주차 1회차 회차를 삭제할까요? 올린 슬라이드도 함께 지워집니다.');
+		await expect(page.getByRole('alertdialog')).toContainText('1주차 1회차 회차를 삭제할까요?');
 		await expectNoAxeViolations(page, '회차 삭제 확인 창');
 		await tabAround(page, issues, 40);
 
@@ -282,7 +282,7 @@ test.describe('002 수업 화면 (AC45)', () => {
 		const prof = await context.newPage();
 		await prof.goto('/api/auth/github/login');
 		await prof.waitForURL('**/courses');
-		await prof.goto(`/courses/${room.id}/admin`);
+		await openCourse(prof, room.id, `sessions/${room.sessionId}`);
 		await noTransitions(prof);
 		await expectNoAxeViolations(prof, '회차와 묶음이 있는 관리 페이지');
 		await tabAround(prof, issues, 80); // 회차 선택, 이 회차의 자료, 수업 시작 등 지나가는 모든 요소
@@ -516,16 +516,18 @@ test.describe('003 출석 (AC28)', () => {
 		const prof = await context.newPage();
 		await prof.goto('/api/auth/github/login');
 		await prof.waitForURL('**/courses');
-		await prof.goto(`/courses/${room.id}/admin`);
+		await openCourse(prof, room.id, 'settings');
 		await noTransitions(prof);
 
-		// 관리 페이지: 출석 받는 시간(라디오, 화살표로 고른다)과 출석부 카드(AC1, AC24)
-		await expectNoAxeViolations(prof, '출석 받는 시간과 출석부가 있는 관리 페이지');
+		// 설정 탭: 출석 받는 시간(라디오, 화살표로 고른다)(AC1)
+		await expectNoAxeViolations(prof, '출석 받는 시간이 있는 설정 탭');
 		await tabTo(prof, prof.getByRole('radio', { name: '10분', exact: true }), issues);
 		await prof.keyboard.press('ArrowLeft');
 		await expect(prof.getByRole('radio', { name: '5분', exact: true })).toBeChecked();
 		await expectAnnounced(prof, '저장했습니다.');
 		await tabAround(prof, issues, 80);
+		await openCourse(prof, room.id, `sessions/${room.sessionId}`);
+		await noTransitions(prof);
 
 		// 수업 시작 → 교수 수업 화면의 출석코드 상자(AC2~AC5)
 		await tabTo(prof, prof.getByRole('button', { name: '수업 시작' }), issues);
@@ -592,7 +594,7 @@ test.describe('003 출석 (AC28)', () => {
 		await projector.close();
 
 		// 관리 페이지의 출석 현황 표(AC21, AC22): 상태는 아이콘과 글, 키보드로 거르고 바꾼다
-		await prof.goto(`/courses/${room.id}/admin`);
+		await openCourse(prof, room.id, `sessions/${room.sessionId}`);
 		await noTransitions(prof);
 		const card = prof.getByRole('region', { name: '출석 현황' });
 		await expect(card.getByText('출석 2 / 2')).toBeVisible();
@@ -619,7 +621,9 @@ test.describe('003 출석 (AC28)', () => {
 		await expect(card.getByRole('button', { name: /^결석 1/ })).toHaveAttribute('aria-pressed', 'true');
 		await expect(card.getByRole('table', { name: '출석 현황' }).getByRole('row')).toHaveCount(2); // 머리 줄 + 김철수
 
-		// 출석부 내려받기(AC24)
+		// 출석부 내려받기(AC24): 강좌 단위라 회차 탭 위쪽에 있다
+		await openCourse(prof, room.id, 'sessions');
+		await noTransitions(prof);
 		const downloading = prof.waitForEvent('download');
 		await tabTo(prof, prof.getByRole('button', { name: '출석부 내려받기(CSV)' }), issues);
 		await prof.keyboard.press('Enter');
@@ -878,18 +882,23 @@ test.describe('004 채팅 (AC33)', () => {
 		await expectNoAxeViolations(projector, '채팅이 있는 프로젝터 화면');
 		await projector.close();
 
-		// 관리 페이지: 채팅 시작 모드(AC31)
-		await prof.goto(`/courses/${room.id}/admin`);
+		// 설정 탭: 채팅 시작 모드(AC31)
+		await openCourse(prof, room.id, 'settings');
 		await noTransitions(prof);
-		await expectNoAxeViolations(prof, '채팅 시작 모드·작성자 확인·조회 기록이 있는 관리 페이지');
+		await expectNoAxeViolations(prof, '채팅 시작 모드가 있는 설정 탭');
 		const startMode = prof.getByRole('region', { name: '채팅 시작 모드' });
 		await tabTo(prof, startMode.getByRole('radio', { name: '자유' }), issues);
 		await prof.keyboard.press('ArrowRight');
 		await expect(startMode.getByRole('radio', { name: '읽기 전용' })).toBeChecked();
 		await expect(startMode.getByRole('status')).toHaveText('저장했습니다.');
 
+		// 회차 화면: 작성자 확인과 조회 기록
+		await openCourse(prof, room.id, `sessions/${room.sessionId}`);
+		await noTransitions(prof);
+		await expectNoAxeViolations(prof, '작성자 확인·조회 기록이 있는 회차 화면');
+
 		// 작성자 확인(AC24~AC27): 글은 화살표, 사유는 선택 칸, 확인 창은 취소에서 시작하고 닫히면 버튼으로 돌아온다
-		const lookup = prof.getByRole('region', { name: '작성자 확인' });
+		const lookup = prof.getByRole('region', { name: '작성자 확인', exact: true });
 		await tabTo(prof, lookup.getByRole('radio').first(), issues);
 		await prof.keyboard.press('Space');
 		await expect(lookup.getByRole('radio').first()).toBeChecked();
@@ -921,16 +930,20 @@ test.describe('004 채팅 (AC33)', () => {
 
 		// 390px: 관리 페이지의 채팅 카드들이 가로로 넘치지 않는다
 		await prof.setViewportSize(PHONE);
-		await expectNoHorizontalScroll(prof, '관리 페이지(390px)');
+		await expectNoHorizontalScroll(prof, '회차 화면(390px)');
 		// 카드 안의 스크롤 상자(글 목록 등)도 가로로 넘치지 않는다. 문서 너비 검사로는 잘린 부분이 잡히지 않는다(변형 검사)
-		for (const name of ['채팅 시작 모드', '작성자 확인', '조회 기록']) {
-			const overflow = await prof.getByRole('region', { name }).evaluate((card) =>
+		const innerOverflow = (page: Page, name: string, exact = false) =>
+			page.getByRole('region', { name, exact }).evaluate((card) =>
 				[card, ...card.querySelectorAll<HTMLElement>('*')]
 					.filter((el) => el.scrollWidth - el.clientWidth > 1 && getComputedStyle(el).overflowX !== 'visible')
 					.map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth - el.clientWidth}px`)
 			);
-			expect(overflow, `관리 페이지(390px) ${name}: 안쪽 가로 넘침`).toEqual([]);
+		for (const name of ['작성자 확인', '조회 기록']) {
+			expect(await innerOverflow(prof, name, name === '작성자 확인'), `회차 화면(390px) ${name}: 안쪽 가로 넘침`).toEqual([]);
 		}
+		await openCourse(prof, room.id, 'settings');
+		await expectNoHorizontalScroll(prof, '설정 탭(390px)');
+		expect(await innerOverflow(prof, '채팅 시작 모드'), '설정 탭(390px) 채팅 시작 모드: 안쪽 가로 넘침').toEqual([]);
 
 		expect(unique(issues), '교수 채팅·관리 화면의 포커스 링·크기 문제').toEqual([]);
 		await context.close();
@@ -1230,7 +1243,7 @@ test.describe('005 퀴즈 (AC30)', () => {
 		const admin = await profContext.newPage();
 		await admin.goto('/api/auth/github/login');
 		await admin.waitForURL('**/courses');
-		await admin.goto(`/courses/${room.id}/admin`);
+		await openCourse(admin, room.id, `sessions/${room.sessionId}`);
 		await noTransitions(admin);
 
 		// 1) 관리 페이지: 키보드만으로 객관식과 단답을 만든다(AC1~AC3). 작은 단추와 정답 라디오의 크기·링을 지나가며 본다

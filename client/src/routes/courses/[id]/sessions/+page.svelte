@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
+	import AttendanceDownload from '#lib/components/AttendanceDownload.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import NewSessionForm from '#lib/components/NewSessionForm.svelte';
 	import SessionRow from '#lib/components/SessionRow.svelte';
@@ -7,7 +8,7 @@
 	import type { CourseLayoutData } from '../+layout.js';
 	import type { ClassSession, PublishCard } from '#lib/api.js';
 
-	// 회차 탭(009 T010): 회차를 순서대로 한 줄씩. 새 회차 만들기는 목록 위(T011).
+	// 회차 탭(009 T010): 회차를 순서대로 한 줄씩. 새 회차 만들기는 목록 위(T011). 출석부 CSV는 강좌 단위라 목록 위쪽에 둔다(plan, T021).
 	let { data }: { data: CourseLayoutData & { publish: PublishCard | null } } = $props();
 
 	const sessions = $derived(data.sessions ?? []);
@@ -48,6 +49,7 @@
 				<p class="alert alert-info">회차를 만들었습니다: {createdTitle}</p>
 			{/if}
 		</div>
+		<AttendanceDownload classroomId={data.classroom.id} />
 		{#if creating}
 			<NewSessionForm classroomId={data.classroom.id} {onCreated} onCancel={() => (creating = false)} />
 		{/if}

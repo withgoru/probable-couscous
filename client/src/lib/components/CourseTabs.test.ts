@@ -85,9 +85,9 @@ describe('강좌 탭 줄 (009 AC12, AC32)', () => {
 });
 
 describe('수강생 탭 대기 건수 (009 T009, AC12)', () => {
-	it('건수가 있으면 수강생 탭 옆에 숫자가 보이고 보조 기술 이름은 "수강생, 처리할 요청 3건"이다', () => {
+	it('건수가 있으면 수강생 탭 옆에 숫자가 보이고 보조 기술 이름은 "수강생 3, 처리할 요청 3건"이다', () => {
 		render(CourseTabs, { courseId: 7, current: 'sessions', waiting: 3, children: body });
-		const tab = screen.getByRole('tab', { name: '수강생, 처리할 요청 3건' });
+		const tab = screen.getByRole('tab', { name: '수강생 3, 처리할 요청 3건' });
 		expect(tab.textContent?.replace(/\s+/g, ' ').trim()).toBe('수강생 3');
 	});
 

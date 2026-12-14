@@ -84,7 +84,7 @@ test('교수 화면·프로젝터·학생 둘이 함께: 만들기→열기→�
 	await expect(items).toHaveCount(0);
 
 	// 1) 관리 페이지에서 객관식과 단답을 만들면, 수업 화면을 새로 고치지 않아도 퀴즈 탭에 나타난다(AC1)
-	const admin = (await professorPage(browser, `/courses/${room.id}/admin`, LAPTOP)).page;
+	const admin = (await professorPage(browser, `/courses/${room.id}/sessions/${session.id}`, LAPTOP)).page;
 	const adminCard = admin.locator('section', { has: admin.getByRole('heading', { name: '퀴즈', exact: true }) });
 	await adminCard.getByRole('button', { name: '퀴즈 만들기' }).click();
 	const form = adminCard.getByRole('form', { name: '새 퀴즈' });

@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, openCourse } from './helpers';
 
 // 006 T023: 공개 준비 화면. 회차·강좌는 실제 서버이고, GitHub에 닿는 카드·미리보기·공개하기는
 // 서버에 GitHub 앱 설정이 없는 E2E 서버라서 page.route 가짜다. 실제 GitHub 확인은 T027이다.
@@ -97,7 +97,7 @@ test('공개 준비 화면: 고르기, 확인, 공개하기 (006 AC9~AC15, T023)
 	await page.goto('/api/auth/github/login');
 	await page.waitForURL('**/courses');
 	await setup(page, s.id);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 
 	// 공개 → 준비 화면
@@ -133,7 +133,7 @@ test('공개 준비 화면: 고르기, 확인, 공개하기 (006 AC9~AC15, T023)
 	await expectNoAxeViolations(page, '공개 준비 화면');
 	const issues: Parameters<typeof unique>[0] = [];
 	await page.mouse.click(1, 1);
-	await tabTo(page, page.getByRole('button', { name: '관리 페이지로' }), issues);
+	await tabTo(page, page.getByRole('button', { name: '수업 후 공개로' }), issues);
 	await tabTo(page, page.getByRole('checkbox', { name: /실습 프롬프트/ }), issues);
 	await tabTo(page, page.getByRole('button', { name: /^미리보기: 실습 프롬프트/ }), issues);
 	await tabTo(page, page.getByRole('checkbox', { name: '이 PDF에 발표자 노트가 없음을 확인했습니다' }), issues);
@@ -175,8 +175,8 @@ test('공개 준비 화면: 고르기, 확인, 공개하기 (006 AC9~AC15, T023)
 	await expectNoHorizontalScroll(page, '공개 준비 화면 390px');
 	await page.screenshot({ path: `${SHOTS}04-mobile.png`, fullPage: true });
 
-	// 돌아가기: 관리 페이지와 카드가 다시 보인다
-	await page.getByRole('button', { name: '관리 페이지로' }).click();
+	// 돌아가기: 수업 후 공개 탭과 카드가 다시 보인다
+	await page.getByRole('button', { name: '수업 후 공개로' }).click();
 	await expect(page.getByRole('region', { name: '수업 후 공개' })).toBeVisible();
 });
 
@@ -192,7 +192,7 @@ test('목록이 바뀌었으면 서버 문구를 보이고 고른 것은 남는�
 	await page.route(/\/sessions\/\d+\/publish$/, (route) =>
 		route.fulfill({ status: 409, json: { detail: { code: 'stale', message: '내용이 바뀌었습니다. 목록을 다시 확인해 주세요.' } } })
 	);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await page.getByRole('button', { name: /^공개: / }).click();
 	await page.getByRole('checkbox', { name: /^공개하면 저장소 기록에 남아/ }).check();
 	await page.getByRole('button', { name: '공개하기' }).click();

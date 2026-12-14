@@ -96,3 +96,15 @@ export async function openMaterials(page: Page) {
 	await page.getByRole('tab', { name: /^자료/ }).click();
 	await expect(page.getByRole('tab', { name: /^자료/ })).toHaveAttribute('aria-selected', 'true');
 }
+
+export type CourseTab = 'sessions' | 'roster' | 'invite' | 'publish' | 'settings';
+const TAB_NAMES: Record<CourseTab, string> = { sessions: '회차', roster: '수강생', invite: '초대 링크', publish: '수업 후 공개', settings: '설정' };
+
+/**
+ * 009 T021. 강좌의 탭(또는 회차 화면 `sessions/<번호>`)을 새 주소로 연다. 옛 `/admin` 주소 대신 쓴다.
+ * 쿼리가 필요하면 `query`로 준다(예: GitHub에서 돌아온 `?publish=choose`). 탭이면 그 탭이 선택될 때까지 기다린다.
+ */
+export async function openCourse(page: Page, id: number, tab: CourseTab | `sessions/${number}`, query = '') {
+	await page.goto(`/courses/${id}/${tab}${query}`);
+	if (!tab.includes('/')) await expect(page.getByRole('tab', { name: TAB_NAMES[tab as CourseTab] })).toHaveAttribute('aria-selected', 'true');
+}

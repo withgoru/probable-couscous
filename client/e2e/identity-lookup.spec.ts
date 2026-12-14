@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser } from '@playwright/test';
 import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
+import { classroomWith, lastCode, openCourse, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 004 T024: 실제 서버로 관리 페이지의 작성자 확인 카드를 연다(노트북 1280×800, 좁은 화면 390px).
 // 끝난 회차의 학생 글(숨긴 글 포함)에서 하나와 사유를 골라 확인 창을 거치면 학번·이름이 보인다(AC23~AC27)
@@ -13,11 +13,11 @@ const NOTICE =
 
 test.use({ viewport: LAPTOP });
 
-async function adminPage(browser: Browser, id: number, viewport = LAPTOP) {
+async function adminPage(browser: Browser, id: number, sessionId: number, viewport = LAPTOP) {
 	const page = await (await browser.newContext({ viewport })).newPage();
 	await page.goto('/api/auth/github/login');
 	await page.waitForURL('**/courses');
-	await page.goto(`/courses/${id}/admin`);
+	await openCourse(page, id, `sessions/${sessionId}`);
 	await noTransitions(page);
 	return page;
 }
@@ -57,8 +57,8 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/chat/${bad.id}/hide`)).ok()).toBe(true);
 	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/end`)).status()).toBe(200);
 
-	const page = await adminPage(browser, room.id);
-	const card = page.getByRole('region', { name: '작성자 확인' });
+	const page = await adminPage(browser, room.id, session.id);
+	const card = page.getByRole('region', { name: '작성자 확인', exact: true });
 	await expect(card).toContainText(NOTICE);
 	const messages = card.getByRole('radiogroup', { name: '1. 대상 글 (7주차)' });
 	await expect(messages.getByRole('radio')).toHaveCount(3); // 교수의 글은 없다
@@ -85,7 +85,7 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	await expect(dialog).toContainText('이 조회는 기록되며 지울 수 없습니다.');
 	await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused();
 	await page.screenshot({ path: `${SHOTS}admin-1280x800-confirm.png` });
-	await dialog.getByRole('button', { name: '작성자 확인' }).click();
+	await dialog.getByRole('button', { name: '작성자 확인', exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 
 	const result = card.locator('[data-lookup-result]');
@@ -122,8 +122,8 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	await expect(card).not.toContainText('20241234');
 
 	// 좁은 화면에서도 가로로 넘치지 않는다
-	const narrow = await adminPage(browser, room.id, { width: 390, height: 844 });
-	const narrowCard = narrow.getByRole('region', { name: '작성자 확인' });
+	const narrow = await adminPage(browser, room.id, session.id, { width: 390, height: 844 });
+	const narrowCard = narrow.getByRole('region', { name: '작성자 확인', exact: true });
 	await expect(narrowCard.getByRole('radio')).toHaveCount(3);
 	expect(await narrow.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	await narrowCard.scrollIntoViewIfNeeded();

@@ -224,7 +224,7 @@ describe('강좌 레이아웃의 수강생 탭 대기 건수 (009 T009)', () => 
 		expect(waiting.start).toHaveBeenCalledWith(7);
 		expect(screen.getByRole('tab', { name: '수강생' })).toBeTruthy();
 		waiting.push?.(3);
-		expect(await screen.findByRole('tab', { name: '수강생, 처리할 요청 3건' })).toBeTruthy();
+		expect(await screen.findByRole('tab', { name: '수강생 3, 처리할 요청 3건' })).toBeTruthy();
 		waiting.push?.(0);
 		expect(await screen.findByRole('tab', { name: '수강생' })).toBeTruthy();
 	});

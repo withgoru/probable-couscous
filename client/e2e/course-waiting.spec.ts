@@ -26,7 +26,7 @@ test('다른 탭에 있어도 입장 요청이 오면 수강생 탭의 숫자가
 	await expect(studentPage.getByText(/요청을 보냈습니다/)).toBeVisible();
 
 	// 회차 탭을 떠나지 않은 채로 숫자가 바뀐다
-	await expect(prof.getByRole('tab', { name: '수강생, 처리할 요청 1건' })).toBeVisible();
+	await expect(prof.getByRole('tab', { name: '수강생 1, 처리할 요청 1건' })).toBeVisible();
 	await expect(prof).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
 
 	// 처리(승인)하면 숫자가 없어진다

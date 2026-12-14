@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser } from '@playwright/test';
 import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
+import { classroomWith, lastCode, openCourse, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 const SHOTS_T016 = fileURLToPath(new URL('../../docs/specs/005-quiz-min/notes/T016/', import.meta.url));
 
@@ -11,11 +11,11 @@ const LAPTOP = { width: 1280, height: 800 };
 
 test.use({ viewport: LAPTOP });
 
-async function adminPage(browser: Browser, id: number, viewport = LAPTOP) {
+async function adminPage(browser: Browser, id: number, sessionId: number, viewport = LAPTOP) {
 	const page = await (await browser.newContext({ viewport })).newPage();
 	await page.goto('/api/auth/github/login');
 	await page.waitForURL('**/courses');
-	await page.goto(`/courses/${id}/admin`);
+	await openCourse(page, id, `sessions/${sessionId}`);
 	await noTransitions(page);
 	return page;
 }
@@ -24,7 +24,7 @@ test('관리 페이지 퀴즈 카드에서 객관식·단답을 만들고, 고�
 	test.setTimeout(60_000);
 	const room = await classroomWith([], `퀴즈 준비 ${Date.now()}`);
 	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '3주차' } })).json();
-	const page = await adminPage(browser, room.id);
+	const page = await adminPage(browser, room.id, session.id);
 	const card = page.locator('section', { has: page.getByRole('heading', { name: '퀴즈', exact: true }) });
 
 	// 빈 회차(AC1)
@@ -106,8 +106,8 @@ test('관리 페이지 퀴즈 카드에서 객관식·단답을 만들고, 고�
 
 test('좁은 화면(390px)에서도 폼이 가로로 넘치지 않는다 (005 AC2, C14)', async ({ browser }) => {
 	const room = await classroomWith([], `퀴즈 좁은 화면 ${Date.now()}`);
-	await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '3주차' } });
-	const page = await adminPage(browser, room.id, { width: 390, height: 844 });
+	const session = await (await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '3주차' } })).json();
+	const page = await adminPage(browser, room.id, session.id, { width: 390, height: 844 });
 	const card = page.locator('section', { has: page.getByRole('heading', { name: '퀴즈', exact: true }) });
 	await card.getByRole('button', { name: '퀴즈 만들기' }).click();
 	const form = card.getByRole('form', { name: '새 퀴즈' });
@@ -157,7 +157,7 @@ test('끝난 회차에서 마감한 퀴즈를 펼치면 실제 숫자 결과가 
 	expect((await room.api.post(`${base}/${unanswered.id}/close`)).status()).toBe(200);
 	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/end`)).status()).toBe(200);
 
-	const page = await adminPage(browser, room.id);
+	const page = await adminPage(browser, room.id, session.id);
 	const card = page.locator('section', { has: page.getByRole('heading', { name: '퀴즈', exact: true }) });
 	const items = card.getByRole('list', { name: '퀴즈 목록' }).locator(':scope > li');
 	await expect(items).toHaveCount(3);

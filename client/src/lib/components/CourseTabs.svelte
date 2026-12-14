@@ -43,7 +43,7 @@
 				{@const count = tab.slug === 'roster' ? waiting : 0}
 				<Tabs.Trigger
 					value={tab.slug}
-					aria-label={count > 0 ? `${tab.label}, 처리할 요청 ${count}건` : undefined}
+					aria-label={count > 0 ? `${tab.label} ${count}, 처리할 요청 ${count}건` : undefined}
 					class="min-h-11 data-[state=active]:font-semibold"
 				>
 					{tab.label}

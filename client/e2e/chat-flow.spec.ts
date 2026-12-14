@@ -245,7 +245,7 @@ test('교수·프로젝터·학생 둘이 함께: 공개 대기, 교수 글, 대
 	const aBefore = await alog.innerText();
 	const aNotices = () => a.locator('[role="alert"], [role="status"], [aria-live]').allInnerTexts();
 	const aNoticesBefore = await aNotices();
-	const admin = await professorPage(browser, `/courses/${room.id}/admin`, LAPTOP);
+	const admin = await professorPage(browser, `/courses/${room.id}/sessions/${session.id}`, LAPTOP);
 	const lookup = admin.getByRole('region', { name: '작성자 확인' });
 	const target = lookup.getByRole('radiogroup', { name: '1. 대상 글 (9주차)' }).locator('label', { hasText: 'A의 첫 질문입니다' });
 	await expect(target).toContainText('숨김');

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, request, test, type Page } from '@playwright/test';
 import { noTransitions } from './a11y-helpers';
-import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
+import { classroomWith, lastCode, openCourse, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 006 T027: 수업 후 공개 전체 흐름 한 줄기(가짜 GitHub 서버, 실제 서버·DB·브라우저).
 // 수업 열기 → 학생 입장·채팅·퀴즈 응답 → 마감·종료 → 저장소 연결 → 공개(확인 상자) → 다시 공개 → 내리기 → 기록.
@@ -32,7 +32,7 @@ async function professor(browser: import('@playwright/test').Browser) {
 }
 
 async function connect(page: Page, roomId: number) {
-	await page.goto(`/courses/${roomId}/admin`); // 공개 흐름의 나머지는 T021에서 새 주소로 옮긴다
+	await openCourse(page, roomId, 'publish');
 	await noTransitions(page);
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	// GitHub 설치 화면(가짜 서버에는 화면이 없다)에서 돌아오는 것을 흉내 낸다. 링크가 가리키는 설치 주소는 실제 서버가 받아
