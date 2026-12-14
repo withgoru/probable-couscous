@@ -23,7 +23,7 @@ updated: 2026-12-14
 
 ### 프로젝터
 
-- [ ] **T001. 사이드바 표시 규칙(`projectorSidebar`)**
+- [x] **T001. 사이드바 표시 규칙(`projectorSidebar`)**
   - 대응 AC: AC6, AC7, AC8, AC9, AC10, AC14 (규칙 부분)
   - 의존: 없음
   - 먼저 쓸 테스트(vitest, 순수 함수):
@@ -36,7 +36,7 @@ updated: 2026-12-14
   - 완료 기준: 순수 모듈과 시험 통과. 화면은 아직 쓰지 않는다. 입력은 `ClassSnapshot`에서 얻는 값뿐이다(서버 변경 없음 확인).
   - 관련 원칙: C13, C16
 
-- [ ] **T002. 출석코드 배너(`ProjectorCodeBanner`)**
+- [x] **T002. 출석코드 배너(`ProjectorCodeBanner`)**
   - 대응 AC: AC2, AC3, AC4(코드 일치·마감·재개), AC5
   - 의존: 없음
   - 먼저 쓸 테스트(vitest):
