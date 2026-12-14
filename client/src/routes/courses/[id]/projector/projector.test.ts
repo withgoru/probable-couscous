@@ -671,7 +671,8 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 		await code();
 		expect(screen.queryAllByRole('switch')).toEqual([]);
 		expect(screen.queryAllByRole('checkbox')).toEqual([]);
-		expect(screen.getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['전체 화면']);
+		// 조작은 사이드바 숨기기(T004)와 전체 화면뿐이다
+		expect(screen.getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['사이드바 숨기기', '전체 화면']);
 	});
 
 	it('학생 모두가 보는 화면이라 채팅은 낭독 알림 자리가 아니다', async () => {
@@ -964,5 +965,196 @@ describe('기본 숨김 사이드바 (010 T003)', () => {
 		await open(st({ quiz: SHOWN }));
 		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, quiz: { shown: SHOWN } } as LiveState }));
 		expect(isOpen()).toBe(false);
+	});
+});
+
+describe('사이드바 숨기기·보이기 조작 (010 T004: AC9~AC12, AC25)', () => {
+	const SHOWN = {
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'open' as const,
+		result_shown: false,
+		count: 0
+	};
+	const st = (o: { quiz?: unknown; chat?: boolean }): ClassSnapshot =>
+		snapshot({
+			state: {
+				...STATE,
+				attendance: { window: null },
+				chat: { read_only: false, on_projector: o.chat === true, messages: [] },
+				quiz: { shown: o.quiz ?? null }
+			} as LiveState
+		});
+	const isOpen = () => document.querySelector('aside[data-projector-sidebar]:not([inert])') !== null;
+	const hideButton = () => screen.queryByRole('button', { name: '사이드바 숨기기' });
+	const showButton = () => screen.queryByRole('button', { name: '사이드바 보이기' });
+	const key = (k: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: k, ...extra });
+
+	it('내용이 있고 보일 때 S 키가 숨기고, 다시 누르면 보인다(대소문자 모두)', async () => {
+		await open(st({ quiz: SHOWN }));
+		expect(isOpen()).toBe(true);
+		await key('s');
+		expect(isOpen()).toBe(false);
+		await key('S');
+		expect(isOpen()).toBe(true);
+	});
+
+	it('내용이 없으면 S 키는 아무 일도 하지 않는다(기본 동작도 막지 않는다)', async () => {
+		await open(st({}));
+		const event = new KeyboardEvent('keydown', { key: 's', cancelable: true });
+		window.dispatchEvent(event);
+		expect(isOpen()).toBe(false);
+		expect(event.defaultPrevented).toBe(false);
+		// 숨은 채로 내용이 생기면 보통대로 나타난다(몰래 눌린 숨김이 남지 않는다)
+		await server(st({ quiz: SHOWN }));
+		expect(isOpen()).toBe(true);
+	});
+
+	it('S 키는 Ctrl·Meta·Alt 조합과 길게 누름을 무시한다', async () => {
+		await open(st({ quiz: SHOWN }));
+		for (const mod of ['ctrlKey', 'metaKey', 'altKey']) await key('s', { [mod]: true });
+		await key('s', { repeat: true });
+		expect(isOpen()).toBe(true);
+	});
+
+	it('입력 칸에서 누른 S는 글자 입력이라 받지 않는다(AC25)', async () => {
+		await open(st({ quiz: SHOWN }));
+		const input = document.createElement('input');
+		document.body.append(input);
+		await fireEvent.keyDown(input, { key: 's', bubbles: true });
+		input.remove();
+		expect(isOpen()).toBe(true);
+	});
+
+	it('직접 숨기면 마감·새 채팅 글로는 안 나타나고, 새 액션(결과 보이기)이면 다시 나타난다(AC9)', async () => {
+		await open(st({ quiz: SHOWN }));
+		await key('s');
+		await server(st({ quiz: { ...SHOWN, state: 'closed' } }));
+		expect(isOpen()).toBe(false);
+		await server(st({ quiz: { ...SHOWN, state: 'closed', result_shown: true } }));
+		expect(isOpen()).toBe(true);
+	});
+
+	it('버튼: 보일 때는 "사이드바 숨기기"(aria-expanded=true), 숨은 뒤에는 "사이드바 보이기"(false)로 바뀌고 눌러서 동작한다(AC9, AC10)', async () => {
+		await open(st({ quiz: SHOWN }));
+		const hide = hideButton()!;
+		expect(hide.getAttribute('aria-expanded')).toBe('true');
+		expect(hide.querySelector('svg')).not.toBeNull(); // 아이콘과 글을 함께
+		await fireEvent.click(hide);
+		expect(isOpen()).toBe(false);
+		const show = showButton()!;
+		expect(show.getAttribute('aria-expanded')).toBe('false');
+		expect(hideButton()).toBeNull();
+		await fireEvent.click(show);
+		expect(isOpen()).toBe(true);
+		expect(hideButton()!.getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('버튼은 사이드바를 가리키고(aria-controls) 오른쪽 아래 구석에서 전체 화면 버튼·끊김 표시와 한 줄에 놓인다(AC11)', async () => {
+		await open({ ...st({ chat: true }), status: 'reconnecting' });
+		const button = hideButton()!;
+		const corner = button.closest('[data-corner="bottom-right"]')!;
+		expect(corner).not.toBeNull();
+		expect(corner.contains(screen.getByRole('button', { name: '전체 화면' }))).toBe(true);
+		expect(corner.querySelector('[data-connection-notice]')).not.toBeNull();
+		const aside = document.querySelector('aside[data-projector-sidebar]')!;
+		expect(aside.id).not.toBe('');
+		expect(button.getAttribute('aria-controls')).toBe(aside.id);
+		expect(button.className).toContain('btn'); // 44px 이상은 btn이 정한다(C14)
+	});
+
+	it('내용이 없으면 버튼이 나타나지 않는다. 내용이 모두 없어지면 버튼도 사라진다(AC10)', async () => {
+		await open(st({}));
+		expect(hideButton()).toBeNull();
+		expect(showButton()).toBeNull();
+		await server(st({ chat: true }));
+		expect(hideButton()).not.toBeNull();
+		await key('s');
+		expect(showButton()).not.toBeNull();
+		await server(st({}));
+		expect(showButton()).toBeNull();
+		expect(hideButton()).toBeNull();
+	});
+
+	it('수업이 끝나면 버튼이 없다', async () => {
+		await open(st({ quiz: SHOWN }));
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' }, quiz: { shown: SHOWN } } as LiveState }));
+		expect(hideButton()).toBeNull();
+		expect(showButton()).toBeNull();
+	});
+
+	it('버튼은 마우스를 움직이지 않으면 3초 뒤 숨고, 움직이거나 초점이 가면 다시 보이며, 초점이 있으면 숨지 않는다(AC11)', async () => {
+		vi.useFakeTimers();
+		await open(st({ quiz: SHOWN }));
+		expect(hideButton()).not.toBeNull();
+		await act(() => vi.advanceTimersByTime(3_000));
+		expect(hideButton()).toBeNull();
+		await fireEvent.mouseMove(window);
+		expect(hideButton()).not.toBeNull();
+		hideButton()!.focus();
+		await act(() => vi.advanceTimersByTime(10_000));
+		expect(hideButton()).not.toBeNull();
+	});
+
+	it('S 키를 눌러도 버튼이 나타난다(키보드로 다니는 사람, AC11)', async () => {
+		vi.useFakeTimers();
+		await open(st({ quiz: SHOWN }));
+		await act(() => vi.advanceTimersByTime(3_000));
+		expect(hideButton()).toBeNull();
+		await key('s');
+		expect(showButton()).not.toBeNull();
+	});
+
+	it('숨기기·보이기는 서버 요청도 슬라이드 위치 이동도 보내지 않고 슬라이드 iframe도 그대로다(AC12)', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch');
+		await open(st({ quiz: SHOWN }));
+		const frameBefore = screen.getByTitle('슬라이드');
+		const gotoBefore = deck().goto.mock.calls.length;
+		live.goto.mockClear();
+		fetchSpy.mockClear();
+		await key('s');
+		await key('s');
+		await fireEvent.click(hideButton()!);
+		await fireEvent.click(showButton()!);
+		expect(fetchSpy).not.toHaveBeenCalled();
+		expect(live.goto).not.toHaveBeenCalled();
+		expect(live.reload).not.toHaveBeenCalled();
+		expect(deck().goto.mock.calls.length).toBe(gotoBefore);
+		expect(screen.getByTitle('슬라이드')).toBe(frameBefore);
+		fetchSpy.mockRestore();
+	});
+
+	it('창이 둘이면 서로 영향이 없다: 한 창에서 숨겨도 다른 창은 그대로다(AC12)', async () => {
+		const a = render(ProjectorPage, { params: { id: '7' }, data: { me: null, classroom: CLASSROOM, notice: null } });
+		await server(st({ quiz: SHOWN }));
+		const b = render(ProjectorPage, { params: { id: '7' }, data: { me: null, classroom: CLASSROOM, notice: null } });
+		await server(st({ quiz: SHOWN }));
+		const asideOf = (c: { container: HTMLElement }) => c.container.querySelector('aside[data-projector-sidebar]') as HTMLElement;
+		// 시험 환경은 한 window에 두 화면이 붙어 S 키를 둘 다 받는다. 그래서 키로 둘을 숨긴 뒤 한 화면의 버튼만 눌러 화면마다 상태가 따로임을 본다
+		await fireEvent.keyDown(window, { key: 's' });
+		expect(asideOf(a).hasAttribute('inert')).toBe(true);
+		expect(asideOf(b).hasAttribute('inert')).toBe(true);
+		await fireEvent.click(within(a.container).getByRole('button', { name: '사이드바 보이기' }));
+		expect(asideOf(a).hasAttribute('inert')).toBe(false);
+		expect(asideOf(b).hasAttribute('inert')).toBe(true);
+	});
+
+	it('창을 닫았다 다시 열면 기본 상태로 시작한다: 내용이 있으면 나타난다(AC12)', async () => {
+		await open(st({ quiz: SHOWN }));
+		await key('s');
+		expect(isOpen()).toBe(false);
+		cleanup();
+		await open(st({ quiz: SHOWN }));
+		expect(isOpen()).toBe(true);
+	});
+
+	it('채팅 표시와 함께일 때 버튼 목록에는 숨기기와 전체 화면뿐이다', async () => {
+		await open(st({ chat: true }));
+		expect(screen.getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['사이드바 숨기기', '전체 화면']);
 	});
 });

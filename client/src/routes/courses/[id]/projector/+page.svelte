@@ -6,7 +6,7 @@
 	import ProjectorCodeBanner from '#lib/components/ProjectorCodeBanner.svelte';
 	import ProjectorQuiz from '#lib/components/ProjectorQuiz.svelte';
 	import { isProfessorQuiz } from '#lib/quiz.js';
-	import { INITIAL_SIDEBAR, nextSidebar, sidebarInput, type SidebarState } from '#lib/projectorSidebar.js';
+	import { INITIAL_SIDEBAR, nextSidebar, sidebarInput, toggleSidebar, type SidebarState } from '#lib/projectorSidebar.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import { connectDeck } from '#lib/deckBridge.js';
 	import type { PageProps } from './$types';
@@ -18,7 +18,8 @@
 	// - 오른쪽 사이드바(400px)는 기본으로 닫혀 있다(AC1). 퀴즈 카드(005)나 채팅 표시(004)가 있을 때 규칙(`projectorSidebar`)이
 	//   정한 대로 열리고 닫힌다. 폭만 바꾸고 DOM에서 지우지 않는다(슬라이드 iframe이 다시 불러와지지 않는다, AC12).
 	//   닫혀 있는 동안은 `inert`와 `aria-hidden`이고, 움직임 줄이기에서는 전환이 없다(AC13).
-	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(004 AC22). 직접 숨기기·보이기 조작은 T004
+	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(004 AC22).
+	// - 사이드바 숨기기·보이기(S 키와 오른쪽 아래 버튼, AC9~AC11)는 이 창의 메모리 상태만 바꾼다. 서버 요청도 슬라이드 이동도 없다(AC12).
 	let { data }: PageProps = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
@@ -29,6 +30,7 @@
 	// 숨기지 않으면 버튼이 학생 모두가 보는 슬라이드 구석에 계속 남는다
 	let idle = $state(false);
 	let buttonFocused = $state(false);
+	let toggleFocused = $state(false);
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	let hadClass = $state(false); // 이 화면이 수업을 보이고 있었다(끝나면 "수업이 끝났습니다.")
 	let classLive: ClassLive | null = null;
@@ -43,6 +45,9 @@
 	const heading = $derived(liveState ? `${liveState.session.title} · 프로젝터` : '프로젝터');
 	const ended = $derived(liveState ? liveState.session.status !== 'live' : hadClass);
 	const showButton = $derived(!fullscreen && (!idle || buttonFocused));
+	// 사이드바 내용이 있을 때만 숨기기·보이기 조작이 있다(AC10). 전체 화면 중에도 쓸 수 있다
+	const hasSidebarContent = $derived(sidebarState.last.quiz !== null || sidebarState.last.chat);
+	const showToggle = $derived(hasSidebarContent && (!idle || toggleFocused));
 	const chat = $derived(liveState?.chat?.on_projector ? liveState.chat : null);
 	const shownQuiz = $derived(liveState?.quiz && !isProfessorQuiz(liveState.quiz) ? liveState.quiz.shown : null);
 	// 사이드바의 이름: 채팅만 있으면 이름이 없다(004와 같다. 안의 채팅 구역 이름과 겹치지 않게). 퀴즈가 있으면 "퀴즈" 또는 "퀴즈와 채팅"
@@ -60,6 +65,11 @@
 
 	$effect(() => {
 		if (liveState?.session.status === 'live') hadClass = true;
+	});
+
+	// 버튼이 사라지면 blur가 오지 않을 수 있어 초점 표시를 직접 푼다
+	$effect(() => {
+		if (!hasSidebarContent) toggleFocused = false;
 	});
 
 	function wake() {
@@ -97,11 +107,26 @@
 		}
 	}
 
+	function toggleSidebarNow() {
+		sidebarState = toggleSidebar(sidebarState);
+	}
+
 	function onKey(event: KeyboardEvent) {
 		wake(); // 키보드로 다니는 사람에게도 버튼을 보인다
 		// 넘기기 키는 받지 않는다. F만 전체 화면을 켜고 끈다(AC19). Ctrl+F(찾기)와 길게 누름은 받지 않는다
-		if (event.key !== 'f' && event.key !== 'F') return;
+		const isF = event.key === 'f' || event.key === 'F';
+		const isS = event.key === 's' || event.key === 'S';
+		if (!isF && !isS) return;
 		if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+		if (isS) {
+			// 입력 칸에서는 글자 입력이다(AC25). 내용이 없으면 아무 일도 하지 않는다(AC10)
+			const t = event.target as HTMLElement | null;
+			if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+			if (!hasSidebarContent) return;
+			event.preventDefault();
+			toggleSidebarNow();
+			return;
+		}
 		event.preventDefault();
 		void toggleFullscreen();
 	}
@@ -195,6 +220,20 @@
 						전체 화면을 켤 수 없습니다. 브라우저의 전체 화면(F11)을 써 주세요.
 					</p>
 				{/if}
+				{#if showToggle}
+					<button
+						type="button"
+						class="btn btn-outline gap-2 bg-background/90 text-foreground"
+						aria-expanded={sidebarOpen}
+						aria-controls="projector-sidebar"
+						onclick={toggleSidebarNow}
+						onfocus={() => (toggleFocused = true)}
+						onblur={() => (toggleFocused = false)}
+					>
+						<Icon name={sidebarOpen ? 'eye-closed' : 'eye'} class="size-5" />
+						{sidebarOpen ? '사이드바 숨기기' : '사이드바 보이기'}
+					</button>
+				{/if}
 				{#if showButton}
 					<button
 						type="button"
@@ -210,6 +249,7 @@
 		</div>
 		{#if data.classroom}
 			<aside
+				id="projector-sidebar"
 				data-projector-sidebar
 				aria-label={sidebarLabel}
 				aria-hidden={sidebarOpen ? undefined : 'true'}
