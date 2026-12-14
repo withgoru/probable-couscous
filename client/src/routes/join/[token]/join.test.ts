@@ -561,3 +561,36 @@ describe('수업 중 입장이 끊기면 (002 AC44)', () => {
 		expect(screen.queryByText('이 수업을 더 볼 수 없습니다. 이메일로 다시 입장해 주세요.')).toBeNull();
 	});
 });
+
+describe('수업 화면 중에만 폭을 넓힌다 (010 AC15, T008)', () => {
+	const mainEl = () => document.querySelector('main') as HTMLElement;
+	const live = {
+		status: 'live',
+		liveSessionId: 5,
+		state: { session: { id: 5, title: '1회차', status: 'live', version: 1 }, deck: null, current: null, items: [] },
+		presence: null,
+		goodbye: null,
+		loadError: null,
+		loaded: true
+	};
+
+	it('입장 단계는 가운데 카드(max-w-md) 그대로다', () => {
+		render(JoinPage, { params: { token: 'tok' }, data: open('월수반', { state: 'login' }) });
+		expect(mainEl().className).toContain('max-w-md');
+		expect(mainEl().className).not.toContain('lg:max-w-none');
+	});
+
+	it('수업 화면이 되면 넓은 화면에서 폭 제한이 풀리고, 수업이 없는 대기 화면은 카드 그대로다', async () => {
+		render(JoinPage, {
+			params: { token: 'tok' },
+			data: open('월수반', { state: 'entered', nickname: '느긋한 고래', classroom: '웹 프로그래밍', classroom_id: 7 })
+		});
+		await act(() => classLive.listener?.({ ...live, state: null, liveSessionId: null }));
+		expect(mainEl().className).not.toContain('lg:max-w-none');
+		await act(() => classLive.listener?.(live));
+		expect(mainEl().className).toContain('max-w-md'); // 좁은 화면은 그대로
+		expect(mainEl().className).toContain('lg:max-w-none');
+		await act(() => classLive.listener?.({ ...live, state: null, liveSessionId: null }));
+		expect(mainEl().className).not.toContain('lg:max-w-none');
+	});
+});
