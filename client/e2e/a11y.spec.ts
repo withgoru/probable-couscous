@@ -580,7 +580,7 @@ test.describe('003 출석 (AC28)', () => {
 		issues.push(...(await checkFocused(prof)));
 		await tabAround(prof, issues, 80);
 
-		// 프로젝터 출석코드 카드(AC8)
+		// 프로젝터 출석코드 배너(AC8, 010 AC2)
 		await tabTo(prof, prof.getByRole('button', { name: '프로젝터 화면 열기' }), issues);
 		const popup = context.waitForEvent('page');
 		await prof.keyboard.press('Enter');
@@ -588,9 +588,9 @@ test.describe('003 출석 (AC28)', () => {
 		await projector.setViewportSize({ width: 1920, height: 1080 });
 		await noTransitions(projector);
 		await expect(projector.getByRole('region', { name: '출석코드' })).toBeVisible();
-		await expect(projector.getByText('15초마다 바뀝니다')).toBeVisible();
+		await expect(projector.getByText('15초마다 바뀝니다')).toHaveCount(0);
 		await expectNotAnnounced(projector.getByTestId('projector-code'));
-		await expectNoAxeViolations(projector, '출석코드 카드가 있는 프로젝터 화면');
+		await expectNoAxeViolations(projector, '출석코드 배너가 있는 프로젝터 화면');
 		await projector.close();
 
 		// 관리 페이지의 출석 현황 표(AC21, AC22): 상태는 아이콘과 글, 키보드로 거르고 바꾼다

@@ -69,7 +69,7 @@ async function answer(pupil: Page, roomId: number, sessionId: number, quizId: nu
 
 const FIVE = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
-test('720p: 출석 카드·퀴즈 카드·채팅이 함께 있어도 퀴즈 카드가 잘리지 않고, 열기→응답→마감→결과→내리기가 1초 안에 나타난다 (AC21~AC24)', async ({ browser }) => {
+test('720p: 출석 배너·퀴즈 카드·채팅이 함께 있어도 퀴즈 카드가 잘리지 않고, 열기→응답→마감→결과→내리기가 1초 안에 나타난다 (AC21~AC24)', async ({ browser }) => {
 	test.setTimeout(120_000);
 	const kim = student('quiz-proj', '김철수');
 	const room = await liveRoom('프로젝터 퀴즈', [kim]);
@@ -80,8 +80,7 @@ test('720p: 출석 카드·퀴즈 카드·채팅이 함께 있어도 퀴즈 카�
 	const code = projector.getByRole('region', { name: '출석코드' });
 	const card = projector.getByRole('region', { name: '퀴즈' });
 	const chat = projector.getByRole('region', { name: '채팅' });
-	const y = async (l: ReturnType<Page['getByRole']>) => (await l.boundingBox())!.y;
-	const aside = projector.locator('aside[data-attendance-sidebar]');
+	const aside = projector.locator('aside[data-projector-sidebar]');
 	await expect(code).toBeVisible();
 	await teacher.getByRole('banner').getByRole('switch', { name: '프로젝터에 채팅 표시' }).click();
 	await expect(chat).toBeVisible({ timeout: 1_000 }); // 퀴즈 전에는 출석 카드 아래에 보인다
@@ -93,16 +92,16 @@ test('720p: 출석 카드·퀴즈 카드·채팅이 함께 있어도 퀴즈 카�
 	await expect(card).toContainText('응답 0명');
 	await expect(card).not.toContainText(/정답|%/);
 	await expect(card.locator('button, input, a')).toHaveCount(0); // 조작이 없다(AC24)
-	// 순서: 출석 카드, 퀴즈 카드, 채팅
-	expect(await y(code)).toBeLessThan(await y(card));
+	// 출석코드는 사이드바가 아니라 슬라이드 위 배너다(010 AC4). 사이드바 순서는 퀴즈 카드, 채팅
+	expect((await code.boundingBox())!.x + (await code.boundingBox())!.width).toBeLessThanOrEqual((await aside.boundingBox())!.x);
 	// T013 기준: 한 줄짜리 선택지 5개 카드가 잘리지 않는다(카드 아래 끝이 사이드바 안쪽 여백 24px 안에 있다)
 	const cardBox = (await card.boundingBox())!;
 	const asideBox = (await aside.boundingBox())!;
 	expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(asideBox.y + asideBox.height - 24 + 1);
-	const codeBox = (await code.boundingBox())!;
-	expect(codeBox.height).toBeGreaterThan(200); // 출석 카드는 줄어들지 않는다(T013)
-	// 남는 자리가 채팅 제목 정도뿐이면 채팅은 가는 흰 띠로 남지 않고 사라진다(T013이 예고한 720p 모습)
-	await expect(chat).toBeHidden();
+	// 출석코드가 배너로 나가 사이드바 높이를 쓰지 않으므로 720p에서도 퀴즈 카드 아래에 채팅이 보인다(010 AC4).
+	// 남는 자리가 160px 이하일 때 채팅이 사라지는 규칙은 ProjectorQuiz·화면 단위 시험이 지킨다
+	await expect(chat).toBeVisible();
+	expect((await chat.boundingBox())!.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height);
 	await projector.screenshot({ path: `${SHOTS}01-open-720p-attendance-chat.png` });
 	await expectNoAxeViolations(projector, '프로젝터(출석·퀴즈·채팅)');
 
@@ -125,9 +124,9 @@ test('720p: 출석 카드·퀴즈 카드·채팅이 함께 있어도 퀴즈 카�
 
 	await room.run(quiz.id, 'dismiss');
 	await expect(card).toHaveCount(0, { timeout: 1_000 });
-	await expect(chat).toBeVisible(); // 퀴즈를 내리면 자리가 생겨 채팅이 다시 보인다. 출석 카드도 남는다
+	await expect(chat).toBeVisible(); // 퀴즈를 내리면 자리가 생겨 채팅이 다시 보인다. 출석 배너도 남는다
 	await expect(code).toBeVisible();
-	expect(await y(code)).toBeLessThan(await y(chat));
+	expect((await code.boundingBox())!.x + (await code.boundingBox())!.width).toBeLessThanOrEqual((await chat.boundingBox())!.x);
 	await projector.screenshot({ path: `${SHOTS}05-dismissed-720p-attendance-chat.png` });
 });
 
@@ -141,7 +140,7 @@ test('1080p: 퀴즈만 있으면 사이드바가 생기고, 내리면 사라져 
 	const pupil = await studentPage(browser, room.token, kim);
 	const projector = await professorPage(browser, `/courses/${room.id}/projector`, P1080);
 	const card = projector.getByRole('region', { name: '퀴즈' });
-	const aside = projector.locator('aside[data-attendance-sidebar]:not([hidden])');
+	const aside = projector.locator('aside[data-projector-sidebar]:not([inert])');
 	const stage = projector.locator('[data-stage]');
 	await expect(aside).toHaveCount(0);
 	const full = (await stage.boundingBox())!.width;

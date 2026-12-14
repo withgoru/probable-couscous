@@ -3,20 +3,22 @@
 	import { connectClass, type ClassLive, type ClassSnapshot } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import ProjectorChat from '#lib/components/ProjectorChat.svelte';
-	import ProjectorCodeCard from '#lib/components/ProjectorCodeCard.svelte';
+	import ProjectorCodeBanner from '#lib/components/ProjectorCodeBanner.svelte';
 	import ProjectorQuiz from '#lib/components/ProjectorQuiz.svelte';
 	import { isProfessorQuiz } from '#lib/quiz.js';
+	import { INITIAL_SIDEBAR, nextSidebar, sidebarInput, type SidebarState } from '#lib/projectorSidebar.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import { connectDeck } from '#lib/deckBridge.js';
 	import type { PageProps } from './$types';
 
-	// 프로젝터 화면(002 AC19~AC22). 학생 모두가 보는 화면이라 슬라이드만 16:9로 화면 가득 보인다.
+	// 프로젝터 화면(002 AC19~AC22, 010). 학생 모두가 보는 화면이라 슬라이드만 16:9로 화면 가득 보인다.
 	// 교수의 위치를 따라오기만 하고 직접 넘길 수 없다. 메뉴바는 레이아웃이 그리지 않는다.
-	// 슬라이드 왼쪽 위에는 아무것도 얹지 않는다(슬라이드의 중요한 정보가 있다, screens.md). 오른쪽 사이드바(400px)는
-	// 출석을 받는 동안 출석코드 카드가 있다(003 AC8, AC9). 교수가 "프로젝터에 채팅 표시"를 켜면 그 아래(카드가 없으면 전체)에
-	// 채팅이 있다(004 AC20~AC22). 둘 다 없으면 사이드바가 없다. 그동안 슬라이드는 남은 자리에 16:9로 맞춘다(T014 결정).
-	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(AC22). 퀴즈가 보이는 동안(005 AC21~AC23) 퀴즈 카드가 출석코드 카드 아래, 채팅 위에 있다.
-	// 퀴즈 카드는 채팅 표시 스위치와 상관없다. 출석·퀴즈·채팅이 모두 없으면 사이드바가 없다
+	// - 슬라이드 왼쪽 위에는 아무것도 얹지 않는다(슬라이드의 중요한 정보가 있다, screens.md).
+	// - 출석을 받는 동안 출석코드는 슬라이드 오른쪽 위에 얹히는 배너다(010 AC2~AC4). 슬라이드 크기는 그대로다.
+	// - 오른쪽 사이드바(400px)는 기본으로 닫혀 있다(AC1). 퀴즈 카드(005)나 채팅 표시(004)가 있을 때 규칙(`projectorSidebar`)이
+	//   정한 대로 열리고 닫힌다. 폭만 바꾸고 DOM에서 지우지 않는다(슬라이드 iframe이 다시 불러와지지 않는다, AC12).
+	//   닫혀 있는 동안은 `inert`와 `aria-hidden`이고, 움직임 줄이기에서는 전환이 없다(AC13).
+	// 채팅을 켜고 끄는 조작은 교수 화면에만 있다(004 AC22). 직접 숨기기·보이기 조작은 T004
 	let { data }: PageProps = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
@@ -30,7 +32,7 @@
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	let hadClass = $state(false); // 이 화면이 수업을 보이고 있었다(끝나면 "수업이 끝났습니다.")
 	let classLive: ClassLive | null = null;
-	let cardVisible = $state(false); // 출석코드 카드가 보인다(사이드바 자리를 만든다)
+	let sidebarState = $state<SidebarState>(INITIAL_SIDEBAR);
 	let goto: ((p: { slide: number; click: number }) => void) | null = null;
 	const IDLE_MS = 3_000;
 
@@ -43,12 +45,17 @@
 	const showButton = $derived(!fullscreen && (!idle || buttonFocused));
 	const chat = $derived(liveState?.chat?.on_projector ? liveState.chat : null);
 	const shownQuiz = $derived(liveState?.quiz && !isProfessorQuiz(liveState.quiz) ? liveState.quiz.shown : null);
-	// 사이드바의 이름: 채팅만 있으면 이름이 없다(004와 같다). 둘 이상이면 "출석과 채팅"처럼 읽는다
-	const sidebarLabel = $derived.by(() => {
-		if (!cardVisible && !shownQuiz) return undefined;
-		const first = cardVisible ? '출석' : '퀴즈';
-		if (cardVisible && shownQuiz) return chat ? '출석, 퀴즈와 채팅' : '출석과 퀴즈';
-		return chat ? `${first}${cardVisible ? '과' : '와'} 채팅` : first;
+	// 사이드바의 이름: 채팅만 있으면 이름이 없다(004와 같다. 안의 채팅 구역 이름과 겹치지 않게). 퀴즈가 있으면 "퀴즈" 또는 "퀴즈와 채팅"
+	const sidebarLabel = $derived(shownQuiz ? (chat ? '퀴즈와 채팅' : '퀴즈') : undefined);
+	const sidebarOpen = $derived(sidebarState.visible && !ended);
+	// 출석 창이 열려 있으면 배너가 끊김을 알린다(같은 표시를 두 번 두지 않는다). 창이 없을 때만 구석에 알린다
+	const bannerShown = $derived(!!liveState && !ended && liveState.attendance?.window?.open === true);
+
+	// 수업 상태가 바뀔 때마다 규칙에 넣는다. 처음 불러온 상태와 재연결도 같은 길이다(AC14)
+	$effect(() => {
+		const input = sidebarInput(ended ? null : liveState);
+		if (!shownQuiz) input.quiz = null; // 프로젝터에 올 수 없는 모양(교수용)의 퀴즈는 내용이 아니다
+		sidebarState = nextSidebar(untrack(() => sidebarState), input);
 	});
 
 	$effect(() => {
@@ -156,12 +163,28 @@
 				{/key}
 			{/if}
 
+			<!-- 출석코드 배너 자리: 슬라이드와 같은 크기의 16:9 상자를 겹쳐 둔다(배너가 상자 바깥 검은 띠가 아니라 슬라이드 위 오른쪽 위에 얹힌다).
+			     배너는 이 상자 안에 따로 있어 슬라이드를 다시 그리지 않고, 슬라이드 크기도 바꾸지 않는다 -->
+			{#if liveState && !ended && data.classroom}
+				<div class="pointer-events-none absolute inset-0 flex items-center justify-center">
+					<div class="pointer-events-none relative aspect-video w-[min(100cqw,calc(100cqh*16/9))] [container-type:size]">
+						<ProjectorCodeBanner
+							classroomId={data.classroom.id}
+							sessionId={liveState.session.id}
+							attendanceWindow={liveState.attendance?.window ?? null}
+							{offline}
+							onClosed={() => classLive?.reload()}
+						/>
+					</div>
+				</div>
+			{/if}
+
 			<!-- 슬라이드 자리(stage)의 오른쪽 아래 구석: 전체 화면 버튼(전체 화면이면 숨김)과, 끊겼을 때만 작은 표시(AC21).
 			     사이드바 위에 두지 않는다(채팅 아래 안내를 가리지 않게, T022 리뷰) -->
 			<div data-corner="bottom-right" class="absolute right-3 bottom-3 flex items-center gap-2 text-sm">
 				<div role="status" data-connection-notice>
-					<!-- 출석코드 카드가 있으면 카드가 끊김을 보인다(학생 모두가 보는 화면에 같은 표시를 두 번 두지 않는다) -->
-					{#if offline && !cardVisible}
+					<!-- 출석 배너가 있으면 배너가 끊김을 보인다(학생 모두가 보는 화면에 같은 표시를 두 번 두지 않는다) -->
+					{#if offline && !bannerShown}
 						<span class="flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-foreground">
 							<Icon name="warning-circle" class="size-4" />연결 끊김
 						</span>
@@ -185,29 +208,29 @@
 				{/if}
 			</div>
 		</div>
-		{#if liveState && !ended && data.classroom}
+		{#if data.classroom}
 			<aside
-				data-attendance-sidebar
+				data-projector-sidebar
 				aria-label={sidebarLabel}
-				class="flex w-[400px] flex-none flex-col gap-4 border-l border-white/10 p-6"
-				hidden={!cardVisible && !shownQuiz && !chat}
+				aria-hidden={sidebarOpen ? undefined : 'true'}
+				{...sidebarOpen ? {} : { inert: true }}
+				class="flex flex-none flex-col overflow-hidden motion-safe:transition-[width] motion-safe:duration-200 {sidebarOpen
+					? 'w-[400px] border-l border-white/10'
+					: 'w-0'}"
 			>
-				<ProjectorCodeCard
-					classroomId={data.classroom.id}
-					sessionId={liveState.session.id}
-					attendanceWindow={liveState.attendance?.window ?? null}
-					{offline}
-					onClosed={() => classLive?.reload()}
-					onVisibleChange={(v) => (cardVisible = v)}
-				/>
-				{#if shownQuiz}<ProjectorQuiz quiz={shownQuiz} />{/if}
-				{#if chat}
-					<!-- 출석·퀴즈 카드가 높이를 차지하고 남는 자리가 채팅 제목 정도밖에 없으면 채팅은 가늘게 남지 않고 사라진다(T013: 720p에서 출석과 퀴즈가 함께 있을 때).
-					     남는 자리의 높이를 재는 상자가 채팅과 별개로 자리를 지킨다 -->
-					<div data-chat-room class="flex min-h-0 flex-1 flex-col [container-type:size]">
-						<ProjectorChat {chat} />
-					</div>
-				{/if}
+				<!-- 안쪽 상자는 폭이 늘 400px라 바깥 폭이 변해도 내용이 다시 흐르지 않는다 -->
+				<div class="flex h-full w-[400px] flex-none flex-col gap-4 p-6">
+					{#if !ended}
+						{#if shownQuiz}<ProjectorQuiz quiz={shownQuiz} />{/if}
+						{#if chat}
+							<!-- 퀴즈 카드가 높이를 차지하고 남는 자리가 채팅 제목 정도밖에 없으면 채팅은 가늘게 남지 않고 사라진다(T013: 720p).
+							     남는 자리의 높이를 재는 상자가 채팅과 별개로 자리를 지킨다 -->
+							<div data-chat-room class="flex min-h-0 flex-1 flex-col [container-type:size]">
+								<ProjectorChat {chat} />
+							</div>
+						{/if}
+					{/if}
+				</div>
 			</aside>
 		{/if}
 

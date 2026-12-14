@@ -120,7 +120,7 @@ test('교수 화면·프로젝터·학생 둘이 함께: 만들기→열기→�
 	await expect(cardA.getByRole('group', { name: '안전한 HTTP 메서드는?' })).toBeVisible(FAST);
 	await expect(cardB.getByRole('group', { name: '안전한 HTTP 메서드는?' })).toBeVisible(FAST);
 	await expect(cardP).toBeVisible(FAST);
-	await expect(projector.locator('aside[data-attendance-sidebar]:not([hidden])')).toHaveCount(1); // 사이드바가 생긴다(AC21)
+	await expect(projector.locator('aside[data-projector-sidebar]:not([inert])')).toHaveCount(1); // 사이드바가 생긴다(AC21)
 	await expect(cardP).toContainText('응답 0명');
 	await expect(cardP).not.toContainText(/정답|%/); // 열린 동안 정답·분포는 학생과 프로젝터에 없다(AC20)
 	await expect(cardA).not.toContainText(/정답|%|\d+명/); // 열린 동안 학생 카드에 정답·분포·응답 수가 없다(AC20)
@@ -174,7 +174,7 @@ test('교수 화면·프로젝터·학생 둘이 함께: 만들기→열기→�
 	// 6) 내리면 세 화면의 카드가 1초 안에 사라진다. 프로젝터 사이드바도 사라진다(AC13, AC23)
 	await items.nth(0).getByRole('button', { name: '내리기' }).click();
 	for (const card of [cardA, cardB, cardP]) await expect(card).toHaveCount(0, FAST);
-	await expect(projector.locator('aside[data-attendance-sidebar]:not([hidden])')).toHaveCount(0);
+	await expect(projector.locator('aside[data-projector-sidebar]:not([inert])')).toHaveCount(0);
 	await items.nth(0).getByRole('button', { name: '결과 보이기' }).click(); // 내린 퀴즈도 다시 보인다
 	await expect(cardP.locator('[data-quiz-correct]')).toHaveText('정답: GET', FAST);
 	await expect(cardB.locator('[data-quiz-verdict]')).toHaveText('맞았습니다', FAST);

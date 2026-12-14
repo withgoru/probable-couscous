@@ -106,15 +106,17 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	const projector = await professorPage(browser, `/courses/${room.id}/projector`, PROJECTOR);
 	const projCode = projector.getByTestId('projector-code');
 	const projCard = projector.getByRole('region', { name: '출석코드' });
-	await expect(projector.getByText('15초마다 바뀝니다')).toBeVisible();
-	await expect(projCode).toHaveText(/^\d{6}$/);
+	await expect(projector.getByText('15초마다 바뀝니다')).toHaveCount(0); // 010 AC3: 설명 줄이 없다
+	await expect(projCode).toHaveText(/^\d{4,8}$/); // 자릿수에 의존하지 않는다
 	const sameCode = async () => (await projCode.textContent()) === (await profCode.textContent());
 	await expect.poll(sameCode).toBe(true);
 	const stage = projector.locator('[data-stage]');
 	const stageWidth = async () => (await stage.boundingBox())!.width;
+	// 배너는 슬라이드 자리 안 오른쪽 위에 얹힌다(010 AC2, AC4). 사이드바는 열리지 않는다
 	const besideCard = async () => {
 		const box = (await stage.boundingBox())!;
-		return box.x + box.width <= (await projCard.boundingBox())!.x;
+		const b = (await projCard.boundingBox())!;
+		return b.x >= box.x + box.width / 2 && b.x + b.width <= box.x + box.width && b.y >= box.y && b.y < box.y + box.height / 2;
 	};
 	await expect.poll(besideCard).toBe(true);
 
@@ -176,7 +178,7 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	// 수업 화면에 있던 A는 새로 고치지 않아도 단계로 바뀐다(AC11). 요청을 보낸 B는 바뀌지 않는다
 	await prof.getByRole('button', { name: '출석 다시 받기' }).click();
 	await expect(profCode).toHaveText(/^\d{6}$/);
-	await expect(projCode).toHaveText(/^\d{6}$/);
+	await expect(projCode).toHaveText(/^\d{4,8}$/);
 	await expect.poll(sameCode).toBe(true);
 	await expect.poll(besideCard).toBe(true);
 	await expect(pa.getByRole('heading', { level: 1, name: '출석코드' })).toBeVisible();
@@ -295,7 +297,7 @@ test('교수 수업 화면 없이 프로젝터 코드로 출석하고, 마감 �
 	// 교수 수업 화면은 열지 않는다. 프로젝터만 있어도 학생은 출석한다(C12: 교수 연결과 상관없이 서버가 판단)
 	const projector = await professorPage(browser, `/courses/${room.id}/projector`, PROJECTOR);
 	const projCode = projector.getByTestId('projector-code');
-	await expect(projCode).toHaveText(/^\d{6}$/);
+	await expect(projCode).toHaveText(/^\d{4,8}$/);
 	await expect(pc.getByRole('heading', { level: 1, name: '출석코드' })).toBeVisible();
 	await pc.getByLabel('출석코드 6자리').fill((await projCode.textContent())!);
 	await pc.getByRole('button', { name: '출석하기' }).click();
@@ -307,7 +309,7 @@ test('교수 수업 화면 없이 프로젝터 코드로 출석하고, 마감 �
 	await expect(projCode).toHaveCount(0);
 	await expect(pd.getByRole('heading', { level: 1, name: room.name })).toBeVisible();
 	expect((await control('reopen')).status()).toBe(200);
-	await expect(projCode).toHaveText(/^\d{6}$/);
+	await expect(projCode).toHaveText(/^\d{4,8}$/);
 	await expect(pd.getByRole('heading', { level: 1, name: '출석코드' })).toBeVisible();
 	await expect(pc.getByRole('heading', { level: 1, name: room.name })).toBeVisible();
 	await expect(pc.getByRole('heading', { level: 1, name: '출석코드' })).toHaveCount(0);
