@@ -123,7 +123,7 @@ test('메시지·자료를 보내고 거둔다 (AC31, AC32, AC35, AC36)', async 
 	await expect(panel.getByText('보낸 항목은 수업이 끝난 뒤 공개할 목록으로 정리됩니다.')).toBeVisible();
 });
 
-test('수업 종료를 확인하면 관리 페이지로 돌아가고 회차가 종료다. 끝난 뒤에 슬라이드를 공개한다 (AC37, AC47)', async ({ page }) => {
+test('수업 종료를 확인하면 그 회차의 회차 화면으로 가고 회차가 종료다. 끝난 뒤에 슬라이드를 공개한다 (AC37, AC47)', async ({ page }) => {
 	const room = await liveClass();
 	await openLive(page, room.id);
 	await page.getByRole('button', { name: '수업 종료' }).click();
@@ -141,8 +141,8 @@ test('수업 종료를 확인하면 관리 페이지로 돌아가고 회차가 �
 
 	await page.getByRole('button', { name: '수업 종료' }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: '수업 종료' }).click();
-	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/admin$`));
-	await expect(page.getByRole('button', { name: /^회차 선택: 3주차 1회차 종료/ })).toBeVisible();
+	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions/${room.sessionId}$`));
+	await expect(page.getByRole('heading', { level: 1, name: '3주차 1회차' })).toBeVisible();
 	await expect(page.getByRole('button', { name: '이어서 수업하기' })).toBeVisible();
 	const state = await (await room.api.get(`/api/class/${room.id}/sessions/${room.sessionId}/live`)).json();
 	expect(state.session.status).toBe('ended');
@@ -160,6 +160,46 @@ test('수업 종료를 확인하면 관리 페이지로 돌아가고 회차가 �
 	await page.reload();
 	await expect(page.getByRole('switch', { name: '학생에게 공개' })).toHaveAttribute('aria-checked', 'true'); // 새로 고쳐도 그대로
 	await expectNoAxeViolations(page, '슬라이드를 공개한 관리 페이지');
+});
+
+test('관리 화면으로 나가도 수업은 이어지고, 수업 화면으로 돌아오면 위치가 그대로다 (009 AC29, AC30)', async ({ browser }) => {
+	const room = await liveClass();
+	const context = await browser.newContext({ viewport: LAPTOP });
+	const page = await context.newPage();
+	await openLive(page, room.id);
+
+	// 이동 경로와 메뉴바가 없고, 링크와 수업 종료만 있다
+	await expect(page.getByRole('navigation', { name: '이동 경로' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: '관리 화면으로' })).toBeVisible();
+	await expect(page.getByRole('button', { name: '수업 종료' })).toBeVisible();
+
+	const projector = await context.newPage();
+	await projector.goto(`/courses/${room.id}/projector`);
+	await noTransitions(projector);
+	await expect.poll(() => projectorSlide(projector)).toMatch(/^#\/1/);
+
+	await press(page, '다음');
+	await press(page, '다음');
+	await expect.poll(() => slideOf(page)).toMatch(/^#\/2\?clicks=1/);
+	await expect.poll(() => projectorSlide(projector)).toMatch(/^#\/2\?clicks=1/);
+
+	await page.getByRole('link', { name: '관리 화면으로' }).click();
+	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions/${room.sessionId}$`));
+	await expect(page.getByRole('heading', { level: 1, name: '3주차 1회차' })).toBeVisible();
+	await expect(page.getByText('수업 중', { exact: true })).toBeVisible();
+
+	// 수업은 끝나지 않았고 프로젝터도 그대로다
+	const state = await (await room.api.get(`/api/class/${room.id}/sessions/${room.sessionId}/live`)).json();
+	expect(state.session.status).toBe('live');
+	expect(state.current).toEqual({ slide: 2, click: 1 });
+	await expect.poll(() => projectorSlide(projector)).toMatch(/^#\/2\?clicks=1/);
+
+	await page.getByRole('link', { name: '수업 화면으로' }).click();
+	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/live$`));
+	await expect(page.getByRole('heading', { level: 1, name: '3주차 1회차' })).toBeVisible();
+	await expect.poll(() => slideOf(page)).toMatch(/^#\/2\?clicks=1/);
+	await expect(page.getByText('2 / 4 슬라이드')).toBeVisible();
+	await context.close();
 });
 
 /** 프로젝터 화면의 슬라이드 iframe 주소. */

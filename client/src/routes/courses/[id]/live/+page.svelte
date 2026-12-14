@@ -91,6 +91,10 @@
 	const stale = $derived(offline ? ' (연결이 끊기기 전)' : '');
 	const describe = (reason: string | false) =>
 		[offline ? 'offline-notice' : null, reason || null].filter(Boolean).join(' ') || undefined;
+	// 009 T020. 수업 화면에서 나가는 길: 이 회차의 회차 화면. 링크는 수업을 끝내지 않는다(연결·슬라이드 위치는 서버에 있다, C13)
+	const sessionHref = $derived(
+		data.classroom && liveState ? `/courses/${data.classroom.id}/sessions/${liveState.session.id}` : null
+	);
 	const heading = $derived(liveState ? `${liveState.session.title} · 수업 중` : '수업 화면');
 
 	async function move(target: Position | null) {
@@ -253,7 +257,7 @@
 		};
 	});
 
-	// 수업 종료(AC37): 확인한 뒤 회차를 끝내고 관리 페이지로 돌아간다.
+	// 수업 종료(AC37): 확인한 뒤 회차를 끝내고 그 회차의 회차 화면으로 간다(009 AC29).
 	// 끝낼 회차는 확인 창을 연 때 정한다. 그 사이 다른 탭에서 회차가 바뀌어도 다른 회차를 끝내지 않는다
 	let endingSessionId = $state<number | null>(null);
 	let endButton = $state<HTMLButtonElement | null>(null);
@@ -268,7 +272,7 @@
 				? { title: e.message }
 				: { title: '수업을 끝내지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
 		}
-		if (alive) await goto(`/courses/${data.classroom.id}/admin`);
+		if (alive) await goto(`/courses/${data.classroom.id}/sessions/${endingSessionId}`);
 		return null;
 	}
 
@@ -334,6 +338,10 @@
 					/>
 				{/key}
 			{/if}
+			{#if sessionHref}
+				<!-- 눈에 띄지 않는 글 링크(AC29). 누르는 곳은 44px 이상이다 -->
+				<a href={sessionHref} class="inline-flex min-h-11 items-center rounded-md px-1 text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">관리 화면으로</a>
+			{/if}
 			<button type="button" class="btn btn-outline" onclick={openProjector}>
 				<Icon name="presentation" />프로젝터 화면 열기
 			</button>
@@ -357,10 +365,10 @@
 			<p class="text-muted-foreground" role="status">수업을 불러오는 중…</p>
 		{:else if !liveState}
 			<p>진행 중인 수업이 없습니다.</p>
-			<a class="btn btn-outline self-start" href="/courses/{data.classroom.id}/admin">관리 페이지로</a>
+			<a class="btn btn-outline self-start" href="/courses/{data.classroom.id}/sessions">회차 목록으로</a>
 		{:else if liveState.session.status !== 'live'}
 			<p>수업이 끝났습니다.</p>
-			<a class="btn btn-outline self-start" href="/courses/{data.classroom.id}/admin">관리 페이지로</a>
+			<a class="btn btn-outline self-start" href="/courses/{data.classroom.id}/sessions/{liveState.session.id}">회차 화면으로</a>
 		{:else}
 			<!-- 자리는 늘 두고 글만 넣는다. 처음부터 있는 알림 자리여야 화면 낭독기가 바뀐 글을 읽는다 -->
 			<div role="status" data-connection-notice>

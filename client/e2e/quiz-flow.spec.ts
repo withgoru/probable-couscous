@@ -264,7 +264,7 @@ test('교수 화면·프로젝터·학생 둘이 함께: 만들기→열기→�
 	// 11) 수업을 끝내면 열려 있던 퀴즈가 마감되고, 결과는 학생과 프로젝터에 나가지 않는다(AC11)
 	await teacher.getByRole('button', { name: '수업 종료' }).click();
 	await teacher.getByRole('alertdialog').getByRole('button', { name: '수업 종료' }).click();
-	await expect(teacher).toHaveURL(new RegExp(`/courses/${room.id}/admin$`));
+	await expect(teacher).toHaveURL(new RegExp(`/courses/${room.id}/sessions/[0-9]+$`));
 	const list = await quizzes();
 	expect(list.find((q) => q.id === fourth.id)!.state).toBe('closed');
 	for (const phone of [A, B]) {
