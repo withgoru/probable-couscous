@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique, type FocusIssue } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, openCourse } from './helpers';
 
 // 006 T026(AC26, C14): 수업 후 공개 화면 전체의 접근성.
 // 회차·강좌는 실제 서버이고, GitHub에 닿는 카드·저장소 목록·연결·미리보기·공개·내리기·기록은 page.route 가짜다(서버에 GitHub 앱 설정이 없다).
@@ -242,7 +242,7 @@ test('키보드만으로 저장소 연결 → 공개 → 내리기까지 간다 
 	await fakeGitHub(page, world, [sid]);
 	const issues: FocusIssue[] = [];
 
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = cardOf(page);
 	// 연결 전: '저장소 연결' 링크에 Tab으로 닿는다(누르면 GitHub로 나가므로 돌아온 모양으로 이어 간다)
@@ -251,7 +251,7 @@ test('키보드만으로 저장소 연결 → 공개 → 내리기까지 간다 
 	await tabTo(page, card.getByRole('link', { name: '저장소 연결' }), issues);
 
 	// GitHub에서 돌아와 저장소가 둘이라 목록에서 고른다
-	await page.goto(`/courses/${room.id}/admin?publish=choose`);
+	await openCourse(page, room.id, 'publish', '?publish=choose');
 	await noTransitions(page);
 	await expect(card.getByRole('button', { name: '저장소 연결: kim/web-notes' })).toBeVisible();
 	await page.mouse.click(1, 1);
@@ -283,7 +283,7 @@ test('키보드만으로 저장소 연결 → 공개 → 내리기까지 간다 
 	world.cards[sid] = 'published';
 	await expect(page.getByRole('status')).toContainText('공개했습니다.', { timeout: 5000 });
 	await tabTo(page, page.getByRole('link', { name: /저장소에서 보기/ }), issues);
-	await tabTo(page, page.getByRole('button', { name: '관리 페이지로' }).last(), issues);
+	await tabTo(page, page.getByRole('button', { name: '수업 후 공개로' }).last(), issues);
 	await page.keyboard.press('Enter');
 	await expect(card.getByText(/공개됨 · 2026-12-03/)).toBeVisible();
 
@@ -313,7 +313,7 @@ test('Esc로 확인 창을 닫고, 다시 공개 화면도 키보드로 쓴다 (
 	const world = newWorld({ cards: { [sid]: 'published' } });
 	const page = await login(browser);
 	await fakeGitHub(page, world, [sid]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = cardOf(page);
 	const issues: FocusIssue[] = [];
@@ -348,7 +348,7 @@ test('카드와 회차 행의 모든 상태: axe, 눌리는 크기, 초점 링, 
 	const world = newWorld({ cards: { [none]: 'none', [published]: 'published', [publishing]: 'publishing', [checking]: 'checking', [scheduled]: 'none' } });
 	const page = await login(browser);
 	await fakeGitHub(page, world, [none, published, publishing, checking, scheduled]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = cardOf(page);
 
@@ -408,7 +408,7 @@ test('공개 준비 화면과 진행·성공·실패: axe, 크기, 초점 링, �
 	const world = newWorld();
 	const page = await login(browser);
 	await fakeGitHub(page, world, [sid]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	await page.getByRole('button', { name: /^공개: / }).click();
 	const prep = page.locator('section[aria-labelledby="prep-title"]');
@@ -460,7 +460,7 @@ test('공개 실패와 다시 공개: axe, 아이콘과 글, 390px (006 AC26, T0
 	const world = newWorld({ cards: { [sid]: 'published' } });
 	const page = await login(browser);
 	await fakeGitHub(page, world, [sid]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	await cardOf(page).getByRole('button', { name: /^다시 공개: / }).click();
 	const prep = page.locator('section[aria-labelledby="prep-title"]');
@@ -493,7 +493,7 @@ test('카드와 기록, 내리기 확인과 진행: 390px에서 가로로 넘치
 	const world = newWorld({ cards: { [a]: 'published', [b]: 'none' } });
 	const page = await login(browser, PHONE);
 	await fakeGitHub(page, world, [a, b]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = cardOf(page);
 	await expect(card.getByText(/공개됨 · \d{4}-\d{2}-\d{2}/)).toBeVisible();
@@ -526,7 +526,7 @@ test('공개 중·공개했습니다·공개하지 못했습니다를 낭독 영
 	const world = newWorld();
 	const page = await login(browser);
 	await fakeGitHub(page, world, [sid]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 
 	// 실패 → 다시 눌러 성공. 각 문구가 한 번씩만 낭독 영역에 나타난다
@@ -567,7 +567,7 @@ test('내리는 중·내렸습니다와 확인 중 행도 한 번만 알린다 (
 	const world = newWorld({ cards: { [a]: 'published', [b]: 'checking' } });
 	const page = await login(browser);
 	await fakeGitHub(page, world, [a, b]);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = cardOf(page);
 	// 확인 중인 회차 행: 낭독 영역 한 곳

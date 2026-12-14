@@ -5,7 +5,7 @@
 	import UnsavedDialog from '#lib/components/UnsavedDialog.svelte';
 	import { unsavedGuard } from '#lib/unsavedGuard.svelte.js';
 
-	// 새 회차 이름 폼(009 T011, 002 AC2). 회차 탭과 옛 관리 페이지의 SessionPicker가 함께 쓴다.
+	// 새 회차 이름 폼(009 T011, 002 AC2). 회차 탭이 쓴다.
 	// 만든 뒤에는 onCreated가 목록을 다시 받는다. 입력 중 나가려 하면 묻는다(protect를 끄면 묻지 않는다).
 	let {
 		classroomId,

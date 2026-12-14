@@ -104,7 +104,7 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
     const teacher = await desk.newPage();
     await teacher.goto("/api/auth/github/login");
     await teacher.waitForURL("**/courses");
-    await teacher.goto(`/courses/${room.id}/admin`);
+    await teacher.goto(`/courses/${room.id}/sessions/${session.id}`);
     await teacher.getByRole("button", { name: "수업 시작" }).click();
     await expect(teacher).toHaveURL(new RegExp(`/courses/${room.id}/live$`));
     await noTransitions(teacher);
@@ -151,7 +151,7 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
 
     // 수업 중에 관리 페이지에서 공개한다: 학생 화면에 이전·다음이 나타난다(AC47, AC48)
     const admin = await desk.newPage();
-    await admin.goto(`/courses/${room.id}/admin`);
+    await admin.goto(`/courses/${room.id}/sessions/${session.id}`);
     await admin.getByRole("switch", { name: "학생에게 공개" }).click();
     await expect(
       admin.getByRole("switch", { name: "학생에게 공개" }),

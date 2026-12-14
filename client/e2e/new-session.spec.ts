@@ -14,7 +14,7 @@ test('첫 회차 만들기와 새 회차: 이동 없이 안내가 보이고 목�
 	await expect(page.getByRole('button', { name: '만들기' })).toBeDisabled();
 	await page.getByRole('textbox', { name: '회차 이름' }).fill('1주차');
 	await page.getByRole('button', { name: '만들기' }).click();
-	await expect(page.getByRole('status')).toContainText('회차를 만들었습니다: 1주차');
+	await expect(page.getByRole('status').filter({ hasText: '회차를 만들었습니다' })).toContainText('회차를 만들었습니다: 1주차');
 	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
 
 	await page.getByRole('button', { name: '새 회차', exact: true }).click();
@@ -25,7 +25,7 @@ test('첫 회차 만들기와 새 회차: 이동 없이 안내가 보이고 목�
 	await page.getByRole('alertdialog').getByRole('button', { name: '취소' }).click();
 	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
 	await page.getByRole('button', { name: '만들기' }).click();
-	await expect(page.getByRole('status')).toContainText('회차를 만들었습니다: 2주차');
+	await expect(page.getByRole('status').filter({ hasText: '회차를 만들었습니다' })).toContainText('회차를 만들었습니다: 2주차');
 	const rows = page.getByRole('list', { name: '회차 목록' }).getByRole('listitem');
 	await expect(rows).toHaveCount(2);
 	await expect(rows.last()).toContainText('2주차');

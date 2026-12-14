@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, openCourse } from './helpers';
 
 // 006 T025: 다시 공개, 내리기, 공개 기록. 회차·강좌는 실제 서버이고, GitHub에 닿는 카드·미리보기·내리기·기록은 page.route 가짜다.
 const SHOTS = fileURLToPath(new URL('../../docs/specs/006-publish/notes/T025/', import.meta.url));
@@ -105,7 +105,7 @@ test('공개됨 회차: 날짜·링크·다시 공개·내리기, 다시 공개�
 	const { room, sessionId } = await endedRoom('다시 공개');
 	const page = await login(browser);
 	await fake(page, sessionId);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	await expect(card.getByText('공개됨 · 2026-12-03')).toBeVisible();
@@ -137,7 +137,7 @@ test('내리기: 확인 문구와 서버 값 → 내리는 중 → 내렸습니�
 		attempts += 1;
 		return route.fulfill({ json: state });
 	});
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	await card.getByRole('button', { name: /^내리기: / }).click();
@@ -176,7 +176,7 @@ test('내리기를 취소하면 아무것도 보내지 않는다 (006 AC22)', as
 		if (route.request().method() === 'POST') posted += 1;
 		return route.fallback();
 	});
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	await card.getByRole('button', { name: /^내리기: / }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: '취소' }).click();
@@ -189,7 +189,7 @@ test('이어서 수업 중인 공개됨 회차: 다시 공개 대신 안내, 내
 	const { room, sessionId } = await endedRoom('진행 중으로 되돌림', true);
 	const page = await login(browser);
 	await fake(page, sessionId);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	await expect(card.getByText('공개됨 · 2026-12-03')).toBeVisible();
 	await expect(card.getByText('수업이 끝난 뒤 다시 공개할 수 있습니다.')).toBeVisible();
@@ -203,7 +203,7 @@ test('공개 기록: 최신이 위, 실패 항목, 링크, 고치는 버튼 없�
 	const { room, sessionId } = await endedRoom('공개 기록');
 	const page = await login(browser);
 	await fake(page, sessionId);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	await noTransitions(page);
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	const rows = card.getByTestId('record-kind');
@@ -238,7 +238,7 @@ test('보관된 강좌: 공개 기록만 보이고 동작 버튼이 없다 (006 
 	expect((await room.api.post(`/api/classrooms/${room.id}/archive`)).status()).toBeLessThan(300);
 	const page = await login(browser);
 	await fake(page, sessionId);
-	await page.goto(`/courses/${room.id}/admin`);
+	await openCourse(page, room.id, 'publish');
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 	await expect(card.getByText('보관된 강좌에서는 공개할 수 없습니다. 다시 열면 이어서 쓸 수 있습니다.')).toBeVisible();
 	await expect(card.getByTestId('record-kind')).toHaveCount(4);

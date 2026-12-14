@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, type FocusIssue } from './a11y-helpers';
-import { classroomWith, lastCode, openMaterials, requestCode, student, typeCode, type Student } from './helpers';
+import { classroomWith, lastCode, openCourse, openMaterials, requestCode, student, typeCode, type Student } from './helpers';
 
 // 003 T026: 출석 흐름 전체를 실제 서버와 실제 브라우저로 본다. 교수 화면, 프로젝터, 학생들을 서로 다른 컨텍스트로 연다.
 // 1) 수업 시작 → 교수·프로젝터 같은 코드 → B 수기 요청 → 마감·다시 받기 → A 코드 출석 → B 승인 → 관리 페이지(직접 바꾸기, CSV)
@@ -230,7 +230,7 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	await expect(prof.getByText('출석 마감 · 출석 2 / 2')).toBeVisible();
 
 	// 관리 페이지(AC21, AC22): 상태 칸을 정확히 본다(행에는 "출석으로/결석으로 바꾸기" 버튼 글자도 있다)
-	const admin = await professorPage(browser, `/courses/${room.id}/admin`);
+	const admin = await professorPage(browser, `/courses/${room.id}/sessions/${room.sessionId}`);
 	const card = admin.getByRole('region', { name: '출석 현황' });
 	const statusOf = (name: string) =>
 		card
@@ -261,6 +261,7 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	await expect(pa.locator('[data-attendance-badge]')).toHaveText('출석 완료');
 
 	// 출석부 CSV(AC24): 한글 파일 이름, BOM, 시작한 회차만 칸(6주차는 없다), 이메일 없음
+	await openCourse(admin, room.id, 'sessions'); // 출석부는 강좌 단위라 회차 탭 위쪽에 있다(009)
 	const downloading = admin.waitForEvent('download');
 	await admin.getByRole('button', { name: '출석부 내려받기(CSV)' }).click();
 	const file = await downloading;

@@ -74,6 +74,19 @@ describe('회차 탭 목록', () => {
 	});
 });
 
+describe('출석부 내려받기 (003 AC24가 회차 탭 위쪽에 둔다)', () => {
+	it('목록 위에 출석부 내려받기 버튼이 있다(강좌 단위)', () => {
+		render_({ sessions: [s(1, '1주차', 'ended')] });
+		const list = screen.getByRole('list', { name: '회차 목록' });
+		const button = screen.getByRole('button', { name: '출석부 내려받기(CSV)' });
+		expect(button.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+	it('회차가 없어도 보인다', () => {
+		render_({ sessions: [] });
+		expect(screen.getByRole('button', { name: '출석부 내려받기(CSV)' })).toBeTruthy();
+	});
+});
+
 describe('새 회차 만들기 (AC22)', () => {
 	it('만들면 이동하지 않고 목록을 다시 받고 "회차를 만들었습니다: 이름"을 알린다', async () => {
 		api.createSession.mockResolvedValue(s(9, '3주차 1회차', 'scheduled'));
@@ -84,7 +97,7 @@ describe('새 회차 만들기 (AC22)', () => {
 		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:sessions'));
 		expect(api.createSession).toHaveBeenCalledWith(3, '3주차 1회차');
 		expect(nav.goto).not.toHaveBeenCalled();
-		expect(screen.getByRole('status').textContent).toContain('회차를 만들었습니다: 3주차 1회차');
+		expect(screen.getByText('회차를 만들었습니다: 3주차 1회차').closest('[role="status"]')).toBeTruthy();
 		expect(screen.queryByRole('textbox', { name: '회차 이름' })).toBeNull();
 	});
 	it('첫 회차 만들기도 같은 폼을 열고 만든 뒤 안내가 남는다', async () => {
@@ -93,7 +106,7 @@ describe('새 회차 만들기 (AC22)', () => {
 		await fireEvent.click(screen.getByRole('button', { name: '첫 회차 만들기' }));
 		await fireEvent.input(screen.getByRole('textbox', { name: '회차 이름' }), { target: { value: '1주차' } });
 		await fireEvent.click(screen.getByRole('button', { name: '만들기' }));
-		await waitFor(() => expect(screen.getByRole('status').textContent).toContain('회차를 만들었습니다: 1주차'));
+		await waitFor(() => expect(screen.getByText('회차를 만들었습니다: 1주차').closest('[role="status"]')).toBeTruthy());
 	});
 	it('취소하면 폼이 닫히고 버튼이 다시 보인다', async () => {
 		render_({ sessions: [s(1, '1주차', 'ended')] });

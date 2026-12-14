@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique } from './a11y-helpers';
-import { classroomWith } from './helpers';
+import { classroomWith, openCourse } from './helpers';
 
 // 006 T021·T022: 실제 서버로 관리 페이지의 수업 후 공개 카드. PDF 올리기·바꾸기·지우기는 실제 서버 API이고,
 // GitHub에 닿는 연결 API(카드, 저장소 목록, 연결, 끊기)는 서버에 GitHub 앱 설정이 없는 E2E 서버라서 page.route로 가짜를 쓴다.
@@ -17,7 +17,7 @@ async function adminPage(browser: Browser, id: number, viewport: { width: number
 	const page = await (await browser.newContext({ viewport })).newPage();
 	await page.goto('/api/auth/github/login');
 	await page.waitForURL('**/courses');
-	await page.goto(`/courses/${id}/admin`);
+	await openCourse(page, id, 'publish');
 	await noTransitions(page);
 	return page;
 }
@@ -65,7 +65,7 @@ test('저장소 연결부터 끊기까지, 회차 행의 PDF 올리기·바꾸�
 	const fake: Fake = { connection: null, sessionIds: [ended.id, planned.id] };
 	const page = await adminPage(browser, room.id);
 	await fakeGitHub(page, fake, [{ id: 5, name: 'kim/web-notes', visibility: 'public' }]);
-	await page.goto(`/courses/${room.id}/admin`); // 가짜 응답을 건 뒤 다시 연다
+	await openCourse(page, room.id, 'publish'); // 가짜 응답을 건 뒤 다시 연다
 	const card = page.getByRole('region', { name: '수업 후 공개' });
 
 	// 연결 전(AC1)과 회차 행(AC8)
@@ -95,12 +95,12 @@ test('저장소 연결부터 끊기까지, 회차 행의 PDF 올리기·바꾸�
 	await card.screenshot({ path: `${SHOTS}02-pdf.png` });
 
 	// 연결: GitHub에서 돌아온 모양(?publish=choose). 저장소 하나라 바로 연결된다(AC2)
-	await page.goto(`/courses/${room.id}/admin?publish=choose`);
+	await openCourse(page, room.id, 'publish', '?publish=choose');
 	await expect(card.getByText('연결됨')).toBeVisible();
 	await expect(card.getByText('kim/web-notes')).toBeVisible();
 	await expect(card.getByText('누구나 볼 수 있는 저장소입니다.')).toBeVisible();
 	await expect(card.getByText('빈 저장소라 published/README.md를 만들었습니다.')).toBeVisible();
-	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/admin$`)); // 새로 고쳐도 같은 흐름이 돌지 않는다
+	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/publish$`)); // 새로 고쳐도 같은 흐름이 돌지 않는다
 	await card.scrollIntoViewIfNeeded();
 	await card.screenshot({ path: `${SHOTS}03-connected.png` });
 
