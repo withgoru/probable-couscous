@@ -1,7 +1,7 @@
 ---
 spec: 005-quiz-min
-status: approved        # draft | approved | stale
-updated: 2026-12-05
+status: stale       # draft | approved | stale
+updated: 2026-12-14
 ---
 
 # 계획: 퀴즈 최소형
