@@ -236,7 +236,7 @@
 			</div>
 		{:else if zone && data && connection === null && !archived}
 			<p class="text-sm">
-				저장소가 연결되어 있지 않습니다. <a href={tabHref} class="rounded-sm underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">수업 후 공개 탭</a>에서 연결하세요.
+				저장소가 연결되어 있지 않습니다. <a href={tabHref} class="inline-flex min-h-11 items-center rounded-sm underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">수업 후 공개 탭</a>에서 연결하세요.
 			</p>
 		{:else if zone}
 			<!-- 연결된 저장소의 상태와 바꾸기·끊기는 수업 후 공개 탭에 있다 -->
@@ -339,7 +339,7 @@
 			<div role="status" class="alert alert-info">
 				<Icon name="info-circle" />
 				<div class="alert-description">
-					{SPEC.needConnect} <a href={tabHref} class="rounded-sm underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">수업 후 공개 탭</a>으로 가세요.
+					{SPEC.needConnect} <a href={tabHref} class="inline-flex min-h-11 items-center rounded-sm underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">수업 후 공개 탭</a>으로 가세요.
 				</div>
 			</div>
 		{:else if needConnect && !archived && connection === null && configured}
