@@ -537,3 +537,59 @@ describe('이전 글 더 보기 (AC34)', () => {
 		expect(within(log()).queryByRole('alert')).toBeNull();
 	});
 });
+
+describe('채우기 모드 (010 AC16, T007)', () => {
+	const root = () => log().parentElement as HTMLElement;
+	const input = () => screen.getByRole('textbox');
+
+	it('옵션이 꺼져 있으면 지금처럼 max-h 상한이 있고 채우기 클래스가 없다', () => {
+		render(StudentChat, { ...BASE, chat: chat([other(1)]), active: true });
+		expect(log().className).toContain('max-h-[60svh]');
+		expect(log().className).not.toContain('flex-1');
+		expect(root().className).not.toContain('h-full');
+	});
+
+	it('옵션을 켜면 목록이 상위 높이를 채우고(flex-1 min-h-0) max-h 상한이 없다', () => {
+		render(StudentChat, { ...BASE, chat: chat([other(1)]), active: true, fill: true });
+		expect(log().className).toContain('flex-1');
+		expect(log().className).toContain('min-h-0');
+		expect(log().className).toContain('overflow-y-auto');
+		expect(log().className).not.toContain('max-h-');
+		expect(root().className).toContain('h-full');
+		expect(root().className).toContain('min-h-0');
+	});
+
+	it('채우기 모드에서도 입력 줄과 이용 안내는 목록 밖에 있어 항상 보인다', () => {
+		render(StudentChat, { ...BASE, chat: chat([other(1)]), active: true, fill: true });
+		expect(log().contains(input())).toBe(false);
+		expect(root().contains(input())).toBe(true);
+		expect(screen.getByText(NOTICE)).toBeTruthy();
+		expect(log().className).toContain('overflow-y-auto'); // 스크롤은 목록 안에서만
+	});
+
+	it('새 글 알림과 맨 아래 붙기는 두 모드에서 같다', async () => {
+		for (const fill of [false, true]) {
+			cleanup();
+			const view = render(StudentChat, { ...BASE, chat: chat([other(1)]), active: true, fill });
+			await tick();
+			const box = log();
+			Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 500 });
+			Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 100 });
+			await view.rerender({ ...BASE, chat: chat([other(1), other(2)]), active: true, fill });
+			await tick();
+			expect(box.scrollTop).toBe(500);
+			expect(box.getAttribute('aria-live')).toBe('polite');
+			expect(within(box).getAllByRole('listitem')).toHaveLength(2);
+		}
+	});
+
+	it('이전 글 더 보기 버튼은 두 모드에서 같다', () => {
+		const more = async () => ({ ...chat([other(1)]), has_more: true });
+		for (const fill of [false, true]) {
+			cleanup();
+			render(StudentChat, { ...BASE, chat: { ...chat([other(1)]), has_more: true }, active: true, fill, onLoadOlder: (async () => 'loaded') as never });
+			expect(screen.getByRole('button', { name: '이전 글 더 보기' })).toBeTruthy();
+		}
+		void more;
+	});
+});

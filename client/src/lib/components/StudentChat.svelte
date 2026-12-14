@@ -28,7 +28,8 @@
 		onRefused = () => {},
 		clockSync = { serverNow: null, offset: 0 },
 		offlineNotice,
-		onLoadOlder
+		onLoadOlder,
+		fill = false
 	}: {
 		chat: LiveChat;
 		active: boolean;
@@ -50,6 +51,11 @@
 		 * 없으면(다시 보기) 버튼이 없다. 실패하면 거절한다
 		 */
 		onLoadOlder?: (beforeMerge: () => void) => Promise<OlderResult>;
+		/**
+		 * 채우기 모드(010 AC16): 상위가 높이를 주면(세로 flex 안) 목록이 남은 높이를 채우고 목록 안에서만 스크롤한다.
+		 * 입력 줄과 안내는 항상 보인다. 꺼져 있으면 지금처럼 max-h 상한이다
+		 */
+		fill?: boolean;
 	} = $props();
 	const uid = $props.id();
 
@@ -192,7 +198,7 @@
 	}
 </script>
 
-<div class="flex flex-col gap-3">
+<div class="flex flex-col gap-3 {fill ? 'h-full min-h-0' : ''}">
 	<!-- 읽기 전용 안내는 바뀔 때 읽히도록 늘 있는 status 자리 안에 넣는다(AC10). 연결 끊김 안내는 수업 화면 맨 위
 	     한 곳에만 있다(채팅보다 위다. 같은 안내가 두 번 보이지 않게, 사용자 결정 2026-12-03) -->
 	{#if !replay}
@@ -213,7 +219,7 @@
 		aria-label="채팅"
 		aria-live={replay ? undefined : active && !quiet ? 'polite' : 'off'}
 		tabindex="0"
-		class="flex max-h-[60svh] min-h-32 flex-col overflow-y-auto rounded-md border border-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+		class="flex {fill ? 'min-h-0 flex-1' : 'max-h-[60svh] min-h-32'} flex-col overflow-y-auto rounded-md border border-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 	>
 		<!-- 목록 맨 위. 실패 안내는 버튼 바로 아래에 둔다(plan: 버튼 옆) -->
 		{#if canLoadOlder}

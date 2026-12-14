@@ -190,7 +190,7 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	});
 	expect(sent.status(), await sent.text()).toBe(201);
 
-	// A: 키보드(Tab)로 코드 칸에 가서 교수 화면의 코드를 넣는다 → "출석했습니다."와 배지,
+	// A: 키보드(Tab)로 코드 칸에 가서 교수 화면의 코드를 넣는다 → 성공 문구 없이 배지(010 AC21),
 	// 교수 화면의 N이 바뀐다(AC6, AC12)
 	const issues: FocusIssue[] = [];
 	await tabTo(pa, pa.getByLabel('출석코드 6자리'), issues);
@@ -200,7 +200,7 @@ test('수업 시작부터 출석, 수기 요청 승인, 마감과 다시 받기,
 	await pa.keyboard.press('Enter');
 	await expect(prof.getByText('출석 1 / 2', { exact: true })).toBeVisible();
 	expect(Date.now() - pressed).toBeLessThan(2_000); // AC6은 1초. CI 여유를 둔다
-	await expect(pa.getByText('출석했습니다.', { exact: true })).toBeVisible();
+	await expect(pa.getByText('출석했습니다.', { exact: true })).toHaveCount(0); // 보이는 성공 문구가 없다(010 AC21)
 	await expect(pa.locator('[data-attendance-badge]')).toHaveText('출석 완료');
 	await expect(pa.getByRole('heading', { level: 1, name: room.name })).toBeVisible();
 	await openMaterials(pa); // 처음 탭은 채팅(004 AC1)
@@ -299,7 +299,7 @@ test('교수 수업 화면 없이 프로젝터 코드로 출석하고, 마감 �
 	await expect(pc.getByRole('heading', { level: 1, name: '출석코드' })).toBeVisible();
 	await pc.getByLabel('출석코드 6자리').fill((await projCode.textContent())!);
 	await pc.getByRole('button', { name: '출석하기' }).click();
-	await expect(pc.getByText('출석했습니다.', { exact: true })).toBeVisible();
+	await expect(pc.getByText('출석했습니다.', { exact: true })).toHaveCount(0); // 보이는 성공 문구가 없다(010 AC21)
 	await expect(pc.locator('[data-attendance-badge]')).toHaveText('출석 완료');
 
 	// 다시 받아도 이미 출석한 C는 그대로, 결석인 D는 다시 단계로 간다(AC5, AC11)
