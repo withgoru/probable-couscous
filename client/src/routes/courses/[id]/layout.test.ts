@@ -125,15 +125,17 @@ describe('강좌 레이아웃 화면', () => {
 		const nav = screen.getByRole('navigation', { name: '이동 경로' });
 		expect(nav.textContent).toContain('내 강좌');
 		expect(screen.getByRole('link', { name: '내 강좌' }).getAttribute('href')).toBe('/courses');
-		expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('자료구조 · A분반');
+		expect(nav.querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('자료구조 · A분반 · 강좌 바꾸기'); // 강좌 칸은 현재 위치이자 강좌 바꾸기 버튼(T019)
 		expect(screen.getByText('본문')).toBeTruthy();
 	});
 
-	it('회차 화면에서는 이동 경로가 내 강좌 / 강좌 이름 · 분반 / 회차 이름이고 강좌 칸은 링크다(T012)', () => {
+	it('회차 화면에서는 이동 경로가 내 강좌 / 강좌 이름 · 분반 / 회차 이름이고 강좌 칸은 강좌 바꾸기 버튼이다(T012, T019)', () => {
 		state.url = new URL('http://localhost/courses/7/sessions/1');
 		render(Layout, { data: data(), children: body });
 		const nav = screen.getByRole('navigation', { name: '이동 경로' });
-		expect(screen.getByRole('link', { name: '자료구조 · A분반' }).getAttribute('href')).toBe('/courses/7/sessions');
+		const course = screen.getByRole('button', { name: /자료구조 · A분반/ });
+		expect(course.getAttribute('aria-expanded')).toBe('false');
+		expect(course.getAttribute('aria-current')).toBeNull();
 		expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('1주차');
 		// 하위 주소에서도 회차 탭이 열려 있다
 		expect(screen.getByRole('tab', { name: '회차' }).getAttribute('aria-selected')).toBe('true');
@@ -147,7 +149,7 @@ describe('강좌 레이아웃 화면', () => {
 
 	it('분반 이름이 없으면 강좌 이름만 보인다', () => {
 		render(Layout, { data: data({ classroom: { ...COURSE, section_name: null } }), children: body });
-		expect(screen.getByRole('navigation', { name: '이동 경로' }).querySelector('[aria-current="page"]')?.textContent).toBe('자료구조');
+		expect(screen.getByRole('navigation', { name: '이동 경로' }).querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('자료구조 · 강좌 바꾸기');
 	});
 
 	it('없는 강좌·남의 강좌 안내에도 이동 경로 첫 칸과 내 강좌로 돌아가기가 있고 본문은 가린다', () => {

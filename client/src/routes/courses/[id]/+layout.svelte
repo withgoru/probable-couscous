@@ -6,6 +6,7 @@
 	import { SESSIONS_LOAD_FAILED } from '#lib/courseNotice.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import ArchivedBanner from '#lib/components/ArchivedBanner.svelte';
+	import CourseSwitcher from '#lib/components/CourseSwitcher.svelte';
 	import CourseTabs from '#lib/components/CourseTabs.svelte';
 	import { startCourseWaiting } from '#lib/courseWaiting.js';
 	import { courseTabOf, isClassScreen } from '#lib/routes.js';
@@ -28,10 +29,10 @@
 			? sessionKey !== null
 				? [
 						{ label: '내 강좌', href: '/courses' },
-						{ label: courseCrumbLabel(data.classroom), href: `/courses/${data.classroom.id}/sessions` },
+						{ label: courseCrumbLabel(data.classroom), href: `/courses/${data.classroom.id}/sessions`, switcher: true },
 						{ label: sessionName }
 					]
-				: [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom) }]
+				: [{ label: '내 강좌', href: '/courses' }, { label: courseCrumbLabel(data.classroom), switcher: true }]
 			: [{ label: '내 강좌', href: '/courses' }, { label: '강좌' }]
 	);
 	// 009 T009. 수강생 탭의 대기 건수: 탭 줄이 보이는 동안 이 강좌의 실시간 연결을 레이아웃이 맡는다(탭을 옮겨도 이어진다)
@@ -60,7 +61,11 @@
 	<!-- 탭 화면에서는 스크롤해도 이동 경로와 탭 줄이 위에 남는다(AC23). 높이는 CourseTabs의 sticky top-15와 같은 3.75rem(pt-4 + 링크 44px)이다 -->
 	<div class={tab ? 'sticky top-0 z-30 h-15 bg-background' : ''}>
 		<div class="mx-auto flex max-w-5xl flex-col gap-4 px-6 pt-4 sm:px-8">
-			<Breadcrumb {steps} />
+			<Breadcrumb {steps}>
+				{#snippet switcher(step)}
+					{#if data.classroom}<CourseSwitcher courseId={data.classroom.id} label={step.label} current={!step.href} />{/if}
+				{/snippet}
+			</Breadcrumb>
 		</div>
 	</div>
 	{#if data.notice}
