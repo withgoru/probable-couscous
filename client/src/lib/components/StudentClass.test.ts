@@ -237,9 +237,13 @@ describe('수업 화면 (AC24, AC25, AC29, AC30)', () => {
 		const nickname = screen.getByText('느긋한 고래');
 		const follow = screen.getByText('교수 화면 따라가는 중');
 		const tabs = screen.getByRole('tablist');
-		const order = [slide, info, sessionTitle, nickname, follow, tabs];
-		for (let i = 0; i < order.length - 1; i += 1) {
-			expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		// 보이는 순서(좁은 화면)는 조각마다 CSS order로 정한다(010 T008): DOM은 왼쪽 묶음(슬라이드, 따라가기)이 먼저다
+		const orderOf = (el: Element) => Number(/max-lg:order-(\d+)/.exec((el.closest('[data-student-part]') as HTMLElement).className)?.[1]);
+		const order = [slide, info, follow, tabs];
+		for (let i = 0; i < order.length - 1; i += 1) expect(orderOf(order[i])).toBeLessThan(orderOf(order[i + 1]));
+		const infoLines = [info, sessionTitle, nickname];
+		for (let i = 0; i < infoLines.length - 1; i += 1) {
+			expect(infoLines[i].compareDocumentPosition(infoLines[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		}
 		expect((slide.parentElement as HTMLElement).className).toContain('aspect-video');
 	});
@@ -2653,5 +2657,189 @@ describe('퀴즈 낭독 틈', () => {
 		await settle();
 		watch.disconnect();
 		expect(seen.filter((t) => t !== '')).toEqual(['결과가 공개되었습니다. 틀렸습니다.']);
+	});
+});
+
+describe('넓은 화면 배치 (010 AC15~AC20, T008)', () => {
+	const QUIZ = {
+		id: 31,
+		kind: 'choice' as const,
+		prompt: '안전한 메서드는?',
+		choices: [
+			{ id: 101, label: 'GET' },
+			{ id: 102, label: 'POST' }
+		],
+		state: 'open' as const,
+		result_shown: false,
+		mine: null
+	};
+	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:10:00+00:00', closed_at: null };
+	const CHAT = { read_only: false, on_projector: false, messages: [] };
+	const full = (over: Record<string, unknown> = {}) =>
+		snapshot({
+			state: {
+				...STATE,
+				chat: CHAT,
+				quiz: { shown: QUIZ },
+				attendance: { window: OPEN, status: 'absent', request: 'pending' },
+				...over
+			} as LiveState
+		});
+	// 요청 버튼이 보이는 상태(결석, 요청 없음, 창 닫힘)
+	const withRequest = () =>
+		snapshot({
+			state: {
+				...STATE,
+				chat: CHAT,
+				quiz: { shown: QUIZ },
+				attendance: { window: { ...OPEN, open: false, closed_at: '2026-03-04T05:08:00+00:00' }, status: 'absent', request: 'none' }
+			} as LiveState
+		});
+	const part = (name: string) => document.querySelector(`[data-student-part="${name}"]`) as HTMLElement;
+	const narrowOrder = (el: HTMLElement) => Number(/max-lg:order-(\d+)/.exec(el.className)?.[1] ?? NaN);
+
+	const media = { wide: false, listeners: new Set<() => void>() };
+	const original = window.matchMedia;
+	beforeEach(() => {
+		media.wide = false;
+		media.listeners.clear();
+		window.matchMedia = ((query: string) => ({
+			get matches() {
+				return media.wide;
+			},
+			media: query,
+			addEventListener: (_: string, fn: () => void) => media.listeners.add(fn),
+			removeEventListener: (_: string, fn: () => void) => media.listeners.delete(fn),
+			addListener: () => {},
+			removeListener: () => {},
+			onchange: null,
+			dispatchEvent: () => false
+		})) as unknown as typeof window.matchMedia;
+	});
+	afterEach(() => {
+		window.matchMedia = original;
+	});
+	const resize = async (wide: boolean) => {
+		media.wide = wide;
+		await act(() => media.listeners.forEach((fn) => fn()));
+	};
+
+	it('왼쪽 묶음(슬라이드, 따라가기 줄)과 오른쪽 묶음(수업 정보, 수기 출석 요청, 퀴즈 카드, 탭)이 있다', async () => {
+		mount();
+		await server(withRequest());
+		const left = document.querySelector('[data-student-left]') as HTMLElement;
+		const right = document.querySelector('[data-student-right]') as HTMLElement;
+		expect(left.contains(part('slide'))).toBe(true);
+		expect(left.contains(part('follow'))).toBe(true);
+		for (const name of ['info', 'request', 'quiz', 'tabs']) expect(right.contains(part(name))).toBe(true);
+		// 좁은 화면에서는 묶음이 풀리고(contents) 넓은 화면에서만 상자가 된다. 바깥은 넓은 화면에서만 두 열이다
+		for (const g of [left, right]) {
+			expect(g.className).toContain('contents');
+			expect(g.className).toContain('lg:flex');
+		}
+		expect((left.parentElement as HTMLElement).className).toContain('lg:grid');
+		expect(left.parentElement).toBe(right.parentElement);
+	});
+
+	it('좁은 화면의 순서는 슬라이드, 수업 정보, 따라가기 줄, 수기 출석 요청, 퀴즈 카드, 탭이다', async () => {
+		mount();
+		await server(withRequest());
+		const names = ['slide', 'info', 'follow', 'request', 'quiz', 'tabs'];
+		const byOrder = [...names].sort((a, b) => narrowOrder(part(a)) - narrowOrder(part(b)));
+		expect(byOrder).toEqual(names);
+		// 넓은 화면에서는 순서 지정이 없다(max-lg만): DOM 순서가 곧 순서다
+		for (const n of names) expect(part(n).className).not.toMatch(/(^|\s)(lg:)?order-/);
+	});
+
+	it('초점이 닿는 조각의 DOM 순서가 좁은 화면에서 보이는 순서와 같다 (AC20)', async () => {
+		mount();
+		await server(withRequest());
+		const focusable = ['slide', 'follow', 'request', 'quiz', 'tabs'];
+		const visual = [...focusable].sort((a, b) => narrowOrder(part(a)) - narrowOrder(part(b)));
+		for (let i = 0; i < visual.length - 1; i += 1) {
+			expect(part(visual[i]).compareDocumentPosition(part(visual[i + 1])) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		}
+		// 넓은 화면(DOM 순서)에서도 왼쪽 열(슬라이드, 따라가기) 다음 오른쪽 열이다
+		expect(part('follow').compareDocumentPosition(part('info')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('수기 출석 요청 버튼은 따라가기 줄 아래에 있다', async () => {
+		mount();
+		await server(withRequest());
+		const button = screen.getByRole('button', { name: '수기 출석 요청' });
+		expect(part('request').contains(button)).toBe(true);
+		expect(narrowOrder(part('request'))).toBeGreaterThan(narrowOrder(part('follow')));
+	});
+
+	it('퀴즈 카드는 열리면 오른쪽 열의 탭 위에 나타나고 닫히면 사라진다', async () => {
+		mount();
+		await server(full({ quiz: { shown: null } }));
+		expect(part('quiz')).toBeNull();
+		await server(full());
+		const right = document.querySelector('[data-student-right]') as HTMLElement;
+		expect(right.contains(part('quiz'))).toBe(true);
+		expect(part('quiz').querySelector('[data-quiz-card]')).toBeTruthy();
+		expect(part('quiz').compareDocumentPosition(part('tabs')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(part('info').compareDocumentPosition(part('quiz')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await server(full({ quiz: { shown: null } }));
+		expect(part('quiz')).toBeNull();
+	});
+
+	it('슬라이드 폭은 min(열 폭, (창 높이 − 따라가기 줄과 여백) × 16/9)이고 좁은 화면은 지금처럼 화면 폭이다', async () => {
+		mount();
+		await server(full());
+		const box = screen.getByTitle('수업 슬라이드').parentElement as HTMLElement;
+		expect(box.className).toContain('aspect-video');
+		expect(box.className).toMatch(/lg:w-\[min\(100%,calc\(\(100dvh-[^)]+\)\*16\/9\)\)\]/);
+		expect(box.className).toContain('-mx-6');
+		expect(box.className).toContain('lg:mx-0');
+	});
+
+	it('오른쪽 열의 채팅은 넓은 화면에서만 채우기 모드를 쓴다', async () => {
+		mount();
+		await server(full());
+		const list = () => screen.getByRole('log', { name: '채팅' });
+		expect(list().className).toContain('max-h-[60svh]');
+		await resize(true);
+		expect(list().className).toContain('flex-1');
+		expect(list().className).not.toContain('max-h-[60svh]');
+		await resize(false);
+		expect(list().className).toContain('max-h-[60svh]');
+	});
+
+	it('수업 화면인지 페이지에 알린다(onWide): 수업 화면에서만 true', async () => {
+		const onWide = vi.fn();
+		render(StudentClass, { classroomId: 7, title: '웹 프로그래밍 · 월수반', nickname: '느긋한 고래', onWide });
+		await server(snapshot({ state: null, liveSessionId: null }));
+		expect(onWide).not.toHaveBeenLastCalledWith(true);
+		await server(snapshot());
+		expect(onWide).toHaveBeenLastCalledWith(true);
+		await server(full({ attendance: { window: OPEN, status: 'absent', request: 'none' } })); // 출석코드 단계
+		expect(onWide).toHaveBeenLastCalledWith(false);
+		await server(snapshot());
+		expect(onWide).toHaveBeenLastCalledWith(true);
+		cleanup();
+		expect(onWide).toHaveBeenLastCalledWith(false);
+	});
+
+	it('창 크기를 바꿔도 같은 요소가 남아 슬라이드, 쓰던 채팅 글, 선택한 탭이 그대로다 (AC19)', async () => {
+		mount();
+		await server(full());
+		const frame = screen.getByTitle('수업 슬라이드');
+		const tablist = screen.getByRole('tablist');
+		const input = document.querySelector('textarea, input[type="text"]') as HTMLTextAreaElement;
+		await fireEvent.input(input, { target: { value: '쓰던 질문' } });
+		const materials = screen.getByRole('tab', { name: /^자료/ });
+		await fireEvent.mouseDown(materials);
+		await fireEvent.click(materials);
+		await resize(true);
+		await resize(false);
+		await resize(true);
+		expect(screen.getByTitle('수업 슬라이드')).toBe(frame);
+		expect(screen.getByRole('tablist')).toBe(tablist);
+		expect(screen.getByRole('tab', { name: /^자료/ }).getAttribute('aria-selected')).toBe('true');
+		await fireEvent.click(screen.getByRole('tab', { name: /^채팅/ }));
+		expect((document.querySelector('textarea, input[type="text"]') as HTMLTextAreaElement).value).toBe('쓰던 질문');
+		expect(decks.all).toHaveLength(1);
 	});
 });

@@ -45,13 +45,16 @@
 		classroomId,
 		title,
 		nickname,
-		onGone = () => {}
+		onGone = () => {},
+		onWide = () => {}
 	}: {
 		classroomId: number;
 		title: string;
 		nickname: string;
 		/** 입장이 끝났다(명단에서 빠짐, 로그인 끊김, AC44). 서버가 알려 준 이유. 이유 없이 닫혔으면 null. */
 		onGone?: (message: string | null) => void;
+		/** 수업 화면(슬라이드가 있는 화면)인지 알린다. 페이지가 이때만 넓은 화면에서 폭 제한을 푼다(010 AC15). 배치는 CSS가 정한다. */
+		onWide?: (inClass: boolean) => void;
 	} = $props();
 
 	let snapshot = $state<ClassSnapshot | null>(null);
@@ -662,6 +665,26 @@
 			});
 	}
 
+	// 넓은 화면(lg, 1024px 이상, app.css가 Tailwind 기본값을 그대로 쓴다)인지. 배치는 CSS가 정하고, 이 값은 채팅 목록이
+	// 높이를 채울지(fill)만 정한다. 같은 요소의 클래스만 바뀌므로 창 크기를 바꿔도 입력 글이 유지된다(AC19)
+	let wide = $state(false);
+	onMount(() => {
+		if (typeof matchMedia !== 'function') return;
+		const query = matchMedia('(min-width: 1024px)');
+		const update = () => (wide = query.matches);
+		update();
+		query.addEventListener('change', update);
+		return () => query.removeEventListener('change', update);
+	});
+
+	// 수업 화면인지(대기·출석코드 단계·다시 보기가 아닌지) 페이지에 알린다
+	const inClass = $derived(!!liveState && !showStep);
+	$effect(() => {
+		const value = inClass;
+		untrack(() => onWide(value));
+		return () => untrack(() => onWide(false));
+	});
+
 	onMount(() => {
 		const live = connectClass(classroomId, { role: 'student', onEvent: onClassEvent });
 		classLive = live;
@@ -709,16 +732,30 @@
 		/>
 	{/key}
 {:else if liveState}
-	<div class="flex flex-col gap-4" bind:this={liveBox} onfocusin={() => (focusInLive = true)} onfocusout={leftLive}>
-		<!-- 슬라이드(화면 폭, 16:9). 왼쪽 위에 아무것도 얹지 않는다 -->
+	<!-- 같은 마크업을 CSS로만 배치한다(010 AC15~AC20, plan "학생 넓은 화면"). 1024px(lg) 이상이면 두 열:
+	     왼쪽 묶음(슬라이드, 따라가기 줄)과 오른쪽 묶음(수업 정보, 수기 출석 요청, 퀴즈 카드, 탭). 좁은 화면에서는 묶음이 풀려
+	     (contents) 한 줄로 쌓이고, 조각마다 max-lg:order로 순서를 둔다: 슬라이드, 수업 정보, 따라가기 줄, 요청, 퀴즈, 탭.
+	     수업 정보는 초점이 닿는 곳이 아니라서 DOM 순서와 달라도 초점 순서는 보이는 순서와 같다(AC20).
+	     두 배치를 따로 그리지 않아 창 크기를 바꿔도 슬라이드 iframe과 채팅 입력이 그대로다(AC19) -->
+	<div
+		class="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-6"
+		bind:this={liveBox}
+		onfocusin={() => (focusInLive = true)}
+		onfocusout={leftLive}
+	>
+		<div data-student-left class="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-3">
+		<!-- 슬라이드(화면 폭, 16:9). 왼쪽 위에 아무것도 얹지 않는다. 넓은 화면에서는 열 폭과 창 높이(따라가기 줄과 여백 제외) 중 작은 쪽 -->
 		{#if !deck}
-			<p class="rounded-md bg-foreground p-4 text-background">이번 수업은 슬라이드 없이 진행합니다. 자료를 확인하세요.</p>
+			<p data-student-part="slide" class="rounded-md bg-foreground p-4 text-background max-lg:order-1">이번 수업은 슬라이드 없이 진행합니다. 자료를 확인하세요.</p>
 		{:else if !deck.available}
-			<p class="rounded-md bg-foreground p-4 text-background">슬라이드를 열 수 없습니다. 자료는 계속 볼 수 있습니다.</p>
+			<p data-student-part="slide" class="rounded-md bg-foreground p-4 text-background max-lg:order-1">슬라이드를 열 수 없습니다. 자료는 계속 볼 수 있습니다.</p>
 		{:else}
 			{#key deck.id}
-				<!-- 화면 폭 전체(AC24): 입장 화면의 옆 여백을 넘어선다 -->
-				<div class="relative -mx-6 aspect-video overflow-hidden bg-foreground">
+				<!-- 화면 폭 전체(AC24): 좁은 화면에서는 입장 화면의 옆 여백을 넘어선다 -->
+				<div
+					data-student-part="slide"
+					class="relative -mx-6 aspect-video overflow-hidden bg-foreground max-lg:order-1 lg:mx-0 lg:w-[min(100%,calc((100dvh-8rem)*16/9))]"
+				>
 					<iframe bind:this={frame} use:frameFocus title="수업 슬라이드" src="/decks/{deck.id}/" class="peer h-full w-full border-0"></iframe>
 					<!-- 키보드로 슬라이드에 들어가면 보이는 링(primary 2px + 간격 2px, C14). iframe은 :focus가 걸리지 않아 표시로 그린다 -->
 					<div data-frame-ring aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 hidden rounded-[inherit] peer-data-[focused]:block" style="box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 4px var(--background)"></div>
@@ -733,34 +770,8 @@
 			{/key}
 		{/if}
 
-		<!-- 수업 정보 줄 -->
-		<div class="flex flex-col gap-0.5">
-			<h1 bind:this={heading} tabindex="-1" class="text-lg leading-tight font-bold break-all outline-none">{title}</h1>
-			<p class="flex flex-wrap items-center gap-2 text-sm">
-				{liveState.session.title}
-				{#if attended}
-					<span data-attendance-badge class="badge badge-success"><Icon name="check" />출석 완료</span>
-				{/if}
-			</p>
-			<p class="flex items-center gap-1 text-sm">
-				<Icon name="user" class="size-4" /><span class="text-muted-foreground">내 닉네임</span>
-				<span class="font-medium">{nickname}</span>
-			</p>
-		</div>
-		{#if canRequest}
-			<!-- 코드를 넣지 못했을 때(마감 뒤 포함, AC14) 수기 출석을 요청한다(AC17) -->
-			<button
-				type="button"
-				class="btn btn-outline self-start"
-				bind:this={requestButton}
-				onclick={(e) => openRequest(e.currentTarget)}
-			>
-				수기 출석 요청
-			</button>
-		{/if}
-
 		<!-- 따라가기 줄(AC24, AC26~AC28). 상태 글은 바뀔 때 화면 낭독기에도 읽힌다 -->
-		<div class="flex flex-col gap-2">
+		<div data-student-part="follow" class="flex flex-col gap-2 max-lg:order-3">
 			<p role="status" class="flex items-center gap-2 text-sm font-medium">
 				<Icon name="presentation" class="size-4" />
 				{#if mode === 'browse'}
@@ -800,10 +811,38 @@
 				</div>
 			{/if}
 		</div>
+		</div>
+		<div data-student-right class="contents lg:flex lg:h-[max(32rem,calc(100dvh-2rem))] lg:min-h-0 lg:min-w-0 lg:flex-col lg:gap-4">
+		<!-- 수업 정보 줄 -->
+		<div data-student-part="info" class="flex flex-col gap-0.5 max-lg:order-2">
+			<h1 bind:this={heading} tabindex="-1" class="text-lg leading-tight font-bold break-all outline-none">{title}</h1>
+			<p class="flex flex-wrap items-center gap-2 text-sm">
+				{liveState.session.title}
+				{#if attended}
+					<span data-attendance-badge class="badge badge-success"><Icon name="check" />출석 완료</span>
+				{/if}
+			</p>
+			<p class="flex items-center gap-1 text-sm">
+				<Icon name="user" class="size-4" /><span class="text-muted-foreground">내 닉네임</span>
+				<span class="font-medium">{nickname}</span>
+			</p>
+		</div>
+		{#if canRequest}
+			<!-- 코드를 넣지 못했을 때(마감 뒤 포함, AC14) 수기 출석을 요청한다(AC17) -->
+			<button
+				type="button"
+				data-student-part="request"
+				class="btn btn-outline self-start max-lg:order-4"
+				bind:this={requestButton}
+				onclick={(e) => openRequest(e.currentTarget)}
+			>
+				수기 출석 요청
+			</button>
+		{/if}
 
 		<!-- 퀴즈 카드(005 AC16): 밑줄 탭 위. 퀴즈마다 새로 그린다 -->
 		{#if shownQuiz}
-			<div class="contents" bind:this={quizBox}>
+			<div data-student-part="quiz" bind:this={quizBox} class="max-lg:order-5">
 				{#key shownQuiz.id}
 					<StudentQuiz
 						{classroomId}
@@ -821,7 +860,7 @@
 		<!-- 밑줄 탭 채팅 / 자료(004 AC1, 처음은 채팅). 두 패널 모두 그려 둔다(bits-ui는 닫힌 패널을 hidden으로 둔다):
 		     닫힌 자료 탭도 새 자료를 세고 알린다(002 AC33). 회차가 바뀌면 새로 시작한다(새 회차의 항목을 '새 자료'로 세지 않게) -->
 		{#key liveState.session.id}
-			<Tabs.Root bind:value={tab} class="gap-3">
+			<Tabs.Root bind:value={tab} data-student-part="tabs" class="gap-3 max-lg:order-6 lg:min-h-64 lg:flex-1">
 				<Tabs.List class="w-full">
 					<Tabs.Trigger value="chat" class="flex-1"><Icon name="chat-bubble" class="size-4" />채팅</Tabs.Trigger>
 					<Tabs.Trigger value="materials" class="flex-1">
@@ -830,7 +869,7 @@
 					</Tabs.Trigger>
 				</Tabs.List>
 				<!-- 채팅 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(같은 곳에 두 번 멈추지 않게, 리뷰) -->
-				<Tabs.Content value="chat" tabindex={-1}>
+				<Tabs.Content value="chat" tabindex={-1} class="lg:min-h-0 lg:flex-1">
 					{@const chatSession = liveState.session.id}
 					<StudentChat
 						chat={liveState.chat ?? NO_CHAT}
@@ -843,13 +882,15 @@
 						onRefused={() => classLive?.reload()}
 						onLoadOlder={(beforeMerge) => classLive?.loadOlder(beforeMerge) ?? Promise.resolve('none')}
 						clockSync={chatClock}
+						fill={wide}
 					/>
 				</Tabs.Content>
-				<Tabs.Content value="materials">
+				<Tabs.Content value="materials" class="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
 					<MaterialsPanel items={liveState.items} shown={tab === 'materials'} bind:unread={unreadMaterials} />
 				</Tabs.Content>
 			</Tabs.Root>
 		{/key}
+		</div>
 	</div>
 {:else if replay}
 	{#key replay.id}

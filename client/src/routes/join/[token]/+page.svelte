@@ -22,6 +22,7 @@
 	// 처음 단계는 이 기기의 상태로 정한다. 함수로 읽는 것은 처음 값만 쓰겠다는 뜻이다(이후 단계는 화면이 바꾼다)
 	const startingMe = () => (data.invite.open ? data.invite.me : { state: 'login' as const });
 	let step = $state<Step>(startingMe().state === 'login' ? 'email' : (startingMe().state as Step));
+	let inClass = $state(false); // 수업 화면이 보이는 중(StudentClass가 알린다)
 	let closedLater = $state<string | null>(null); // 화면을 연 뒤에 링크가 폐기됐거나 강좌가 보관됐다
 	let email = $state('');
 	let sentTo = $state(''); // 서버에 보낸(정리한) 이메일
@@ -162,7 +163,12 @@
 {/snippet}
 
 <!-- 학생 화면: 휴대폰 한 손 사용을 기준으로 한 열. 390px 폭에서 가로 스크롤이 없어야 한다(AC51) -->
-<main class="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-6 px-6 pt-10 pb-8">
+<!-- 수업 화면 중에는 넓은 화면(lg)에서 폭 제한을 풀어 슬라이드가 폭 대부분을 쓴다(010 AC15). 입장 단계와 대기는 가운데 카드 -->
+<main
+	class="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-6 px-6 pt-10 pb-8 {inClass
+		? 'lg:max-w-none lg:pt-4 lg:pb-4'
+		: ''}"
+>
 	{#if closedMessage}
 		<h1 tabindex="-1" class="text-2xl leading-tight font-bold outline-none">입장할 수 없습니다</h1>
 		<div class="alert alert-destructive">
@@ -266,7 +272,7 @@
 		/>
 	{:else if step === 'entered' && classroomId !== null}
 		<!-- 입장 완료(001 AC28) 뒤는 수업 화면이다: 수업이 없으면 대기, 있으면 슬라이드와 자료(002) -->
-		<StudentClass {classroomId} title={title ?? ''} {nickname} {onGone} />
+		<StudentClass {classroomId} title={title ?? ''} {nickname} {onGone} onWide={(v) => (inClass = v)} />
 	{:else if step === 'result' && result}
 		<h1 tabindex="-1" class="text-2xl leading-tight font-bold outline-none">입장 요청</h1>
 		{@render noticeBox(result)}
