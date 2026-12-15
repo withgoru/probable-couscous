@@ -30,6 +30,18 @@ describe('회차 줄 (AC18~AC21)', () => {
 		expect(within(li).getByText('공개 안 함')).toBeTruthy();
 		expect(li.querySelectorAll('[aria-hidden="true"] svg').length).toBeGreaterThanOrEqual(2); // 수업 상태·공개 상태 아이콘
 	});
+	it('수업 상태 세 가지가 글과 서로 다른 아이콘으로 구분된다 (AC3)', () => {
+		const icons: string[] = [];
+		for (const [status, text] of [['scheduled', '수업 전'], ['live', '수업 중'], ['ended', '수업 종료']] as const) {
+			const view = row(session({ status }));
+			const badge = within(screen.getByRole('listitem')).getByText(text).closest('.badge') as HTMLElement;
+			const svg = badge.querySelector('[aria-hidden="true"] svg');
+			expect(svg, `${text} 아이콘`).toBeTruthy();
+			icons.push((svg as SVGElement).outerHTML);
+			view.unmount();
+		}
+		expect(new Set(icons).size, '상태마다 아이콘이 다르다(색만으로 구분하지 않는다)').toBe(3);
+	});
 	it('이름을 누르면 회차 화면으로 가는 링크이고 수업 시작 버튼은 없다', () => {
 		row();
 		expect(screen.getByRole('link', { name: /1주차/ }).getAttribute('href')).toBe('/courses/3/sessions/5');

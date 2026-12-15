@@ -160,6 +160,15 @@ describe('지우기 (AC7)', () => {
 	});
 });
 
+describe('수업 전·수업 종료 회차 (AC7)', () => {
+	it.each(['scheduled', 'ended'] as const)('%s 회차는 바꾸기와 지우기가 켜져 있고 막는 안내가 없다', (status) => {
+		setup(session(status));
+		expect(input().disabled).toBe(false);
+		expect((screen.getByRole('button', { name: '슬라이드 지우기' }) as HTMLButtonElement).disabled).toBe(false);
+		expect(screen.queryByText('수업 중에는 슬라이드를 바꿀 수 없습니다.')).toBeNull();
+	});
+});
+
 describe('진행 중인 회차 (AC7)', () => {
 	it('바꾸기와 지우기가 흐려지고 이유가 보인다', () => {
 		setup(session('live'));
