@@ -1,7 +1,7 @@
 ---
 spec: 009-information-architecture
-status: approved        # draft | approved | stale
-updated: 2026-12-13
+status: stale        # draft | approved | stale
+updated: 2026-12-15
 ---
 
 # 계획: 화면 구조와 이동 (계정 · 강좌 · 회차)
