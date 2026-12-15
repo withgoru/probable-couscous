@@ -3,7 +3,7 @@ import { expect, test, type Browser } from '@playwright/test';
 import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
 import { classroomWith, lastCode, openCourse, requestCode, skipAttendance, student, typeCode } from './helpers';
 
-// 004 T024: 실제 서버로 관리 페이지의 작성자 확인 카드를 연다(노트북 1280×800, 좁은 화면 390px).
+// 004 T024: 실제 서버로 회차 화면의 작성자 확인 카드를 연다(노트북 1280×800, 좁은 화면 390px).
 // 끝난 회차의 학생 글(숨긴 글 포함)에서 하나와 사유를 골라 확인 창을 거치면 학번·이름이 보인다(AC23~AC27)
 const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T024/', import.meta.url));
 const SHOTS_T025 = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T025/', import.meta.url));
@@ -78,7 +78,7 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	await expect(button).toBeDisabled();
 	await card.getByRole('combobox', { name: /사유/ }).selectOption({ label: '심한 괴롭힘·혐오 표현' });
 	await expect(button).toBeEnabled();
-	await expectNoAxeViolations(page, '관리 페이지(작성자 확인, 고름)');
+	await expectNoAxeViolations(page, '회차 화면(작성자 확인, 고름)');
 
 	await button.click();
 	const dialog = page.getByRole('alertdialog');
@@ -94,7 +94,7 @@ test('끝난 회차의 숨긴 학생 글을 골라 사유와 확인 창을 거�
 	await expect(result).toContainText('한지민');
 	await expect(button).toBeFocused();
 	expect(await card.innerText()).not.toContain(han.email); // 명단 카드에는 원래 이메일이 있다. 작성자 확인 결과에는 없다
-	await expectNoAxeViolations(page, '관리 페이지(작성자 확인 결과)');
+	await expectNoAxeViolations(page, '회차 화면(작성자 확인 결과)');
 	await card.scrollIntoViewIfNeeded();
 	await page.screenshot({ path: `${SHOTS}admin-1280x800-result.png` });
 

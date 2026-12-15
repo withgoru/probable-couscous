@@ -5,7 +5,7 @@
 	import ErrorNotice from './ErrorNotice.svelte';
 	import Icon from './Icon.svelte';
 
-	// 관리 페이지의 조회 기록(004 AC28, C6, C9). 이 강좌에서 작성자를 확인한 기록을 최근 것부터(서버 순서) 보인다.
+	// 회차 화면의 조회 기록(004 AC28, C6, C9). 이 강좌에서 작성자를 확인한 기록을 최근 것부터(서버 순서) 보인다.
 	// 한 줄: 시각, 사유, 대상 글(회차·닉네임·내용 앞부분), 조회자. 학번·이름은 서버도 주지 않고 여기서도 그리지 않는다.
 	// 고치거나 지우는 버튼은 없다(추가만 하는 기록). 작성자 확인을 시도할 때마다 부모가 version을 올리면 다시 받는다.
 	let { classroomId, version = 0 }: { classroomId: number; version?: number } = $props();

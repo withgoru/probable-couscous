@@ -9,9 +9,9 @@ import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode
 // 교수 수업 화면(1280×800), 프로젝터(1280×720), 학생 A·B(390px)를 서로 다른 컨텍스트로 연다.
 // - 학생 A의 글: 교수에게 바로("N초 뒤 공개"), B와 프로젝터에는 5초 뒤(AC2, AC5, AC13). 교수 글은 바로(AC14)
 // - 대기 중 숨긴 글: B와 프로젝터에 끝까지 없고 A에게는 숨김 안내, 복원하면 나타남(AC16, AC17, AC18)
-// - 읽기 전용(AC9), 프로젝터 표시를 출석 카드와 함께 켜고 끄기(AC20, AC22)
+// - 읽기 전용(AC9), 프로젝터 표시 켜고 끄기(사이드바가 나타나고 사라짐)(AC20, AC22)
 // - B가 끊긴 동안 공개·숨김·교수 글이 생긴 뒤 다시 붙으면 목록이 같다(plan 위험 1, 000 5번, C12)
-// - 관리 페이지에서 작성자를 확인하고 조회 기록에 한 줄(AC26, AC28)
+// - 회차 화면에서 작성자를 확인하고 조회 기록에 한 줄(AC26, AC28)
 const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.zip', import.meta.url));
 const LAPTOP = { width: 1280, height: 800 };
 const P720 = { width: 1280, height: 720 };
@@ -241,7 +241,7 @@ test('교수·프로젝터·학생 둘이 함께: 공개 대기, 교수 글, 대
 	await expect(alog).toContainText(HIDDEN_NOTICE); // 쓴 학생에게는 숨김 안내로 남는다
 	await expectNoAxeViolations(b, '학생 B(다시 연결된 뒤)');
 
-	// 7) 관리 페이지에서 작성자를 확인하고 조회 기록에 한 줄이 생긴다(AC26, AC28)
+	// 7) 회차 화면에서 작성자를 확인하고 조회 기록에 한 줄이 생긴다(AC26, AC28)
 	const aBefore = await alog.innerText();
 	const aNotices = () => a.locator('[role="alert"], [role="status"], [aria-live]').allInnerTexts();
 	const aNoticesBefore = await aNotices();
