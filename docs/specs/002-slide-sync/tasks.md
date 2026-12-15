@@ -305,7 +305,7 @@ updated: 2026-12-14
 
 ### 2026-12-14 화면 구조 변경 대조
 
-- [ ] **T039. 새 화면 위치·배치의 AC 대조와 시험 보강**
+- [x] **T039. 새 화면 위치·배치의 AC 대조와 시험 보강**
   - 대응 AC: AC1, AC2, AC3, AC4, AC7, AC9, AC18, AC19, AC21, AC24, AC37, AC40
   - 의존: T015, T016, T021, T022, T023 (화면은 009 T010~T013, T020과 010 T001~T010으로 이미 구현됨)
   - 먼저 쓸 테스트: 위 AC마다 새 위치(회차 탭, 회차 화면, 수업 종료 뒤 이동)의 시험(`SessionRow`, `NewSessionForm`, `ClassStart`, `DeckSection`, `SessionActions` 단위 시험과 `new-session`, `class-flow` E2E)이 덮는지 대조표를 만든다. 덮지 못한 AC는 실패하는 시험을 먼저 추가한다(예: 수업 중에는 슬라이드 바꾸기·지우기가 흐려지고 안내가 보임, 수업 종료 뒤 회차 화면으로 이동). AC19·AC21·AC24는 010의 시험(`projector-sidebar`, `projector-a11y`, `student-responsive` E2E와 `ProjectorCodeBanner`, `StudentClass` 단위 시험)이 덮는지 같은 표에 올린다. 010이 소유한 동작(배너·사이드바·두 열)은 002에서 다시 시험하지 않고 대응만 적는다
