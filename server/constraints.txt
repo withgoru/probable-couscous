@@ -57,7 +57,7 @@ pyjwt==2.15.1
     # via classroom-server (pyproject.toml)
 pytest==9.2.0
     # via classroom-server (pyproject.toml)
-ruff==0.17.6
+ruff==0.17.7
     # via classroom-server (pyproject.toml)
 starlette==1.10.0
     # via fastapi
