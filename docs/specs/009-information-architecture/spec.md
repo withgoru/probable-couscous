@@ -2,7 +2,7 @@
 id: 009-information-architecture
 title: 화면 구조와 이동 (계정 · 강좌 · 회차)
 milestone: M2
-status: draft           # draft | approved | stale
+status: approved           # draft | approved | stale
 depends_on: [001-classroom-entry, 002-slide-sync]
 screens: [강좌 목록(Courses), 마이페이지(MyPage), 교수 관리 페이지(Admin), 교수 수업 화면(Main)]
 updated: 2026-12-15
