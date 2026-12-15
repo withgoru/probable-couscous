@@ -5,7 +5,7 @@ import { expectNoAxeViolations, noTransitions } from './a11y-helpers';
 import { classroomWith, lastCode, requestCode, skipAttendance, student, typeCode } from './helpers';
 
 // 004 T022: 실제 서버로 프로젝터의 채팅을 연다(T013의 해상도 1280×720, 1920×1080).
-// 교수가 "프로젝터에 채팅 표시"를 켜면 1초 안에 오른쪽 사이드바에 채팅이 나타나고(출석 중이면 카드 아래), 끄면 사라진다(AC20, AC22).
+// 교수가 "프로젝터에 채팅 표시"를 켜면 1초 안에 오른쪽 사이드바에 채팅이 나타나고(출석코드는 사이드바가 아니라 슬라이드 위 배너), 끄면 사라진다(AC20, AC22).
 // 공개된 글만 보이고 최근 글이 아래, 넘치는 옛 글은 위로 밀린다(AC21). 여러 화면이 함께 도는 흐름 전체는 T026에서 본다
 const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.zip', import.meta.url));
 const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T022/', import.meta.url));
@@ -50,7 +50,7 @@ async function liveRoom(title: string, students: ReturnType<typeof student>[] = 
 	return { ...room, sessionId: session.id as number, chatUrl, say };
 }
 
-test('교수가 켜면 프로젝터 사이드바에 채팅이 나타나고(출석 중이면 카드 아래), 끄면 사라져 슬라이드가 화면 가득이 된다 (004 AC20, AC22)', async ({ browser }) => {
+test('교수가 켜면 프로젝터 사이드바에 채팅이 나타나고(출석코드는 배너), 끄면 사라져 슬라이드가 화면 가득이 된다 (004 AC20, AC22)', async ({ browser }) => {
 	test.setTimeout(90_000);
 	const room = await liveRoom('프로젝터 채팅');
 	await room.say('오늘은 HTTP 메서드를 봅니다.');
@@ -79,7 +79,7 @@ test('교수가 켜면 프로젝터 사이드바에 채팅이 나타나고(출�
 	await expect.poll(async () => (await stage.boundingBox())!.x + (await stage.boundingBox())!.width).toBeLessThanOrEqual((await chat.boundingBox())!.x);
 	await expect(projector.getByRole('switch')).toHaveCount(0); // 프로젝터에는 켜고 끄는 조작이 없다(AC22)
 	await projector.screenshot({ path: `${SHOTS}projector-1280x720-card.png` });
-	await expectNoAxeViolations(projector, '프로젝터(출석 카드와 채팅)');
+	await expectNoAxeViolations(projector, '프로젝터(출석 배너와 채팅 사이드바)');
 
 	// 출석을 닫으면 채팅이 사이드바 전체를 채운다
 	await skipAttendance(room.api, room.id, room.sessionId);

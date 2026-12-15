@@ -3,7 +3,7 @@
 	import { ApiError, saveChatStartMode } from '#lib/api.js';
 	import Icon from './Icon.svelte';
 
-	// 관리 페이지의 채팅 시작 모드(004 AC11, T023). 자유·읽기 전용 중에서 고르면 바로 저장한다. 처음 값은 자유다.
+	// 강좌 설정 탭의 채팅 시작 모드(004 AC11, T023). 자유·읽기 전용 중에서 고르면 바로 저장한다. 처음 값은 자유다.
 	// 다음에 시작하는 수업부터 쓰인다(진행 중인 수업은 교수 화면의 스위치로 바꾼다). 보관된 강좌도 바꿀 수 있다(새 학기 복제에 쓰인다).
 	// 동작은 바로 앞의 출석 받는 시간(AttendanceSettings)과 같다: 저장하지 못하면 원래 값으로 돌아가고 이유를 보인다(C12).
 	type Props = {
@@ -28,7 +28,7 @@
 	let notice = $state<{ ok: boolean; text: string } | null>(null);
 
 	// 강좌 정보가 다시 오면(다른 탭에서 바꿈 등) 그 값을 따른다. 강좌 정보의 값이 실제로 바뀌었고 저장 중이 아닐 때만이다.
-	// 관리 페이지는 명단·회차가 바뀔 때도 강좌를 다시 받으므로, 같은 값이 다시 오거나 낡은 값이 방금 저장한 값을 덮지 않게 한다
+	// 설정 탭은 명단·회차가 바뀔 때도 강좌를 다시 받으므로, 같은 값이 다시 오거나 낡은 값이 방금 저장한 값을 덮지 않게 한다
 	let lastProp = untrack(() => readOnly ?? false);
 	$effect(() => {
 		const value = readOnly ?? false;

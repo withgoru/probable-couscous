@@ -441,7 +441,7 @@ updated: 2026-12-14
 
 ### 스펙 정렬 (2026-12-14)
 
-- [ ] **T035. 010·009 정렬 확인**
+- [x] **T035. 010·009 정렬 확인**
   - 대응 AC: AC11, AC20, AC22, AC23, AC24 (문구만 바뀐 AC의 재확인, 새 구현 없음)
   - 의존: 없음 (구현은 010 T003~T005·T008·T010, 009 T015~T017로 이미 main에 있음)
   - 먼저 쓸 테스트: 새 테스트 없음. 기존 `projector-chat.spec.ts`(AC20·AC22, 출석코드 배너·사이드바), `identity-lookup.spec.ts`(AC23·AC24, 회차 화면), `ChatStartModeSettings.test.ts`(AC11, 설정 탭), `ProfessorChat.test.ts`가 새 문구와 같은 동작을 검사하는지 읽고 확인한다. 어긋난 것이 있으면 그 테스트를 먼저 고친다.

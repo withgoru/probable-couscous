@@ -782,7 +782,7 @@ test.describe('004 채팅 (AC33)', () => {
 
 	const confirmButton0 = (lookup: Locator) => lookup.getByRole('button', { name: '작성자 확인 (기록됩니다)' });
 
-	test('교수: 키보드만으로 채팅 탭 → 보내기 → 숨김·원문·복원 → 스위치 → 프로젝터 → 관리 페이지(시작 모드·작성자 확인·조회 기록)', async ({
+	test('교수: 키보드만으로 채팅 탭 → 보내기 → 숨김·원문·복원 → 스위치 → 프로젝터 → 설정 탭 시작 모드, 회차 화면 작성자 확인·조회 기록', async ({
 		browser
 	}) => {
 		test.setTimeout(150_000);
@@ -926,10 +926,10 @@ test.describe('004 채팅 (AC33)', () => {
 		const history = prof.getByRole('region', { name: '조회 기록' });
 		await expect(history.getByRole('listitem')).toHaveCount(1);
 		await tabTo(prof, history.getByRole('button', { name: '다시 불러오기' }), issues);
-		await expectNoAxeViolations(prof, '작성자를 확인한 뒤의 관리 페이지');
+		await expectNoAxeViolations(prof, '작성자를 확인한 뒤의 회차 화면');
 		await tabAround(prof, issues, 120);
 
-		// 390px: 관리 페이지의 채팅 카드들이 가로로 넘치지 않는다
+		// 390px: 회차 화면의 채팅 카드들이 가로로 넘치지 않는다
 		await prof.setViewportSize(PHONE);
 		await expectNoHorizontalScroll(prof, '회차 화면(390px)');
 		// 카드 안의 스크롤 상자(글 목록 등)도 가로로 넘치지 않는다. 문서 너비 검사로는 잘린 부분이 잡히지 않는다(변형 검사)
