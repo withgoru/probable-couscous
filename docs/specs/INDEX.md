@@ -7,7 +7,7 @@
 | 000-prototype-validation | 프로토타입 검증 (스펙 아님, 결과 메모) | M1 전 | - | - | - | 완료 |
 | 001-classroom-entry | 로그인, 강좌, 학생 입장 | M1 | approved | approved | approved | 진행 중 |
 | 002-slide-sync | 슬라이드 동기화와 교수 메시지·자료 푸시 | M1 | approved | approved | stale | 진행 중 |
-| 003-attendance | 출석 (코드, 수기 보정) | M1 | approved | approved | stale | 완료 |
+| 003-attendance | 출석 (코드, 수기 보정) | M1 | approved | approved | draft | 완료 |
 | 004-chat-identity | 채팅 최소형 + 작성자 확인 최소형 | M1 | approved | approved | stale | 완료 |
 | 005-quiz-min | 퀴즈 최소형 | M2 | approved | approved | stale | 완료 |
 | 006-publish | 수업 후 공개 | M3 | approved | approved | approved | 대기 |
