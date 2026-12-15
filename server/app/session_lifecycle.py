@@ -1,8 +1,9 @@
-"""수업 시작·종료·이어서 하기(002 AC9~AC11, AC37, AC38, AC40).
+"""수업 시작·종료·이어서 하기·시작 취소(002 AC9~AC11, AC37, AC38, AC40, AC55~AC57).
 
 - 시작: 예정 회차 → 진행 중, 위치 1번 슬라이드·0단계. 묶음이 없어도 시작한다("슬라이드 없이" 확인은 화면 몫).
 - 종료: 진행 중 → 종료. 위치는 그대로 남아 학생이 다시 볼 때 이어 보는 곳이 된다.
 - 이어서 하기: 종료 → 진행 중. 마지막 위치가 그대로다.
+- 시작 취소: 진행 중 → 예정. 학생·교수가 남긴 기록이 하나도 없을 때만 되고, 판단과 쓰기가 한 SQL 문장이다(아래).
 - 이미 그 상태면(두 번 누름, 다시 보낸 요청) 아무것도 바꾸지 않고 지금 상태를 돌려준다.
 - 강좌에서 진행 중인 회차는 하나다. DB 색인이 막고, 막히면 그 회차를 알려 준다(AC10).
 - 바뀔 때마다 `version`을 1 올리고, 기록(C6)과 함께 커밋한 **뒤에** 수업 방에 `session.updated`를 발행한다(C13).
@@ -14,7 +15,11 @@
 퀴즈(005): 종료는 같은 트랜잭션에서 열린 퀴즈를 `closed_by='session_end'`로 마감하고 보이는 카드를 비운다(AC11).
 발행은 그대로 `session.updated` 하나다(화면이 다시 받는 `live`에 퀴즈가 들어 있다, 005 notes/T012.md).
 
-시작·이어서 하기는 `session.present`(보관된 강좌 거절, AC11)다. 종료는 `session.manage`다. 수업 중에 강좌를
+시작 취소(2026-12-15): 출석 표시·출석 요청·보낸 항목(거둔 것 포함)·열린 적 있는 퀴즈·채팅 행(숨김 포함)이 하나라도
+있거나 이미 끝난 적이 있는 회차는 취소되지 않는다. 취소는 지우지 않는다: `session_started`는 남고 `session_start_cancelled`가
+쌓이며, 시작이 연 출석 창은 닫기만 한다(C6). `first_started_at`이 비므로 삭제 가능·진행 회차 수가 코드 변경 없이 맞는다.
+
+시작·이어서 하기·시작 취소는 `session.present`(보관된 강좌 거절, AC11)다. 종료는 `session.manage`다. 수업 중에 강좌를
 보관해도 그 수업을 끝낼 수 있어야 진행 중으로 묶여 남지 않는다(notes/T007.md).
 """
 
@@ -37,6 +42,9 @@ router = APIRouter()
 NOT_STARTED = "아직 시작하지 않은 회차입니다."
 ARCHIVED = "보관된 강좌는 수업을 시작할 수 없습니다."
 ENDED_USE_RESUME = "끝난 회차입니다. '이어서 수업하기'로 다시 시작해 주세요."
+CANCEL_NOT_LIVE = "수업 중인 회차가 아닙니다."
+CANCEL_BLOCKED = "출석, 보낸 항목, 퀴즈, 채팅이 생겨 취소할 수 없습니다. 수업을 끝내 주세요."
+CANCEL_RESUMED = "이어서 시작한 수업은 취소할 수 없습니다. 수업을 끝내 주세요."
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 PresentGuard = Annotated[Granted, Depends(guard(Action.SESSION_PRESENT, load_classroom))]
@@ -166,3 +174,64 @@ def end_session(session_id: int, granted: ManageGuard, db: Db, request: Request)
         return True
 
     return _change(request, db, granted, session_id, "session_ended", apply)
+
+
+# --- 시작 취소(AC55~AC57) ----------------------------------------------------------------------
+# 막는 기록이 없다는 조건. 취소(UPDATE)의 WHERE와 조회(SELECT)가 같은 조각을 쓴다. 인자는 (강좌, 회차)를 기록별로 반복한다
+_NO_RECORDS = """
+    NOT EXISTS (SELECT 1 FROM attendance_marks WHERE classroom_id = :c AND session_id = :s)
+    AND NOT EXISTS (SELECT 1 FROM attendance_requests WHERE classroom_id = :c AND session_id = :s)
+    AND NOT EXISTS (SELECT 1 FROM session_items WHERE classroom_id = :c AND session_id = :s)
+    AND NOT EXISTS (SELECT 1 FROM quizzes WHERE classroom_id = :c AND session_id = :s AND opened_at IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE classroom_id = :c AND session_id = :s)
+"""
+_NEVER_ENDED = (
+    " AND NOT EXISTS (SELECT 1 FROM events WHERE classroom_id = :c AND type = 'session_ended' "
+    "AND json_extract(payload, '$.session_id') = :s)"
+)
+
+
+def _cancel_reason(db: sqlite3.Connection, classroom_id: int, session_id: int, status: str) -> str | None:
+    """취소할 수 없는 이유 글. 할 수 있으면 None. 쓰기 전 조회와 쓰기 뒤 거절 문구가 같은 판단을 쓴다."""
+    if status != "live":
+        return CANCEL_NOT_LIVE
+    args = {"c": classroom_id, "s": session_id}
+    if db.execute("SELECT " + _NO_RECORDS, args).fetchone()[0] == 0:
+        return CANCEL_BLOCKED
+    if db.execute("SELECT 1 WHERE" + _NEVER_ENDED.removeprefix(" AND"), args).fetchone() is None:
+        return CANCEL_RESUMED
+    return None
+
+
+@router.get(_BASE + "/cancel-start")
+def check_cancel_start(session_id: int, granted: PresentGuard, db: Db):
+    """메뉴를 열 때 부른다. 취소할 수 있는지와 막는 이유만 돌려주고 아무것도 바꾸지 않는다."""
+    row = load_session(db, granted.resource.id, session_id)
+    reason = _cancel_reason(db, granted.resource.id, session_id, row["status"])
+    return {"cancellable": reason is None, "reason": reason}
+
+
+@router.post(_BASE + "/cancel-start")
+def cancel_start(session_id: int, granted: PresentGuard, db: Db, request: Request):
+    def apply(row, now):
+        if row["status"] == "scheduled":
+            return False  # 두 번 눌렀거나 이미 되돌려졌다
+        if row["status"] == "ended":
+            raise HTTPException(status_code=409, detail=CANCEL_NOT_LIVE)
+        # 확인과 쓰기를 한 문장으로 한다. 확인 창을 연 사이 기록이 생겨도 둘 중 하나만 이긴다(AC57)
+        db.execute(
+            "UPDATE class_sessions SET status = 'scheduled', first_started_at = NULL, started_at = NULL, "
+            "ended_at = NULL, current_slide = 1, current_click = 0, version = version + 1 "
+            "WHERE id = :s AND classroom_id = :c AND status = 'live' AND " + _NO_RECORDS + _NEVER_ENDED,
+            {"s": session_id, "c": granted.resource.id},
+        )
+        (changed,) = db.execute("SELECT changes()").fetchone()
+        if not changed:
+            raise HTTPException(
+                status_code=409, detail=_cancel_reason(db, granted.resource.id, session_id, "live") or CANCEL_BLOCKED
+            )
+        # 시작이 연 출석을 닫는다. 행은 지우지 않는다(C6). 다시 시작하면 새 창이 열린다
+        attendance_state.close_window(db, granted.resource.id, session_id, "start_cancel", granted.actor.github_id, now)
+        return True
+
+    return _change(request, db, granted, session_id, "session_start_cancelled", apply)
