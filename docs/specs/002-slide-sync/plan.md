@@ -1,7 +1,7 @@
 ---
 spec: 002-slide-sync
-status: approved       # draft | approved | stale
-updated: 2026-12-14
+status: stale          # draft | approved | stale
+updated: 2026-12-15
 ---
 
 # 계획: 슬라이드 동기화와 교수 메시지·자료 푸시
