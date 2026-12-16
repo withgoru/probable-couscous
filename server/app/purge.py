@@ -127,6 +127,9 @@ def purge_classroom_now(
 def purge_due(db: sqlite3.Connection, now: datetime, pdf_root: Path | None = None) -> list[dict]:
     """보관 6개월이 지난 강좌를 모두 정리한다. 기록한 강좌마다 {classroom_id, counts}를 돌려준다."""
     results = []
+    # 교수가 삭제한 강좌의 PDF 폴더를 못 지웠다면 여기서 다시 지운다(없으면 넘어간다)
+    for row in db.execute("SELECT id FROM classrooms WHERE deleted_at IS NOT NULL ORDER BY id").fetchall():
+        remove_pdf_files(pdf_root, row["id"])
     for classroom_id in _due_classrooms(db, now):
         counts = _purge_one(db, classroom_id, now)
         # 행을 지운 트랜잭션이 끝난 뒤에 파일을 지운다. 이미 정리된 강좌도 남은 파일이 있으면 지운다(멱등)

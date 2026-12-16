@@ -14,10 +14,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import events
+from app import events, purge
 from app.attendance_notify import publish_live_tally
 from app.authz import Action, ClassroomRef, Granted, classroom_ref, guard, guard_account
 from app.challenges import supersede_classroom
+from app.classroom_usage import PUBLISHING_SQL, STARTED_SQL
 from app.clock import Clock
 from app.db import get_db, transaction
 from app.identity import entered_roster_ids
@@ -52,12 +53,14 @@ def _clock(request: Request) -> Clock:
 
 ClockDep = Annotated[Clock, Depends(_clock)]
 
-_ITEM_SQL = """
+_ITEM_SQL = f"""
 SELECT c.id, c.name, c.section_name, c.status, c.created_at, c.attendance_minutes, c.chat_start_read_only,
        (SELECT COUNT(*) FROM roster_entries r
          WHERE r.classroom_id = c.id AND r.removed_at IS NULL) AS student_count,
        (SELECT COUNT(*) FROM class_sessions s
-         WHERE s.classroom_id = c.id AND s.first_started_at IS NOT NULL) AS session_count
+         WHERE s.classroom_id = c.id AND s.first_started_at IS NOT NULL) AS session_count,
+       {STARTED_SQL} AS started,
+       {PUBLISHING_SQL} AS publishing
   FROM classrooms c
 """
 # 삭제된 강좌(deleted_at)는 목록과 마이페이지에 나오지 않는다(AC62)
@@ -124,10 +127,27 @@ def _item(db: sqlite3.Connection, classroom_id: int) -> dict:
     return _shape(row)
 
 
+STARTED_CANNOT_DELETE = "수업을 시작한 강좌는 먼저 보관해야 삭제할 수 있습니다."
+PUBLISHING_CANNOT_DELETE = "공개가 끝난 뒤 삭제해 주세요."
+NAME_MISMATCH = "강좌 이름이 일치하지 않습니다. 삭제할 강좌의 이름을 정확히 입력해 주세요."
+
+
+def _delete_blocked(status: str, started: bool, publishing: bool) -> str | None:
+    """삭제할 수 없는 이유(없으면 None). 수업을 시작한 진행 중 강좌는 보관 뒤에(AC60), 공개 중인 강좌는 끝난 뒤에(AC64)."""
+    if status == "active" and started:
+        return STARTED_CANNOT_DELETE
+    if publishing:
+        return PUBLISHING_CANNOT_DELETE
+    return None
+
+
 def _shape(row: sqlite3.Row) -> dict:
-    """강좌 한 줄의 응답. 채팅 시작 모드는 참·거짓으로 보낸다(DB는 0·1)."""
+    """강좌 한 줄의 응답. 채팅 시작 모드는 참·거짓으로 보낸다(DB는 0·1). 삭제할 수 없는 이유를 함께 보낸다(화면이 버튼 옆에 보인다)."""
     item = dict(row)
     item["chat_start_read_only"] = bool(item["chat_start_read_only"])
+    item["delete_blocked_reason"] = _delete_blocked(
+        item["status"], bool(item.pop("started")), bool(item.pop("publishing"))
+    )
     return item
 
 
@@ -258,6 +278,46 @@ def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
     if not changed:
         raise HTTPException(status_code=409, detail=ALREADY_ARCHIVED)
     return _item(db, classroom_id)
+
+
+class DeleteClassroom(BaseModel):
+    name: object = None  # 화면이 강좌 이름을 직접 입력받아 보낸다. 서버도 같은지 본다(AC61)
+
+
+@router.post("/api/classrooms/{classroom_id}/delete")
+def delete_classroom(body: DeleteClassroom, granted: ManageGuard, db: Db, clock: ClockDep, request: Request):
+    """강좌 삭제(AC59~AC65). 6개월 정리와 같은 범위를 바로 지우고, 슬라이드 묶음을 지우고, 강좌를 숨기고, 기록한다.
+
+    행을 지우는 일과 `deleted_at`, `classroom_deleted` 기록은 한 쓰기 트랜잭션이라 중간에 실패하면 모두 그대로다(C13).
+    파일(PDF 폴더, 슬라이드 묶음)은 그 뒤에 지운다. 못 지워도 삭제는 끝나고 하루 정리 작업이 PDF 폴더를 다시 지운다.
+    강좌 행과 이벤트, 회차와 보낸 항목은 남는다(C6, 이벤트가 강좌를 가리키고 지울 수 없다). 저장소에는 아무 요청도 보내지 않는다.
+    """
+    classroom_id = granted.resource.id
+    typed = body.name.strip() if isinstance(body.name, str) else ""
+    now = clock.now()
+    with transaction(db):
+        row = db.execute("SELECT name, deleted_at FROM classrooms WHERE id = ?", (classroom_id,)).fetchone()
+        if row["deleted_at"] is not None:
+            raise HTTPException(status_code=404, detail="삭제된 강좌입니다.")
+        if typed != row["name"]:
+            raise _invalid(NAME_MISMATCH)
+        item = db.execute(_ITEM_SQL + " WHERE c.id = ?", (classroom_id,)).fetchone()
+        reason = _delete_blocked(item["status"], bool(item["started"]), bool(item["publishing"]))
+        if reason is not None:
+            raise HTTPException(status_code=409, detail=reason)
+        deck_ids = [r["id"] for r in db.execute("SELECT id FROM decks WHERE classroom_id = ?", (classroom_id,))]
+        purge.purge_classroom_unlocked(db, classroom_id, now)  # 정리 코드는 purge.py 하나뿐이다
+        db.execute("DELETE FROM decks WHERE classroom_id = ?", (classroom_id,))
+        db.execute(
+            "UPDATE classrooms SET deleted_at = ?, status = 'archived', archived_at = COALESCE(archived_at, ?) "
+            "WHERE id = ?",
+            (now.isoformat(), now.isoformat(), classroom_id),
+        )
+        events.record_event(db, classroom_id, "classroom_deleted", "professor", granted.actor.github_id, None, {}, now)
+    purge.remove_pdf_files(request.app.state.settings.pdf_root, classroom_id)
+    for deck_id in deck_ids:
+        request.app.state.deck_store.remove(classroom_id, deck_id)
+    return {"id": classroom_id, "deleted": True}
 
 
 @router.get("/api/classrooms")
