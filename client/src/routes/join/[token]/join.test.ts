@@ -41,6 +41,7 @@ const REJECTED = '입장 요청이 받아들여지지 않았습니다. 교수님
 const ON_ROSTER = '이미 수강생 명단에 있는 이메일입니다. 이메일을 다시 입력해 인증 코드를 받아 주세요.';
 const REVOKED = '이 링크는 더 이상 사용할 수 없습니다. 교수님께 새 링크를 받으세요.';
 const ARCHIVED = '이 강좌는 보관되었습니다. 교수님께 문의해 주세요.';
+const DELETED = '이 링크는 더 이상 사용할 수 없습니다. 교수님께 문의해 주세요.';
 
 type JoinState =
 	| { state: 'login' }
@@ -393,8 +394,8 @@ describe('이미 요청했거나 거절된 이메일 (AC42, AC43)', () => {
 
 // --- 링크가 닫혔을 때 (AC10, AC22) -----------------------------------------------------------------------------------
 
-describe('폐기된 링크와 보관된 강좌 (AC10, AC22)', () => {
-	it.each([REVOKED, ARCHIVED])('열자마자 "%s"가 보이고 이메일 칸은 없다', (message) => {
+describe('폐기된 링크, 보관된 강좌, 삭제된 강좌 (AC10, AC22, AC63)', () => {
+	it.each([REVOKED, ARCHIVED, DELETED])('열자마자 "%s"가 보이고 이메일 칸은 없다', (message) => {
 		render(JoinPage, { params: { token: 'tok' }, data: closed(message) });
 		expect(screen.getByRole('heading', { level: 1, name: '입장할 수 없습니다' })).toBeTruthy();
 		expect(screen.getByText(message)).toBeTruthy();
@@ -403,7 +404,8 @@ describe('폐기된 링크와 보관된 강좌 (AC10, AC22)', () => {
 
 	it.each([
 		[404, REVOKED],
-		[403, ARCHIVED]
+		[403, ARCHIVED],
+		[404, DELETED]
 	])('이메일을 보내는 사이 닫혔으면(%i) 닫힌 화면으로 바뀐다', async (status, message) => {
 		api.submitJoinEmail.mockRejectedValue(new ApiError(status, message));
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
