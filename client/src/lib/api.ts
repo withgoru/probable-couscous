@@ -39,6 +39,8 @@ export type Classroom = {
 	chat_start_read_only?: boolean;
 	/** 보관된 강좌를 다시 열 수 있는가(보관 후 6개월 안, 001 AC52·AC53). 서버가 주지 않으면 없다. */
 	can_unarchive?: boolean;
+	/** 삭제할 수 없는 이유(서버 문구 그대로, 001 AC60·AC64). 삭제할 수 있으면 null. */
+	delete_blocked_reason?: string | null;
 };
 export type ClassroomList = {
 	classrooms: Classroom[];
@@ -128,6 +130,17 @@ export async function archiveClassroom(id: number, fetchFn: FetchFn = fetch): Pr
 	});
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as Classroom;
+}
+
+/** 강좌 삭제(001 AC59~AC62). 입력한 강좌 이름을 함께 보낸다. 거절 문구는 서버가 정해 ApiError.message로 온다. */
+export async function deleteClassroom(id: number, name: string, fetchFn: FetchFn = fetch): Promise<void> {
+	const res = await fetchFn(`/api/classrooms/${id}/delete`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+		body: JSON.stringify({ name })
+	});
+	if (!res.ok) throw await failure(res);
 }
 
 /** 보관된 강좌 다시 열기(001 AC52). 보관 후 6개월이 지났거나 진행 중이면 409. */

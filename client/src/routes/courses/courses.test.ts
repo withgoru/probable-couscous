@@ -601,3 +601,17 @@ describe('강좌 바꾸기 목록에서 온 새 강좌 만들기(009 AC9, ?new=1
 		expect(screen.queryByRole('textbox', { name: /강좌 이름/ })).toBeNull();
 	});
 });
+
+describe('강좌를 삭제한 뒤(001 AC62, ?deleted=1)', () => {
+	it('"강좌를 삭제했습니다."를 알리고 주소에서 deleted를 지운다', () => {
+		window.history.replaceState(null, '', '/courses?deleted=1');
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(screen.getByRole('status').textContent).toContain('강좌를 삭제했습니다.');
+		expect(nav.replaceState).toHaveBeenCalledWith('/courses', {});
+	});
+
+	it('값이 없으면 알리지 않는다', () => {
+		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
+		expect(screen.queryByText('강좌를 삭제했습니다.')).toBeNull();
+	});
+});
