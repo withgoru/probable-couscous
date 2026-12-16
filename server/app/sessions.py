@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from app import purge
 from app.authz import Action, Granted, guard
 from app.classrooms import load_classroom
 from app.clock import Clock
@@ -163,7 +164,11 @@ def rename_session(
 
 @router.delete("/api/classrooms/{classroom_id}/sessions/{session_id}", status_code=204)
 def delete_session(session_id: int, granted: ManageGuard, db: Db, clock: ClockDep, request: Request):
-    """한 번도 시작하지 않은 회차만 지운다. 그 회차의 슬라이드 묶음 기록과 파일, 퀴즈(005)도 함께 지운다(AC4)."""
+    """시작한 기록이 남지 않은 회차만 지운다. 그 회차의 슬라이드 묶음 기록과 파일, 퀴즈(005)도 함께 지운다(AC4).
+
+    시작했다가 취소한 회차(AC55)도 여기에 들어온다. 그 회차에는 시작이 연 출석 창이 남아 있어 먼저 지운다.
+    창은 코드 난수와 시각뿐이고 학생 기록이 아니다. 열고 닫은 사실은 `events`에 남는다(C6).
+    """
     classroom_id = granted.resource.id
     with transaction(db):
         row = load_session(db, classroom_id, session_id)
@@ -175,6 +180,7 @@ def delete_session(session_id: int, granted: ManageGuard, db: Db, clock: ClockDe
         ]
         db.execute("DELETE FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
         delete_unopened_session_quizzes(db, classroom_id, session_id)  # 005: 퀴즈도 수업 준비물이라 함께 지운다
+        purge.delete_cancelled_session_windows(db, classroom_id, session_id)  # 출석 창을 지우는 코드는 purge뿐이다(C6)
         db.execute("DELETE FROM class_sessions WHERE id = ? AND classroom_id = ?", (session_id, classroom_id))
         _record(db, granted, "session_deleted", session_id, clock)
     for deck_id in deck_ids:  # 기록을 지운 뒤 파일을 지운다
