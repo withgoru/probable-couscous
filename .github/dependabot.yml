@@ -1,4 +1,6 @@
 # 의존성 갱신 PR을 주 1회 만든다. 머지 전에 CI와 변경 내용을 확인한다 (C17).
+# 같은 폴더의 minor·patch 갱신은 한 PR로 묶는다(같은 잠금 파일을 건드려 서로 충돌하는 것을 줄인다).
+# major 갱신은 묶지 않고 따로 올라오므로 하나씩 읽고 판단한다.
 # 폴더가 아직 없으면 해당 항목은 무시되거나 오류가 날 수 있으니, server/ client/ 가 생긴 뒤에 켠다.
 version: 2
 updates:
@@ -6,6 +8,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: npm
     directory: "/client"
     schedule:
@@ -18,12 +24,23 @@ updates:
       # 타입은 CI와 로컬의 Node 버전(22)을 따라간다. Node를 올릴 때 함께 올린다.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+    groups:
+      client-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   # 교수 컴퓨터용 슬라이드 템플릿(002). 올리면 테스트용 묶음(npm run build:fixture)도 다시 만든다
   - package-ecosystem: npm
     directory: "/slides-template"
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    groups:
+      # @slidev/* 패키지는 서로 같은 버전을 정확히 요구한다(53.x). 따로 올리면 설치가 실패한다
+      slidev:
+        patterns: ["@slidev/*"]
+      slides-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: pip
     directory: "/server"
     schedule:
@@ -33,3 +50,7 @@ updates:
       # pydantic은 pydantic-core를 정확한 버전으로 고정한다(예: 2.14.4 → 2.50.5). 따로 올리면 설치가 실패한다
       pydantic:
         patterns: ["pydantic", "pydantic-core"]
+      # pydantic 그룹이 먼저 가져간 것을 뺀 나머지의 minor·patch(fastapi, uvicorn, opentelemetry, ruff 등)
+      server-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
