@@ -51,8 +51,12 @@ def issue(e, email=EMAIL, device=None, cid=None):
     return issue_challenge(e.db, SECRET, cid or e.cid, email, device or e.device, e.clock.now())
 
 
+NO_DEVICE = object()  # 기기 쿠키가 없는 요청
+
+
 def verify(e, code, email=EMAIL, device=None, cid=None):
-    return verify_code(e.db, SECRET, cid or e.cid, email, device or e.device, code, e.clock.now())
+    who = None if device is NO_DEVICE else (device or e.device)
+    return verify_code(e.db, SECRET, cid or e.cid, email, who, code, e.clock.now())
 
 
 def row(e, challenge_id):
@@ -285,7 +289,7 @@ def test_a_new_code_invalidates_the_earlier_one(env, monkeypatch):
     new = code_for(env.db, SECRET, second)
     assert old != new
     assert row(env, first)["status"] == "superseded" and row(env, second)["status"] == "active"
-    assert verify(env, old).outcome == Outcome.WRONG  # 이전 코드는 쓸 수 없다
+    assert verify(env, old).outcome == Outcome.SUPERSEDED  # 이전 코드는 쓸 수 없다(AC55)
     assert verify(env, new).outcome == Outcome.OK
 
 
@@ -299,26 +303,39 @@ def test_asking_again_after_a_code_was_used_still_waits_60_seconds(env):
 # --- AC33: 요청한 기기에서만 -----------------------------------------------------------------------
 
 
-def test_another_device_gets_the_same_wrong_code_message_and_changes_nothing(env):
+def test_another_device_gets_the_other_device_message_and_changes_nothing(env):
     cid = issue(env)
     real = code_for(env.db, SECRET, cid)
     other = verify(env, real, device=env.other_device)  # 맞는 코드를 다른 기기에서 입력
-    assert other.outcome == Outcome.WRONG and other.message.startswith("코드가 맞지 않습니다")
+    assert other.outcome == Outcome.OTHER_DEVICE and other.message == challenges.OTHER_DEVICE_MESSAGE
+    assert other.remaining is None
     r = row(env, cid)
     assert r["attempts"] == 0 and r["status"] == "active"
     assert verify(env, real).outcome == Outcome.OK  # 요청한 기기의 코드는 그대로 쓸 수 있다
+
+
+def test_another_device_answer_does_not_depend_on_the_typed_digits(env):
+    """AC56 노출 계산: 맞는 숫자든 아니든 같은 응답이라 추측에 도움이 되지 않는다."""
+    cid = issue(env)
+    real = code_for(env.db, SECRET, cid)
+    wrong = "000000" if real != "000000" else "111111"
+    results = [verify(env, typed, device=env.other_device) for typed in (real, wrong)]
+    assert {(r.outcome, r.message, r.remaining) for r in results} == {
+        (Outcome.OTHER_DEVICE, challenges.OTHER_DEVICE_MESSAGE, None)
+    }
+    assert row(env, cid)["attempts"] == 0
 
 
 def test_another_devices_tries_never_use_up_the_requesting_devices_tries(env):
     cid = issue(env)
     real = code_for(env.db, SECRET, cid)
     for _ in range(MAX_ATTEMPTS * 3):
-        assert verify(env, real, device=env.other_device).outcome == Outcome.WRONG
+        assert verify(env, real, device=env.other_device).outcome == Outcome.OTHER_DEVICE
     assert row(env, cid)["attempts"] == 0
     assert verify(env, real).outcome == Outcome.OK
 
 
-def test_another_device_cannot_tell_whether_a_code_exists_expired_or_used(env):
+def test_another_device_gets_the_same_answer_whether_the_code_is_active_expired_or_used(env):
     cid = issue(env)
     real = code_for(env.db, SECRET, cid)
     messages = {verify(env, real, device=env.other_device).message}
@@ -326,13 +343,110 @@ def test_another_device_cannot_tell_whether_a_code_exists_expired_or_used(env):
     messages.add(verify(env, real, device=env.other_device).message)
     env.clock.advance(minutes=20)
     messages.add(verify(env, real, device=env.other_device).message)
-    assert len(messages) == 1 and next(iter(messages)).startswith("코드가 맞지 않습니다")
+    assert messages == {challenges.OTHER_DEVICE_MESSAGE}
+
+
+def test_a_device_without_a_cookie_counts_as_another_device(env):
+    issue(env)
+    assert verify(env, "123456", device=NO_DEVICE).outcome == Outcome.OTHER_DEVICE
 
 
 def test_a_device_that_never_requested_a_code_gets_the_generic_message(env):
     r = verify(env, "123456")
     assert r.outcome == Outcome.WRONG and r.remaining is None and r.challenge_id is None
     assert r.message == "코드가 맞지 않습니다."
+
+
+# --- AC55: 이전 코드 --------------------------------------------------------------------------------------
+
+
+def _two_codes(env):
+    first = issue(env)
+    old = code_for(env.db, SECRET, first)
+    env.clock.advance(seconds=60)
+    second = issue(env)
+    return first, old, second, code_for(env.db, SECRET, second)
+
+
+def test_an_earlier_code_gets_its_own_message_and_does_not_use_a_try(env):
+    _first, old, second, new = _two_codes(env)
+    for _ in range(MAX_ATTEMPTS * 2):
+        r = verify(env, old)
+        assert r.outcome == Outcome.SUPERSEDED and r.message == challenges.SUPERSEDED_MESSAGE
+        assert r.remaining is None
+    assert row(env, second)["attempts"] == 0 and row(env, second)["status"] == "active"
+    assert verify(env, new).outcome == Outcome.OK  # 최신 코드는 그대로 쓸 수 있다
+
+
+def test_a_code_that_is_neither_new_nor_earlier_is_still_wrong_and_counts(env):
+    _first, old, second, new = _two_codes(env)
+    typed = next(c for c in ("000000", "111111", "222222") if c not in (old, new))
+    r = verify(env, typed)
+    assert r.outcome == Outcome.WRONG and r.remaining == MAX_ATTEMPTS - 1
+    assert row(env, second)["attempts"] == 1
+
+
+def test_when_the_newest_and_an_earlier_code_happen_to_match_the_newest_wins(env, monkeypatch):
+    monkeypatch.setattr(challenges, "compute_code", lambda *_: "424242")
+    issue(env)
+    env.clock.advance(seconds=60)
+    issue(env)
+    assert verify(env, "424242").outcome == Outcome.OK
+
+
+def test_only_the_last_three_earlier_codes_within_ten_minutes_are_recognised(env):
+    codes = []
+    for _ in range(5):
+        codes.append(code_for(env.db, SECRET, issue(env)))
+        env.clock.advance(seconds=60)
+    issue(env)
+    # 직전 3건은 알아보고, 그보다 앞의 둘은 그냥 틀린 코드다(틀린 입력은 횟수를 쓰므로 마지막에 확인한다)
+    assert all(verify(env, c).outcome == Outcome.SUPERSEDED for c in codes[-3:])
+    assert all(verify(env, c).outcome == Outcome.WRONG for c in codes[:2])
+
+
+def test_an_earlier_code_older_than_ten_minutes_is_just_wrong(env):
+    old = code_for(env.db, SECRET, issue(env))
+    env.clock.advance(seconds=60)
+    issue(env)
+    env.clock.advance(minutes=9, seconds=30)  # 첫 코드는 10분 반이 지났고, 새 코드는 아직 쓸 수 있다
+    assert verify(env, old).outcome == Outcome.WRONG
+
+
+def test_the_earlier_code_check_does_not_store_any_code(env):
+    _first, old, _second, _new = _two_codes(env)
+    verify(env, old)
+    dump = " ".join(str(tuple(r)) for r in env.db.execute("SELECT * FROM login_challenges"))
+    assert old not in dump
+
+
+def test_every_rejection_reason_has_its_own_message(env):
+    old = code_for(env.db, SECRET, issue(env))
+    env.clock.advance(seconds=60)
+    new = code_for(env.db, SECRET, issue(env))
+    typed = next(c for c in ("000000", "111111") if c not in (old, new))
+    messages = {
+        "wrong": verify(env, typed).message,
+        "superseded": verify(env, old).message,
+        "other_device": verify(env, new, device=env.other_device).message,
+    }
+    for _ in range(MAX_ATTEMPTS - 1):
+        locked = verify(env, typed)
+    assert locked.outcome == Outcome.LOCKED
+    messages["locked"] = locked.message
+    env.clock.advance(seconds=60)
+    third = code_for(env.db, SECRET, issue(env))
+    assert verify(env, third).outcome == Outcome.OK
+    used = verify(env, third)
+    assert used.outcome == Outcome.USED
+    messages["used"] = used.message
+    env.clock.advance(seconds=60)
+    issue(env)
+    env.clock.advance(minutes=11)
+    expired = verify(env, "000000")
+    assert expired.outcome == Outcome.EXPIRED
+    messages["expired"] = expired.message
+    assert len(set(messages.values())) == 6, messages
 
 
 def test_a_code_is_only_good_for_its_own_classroom_and_email(env, world):
@@ -380,7 +494,7 @@ def test_clearing_browser_data_means_a_new_device_that_needs_its_own_code(env):
     cid = issue(env)
     real = code_for(env.db, SECRET, cid)
     fresh = ensure_device(env.db, None, env.clock.now())  # 쿠키가 지워진 같은 사람
-    assert verify(env, real, device=fresh.device_id).outcome == Outcome.WRONG
+    assert verify(env, real, device=fresh.device_id).outcome == Outcome.OTHER_DEVICE
 
 
 @pytest.mark.constitution

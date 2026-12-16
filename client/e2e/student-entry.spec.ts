@@ -43,7 +43,7 @@ test('초대 링크에서 입장 완료까지: 이메일 → 코드 → 채팅 �
 	await expect(page.getByText(nickname!)).toBeVisible();
 });
 
-test('기기 묶음: A에서 받은 코드를 B에 넣으면 같은 오류이고, A의 코드와 남은 횟수는 그대로다 (AC33)', async ({ browser }) => {
+test('기기 묶음: A에서 받은 코드를 B에 넣으면 다른 기기 안내가 보이고, A의 코드와 남은 횟수는 그대로다 (AC33)', async ({ browser }) => {
 	const room = await classroomWith([KIM]);
 	const a = await (await browser.newContext()).newPage();
 	const b = await (await browser.newContext()).newPage(); // 다른 브라우저(쿠키가 따로)
@@ -57,7 +57,7 @@ test('기기 묶음: A에서 받은 코드를 B에 넣으면 같은 오류이고
 	await b.getByLabel('이메일').press('Enter');
 	await expect(b.getByLabel('인증 코드 6자리')).toBeVisible();
 	await typeCode(b, code);
-	await expect(b.getByText('코드가 맞지 않습니다.', { exact: true })).toBeVisible(); // 남은 횟수 없이 같은 문구
+	await expect(b.getByText('이 코드는 요청한 기기에서만 쓸 수 있습니다.')).toBeVisible(); // AC56 문구. 남은 횟수는 없다
 
 	// A: 한 번 틀리면 처음부터 센 남은 횟수(4번)가 보인다. B의 시도는 A의 횟수를 쓰지 않았다
 	const wrong = code === '000000' ? '111111' : '000000';

@@ -2,7 +2,9 @@
 
 - 코드는 6자리 숫자이고 **저장하지 않는다**. 서버 비밀값과 챌린지 번호·난수에서 계산한다(교수에게 보여 줄 때도 다시 계산).
   DB가 새도 코드를 복원할 수 없고, 교수는 필요할 때 같은 값을 계산해 볼 수 있다.
-- 코드는 요청한 기기에서만 쓸 수 있다. 다른 기기가 입력하면 일반 오류이고 요청한 기기의 코드와 횟수는 그대로다.
+- 코드는 요청한 기기에서만 쓸 수 있다. 다른 기기가 입력하면 그 이유를 알리고(AC56) 요청한 기기의 코드와 횟수는 그대로다.
+  다른 기기 판단은 기기 번호로만 하고 입력한 숫자는 보지 않는다. 그래서 이 문구는 추측에 도움이 되지 않는다.
+- 새 코드를 받은 뒤 이전 코드를 입력하면 이유를 알리고(AC55) 횟수를 깎지 않는다. 이전 코드는 저장하지 않고 다시 계산해 비교한다.
 - 상태(횟수, 만료, 사용)는 모두 DB에 쓴다. 서버를 다시 시작해도 남는다(C13).
 - 이 모듈은 이메일을 `email_norm`으로만 받고, 명단이 아닌 곳에 개인정보를 쓰지 않는다(C7).
 """
@@ -26,7 +28,13 @@ MAX_ATTEMPTS = 5
 RESEND_INTERVAL = timedelta(seconds=60)
 
 GENERIC_WRONG = "코드가 맞지 않습니다."
-SUPERSEDED = "이 코드는 더 이상 쓸 수 없습니다. 코드를 다시 받아 주세요."
+SUPERSEDED = "이 코드는 더 이상 쓸 수 없습니다. 코드를 다시 받아 주세요."  # 명단에서 빠진 경우(AC57의 이전 코드와 다르다)
+# 거절 이유별 문구는 여기서만 정한다. 화면은 응답의 message를 그대로 보여 준다(AC57)
+SUPERSEDED_MESSAGE = "새 코드를 받아 이전 코드는 쓸 수 없습니다. 가장 최근에 받은 메일의 코드를 입력해 주세요."
+OTHER_DEVICE_MESSAGE = (
+    "이 코드는 요청한 기기에서만 쓸 수 있습니다. 코드를 받은 기기에서 입력하거나, 이 기기에서 코드를 다시 받아 주세요."
+)
+EARLIER_CODES_CHECKED = 3  # 이전 코드로 알아보는 직전 챌린지 수(plan)
 
 
 class Outcome(StrEnum):
@@ -36,6 +44,8 @@ class Outcome(StrEnum):
     EXPIRED = "expired"
     USED = "used"
     BAD_FORMAT = "bad_format"
+    SUPERSEDED = "superseded"  # 새 코드를 받은 뒤 이전 코드를 입력했다(AC55). 횟수를 깎지 않는다
+    OTHER_DEVICE = "other_device"  # 코드를 요청하지 않은 기기에서 입력했다(AC56). 횟수를 깎지 않는다
 
 
 @dataclass(frozen=True)
@@ -182,7 +192,7 @@ def verify_code(
     secret: str,
     classroom_id: int,
     email_norm: str,
-    device_id: int,
+    device_id: int | None,
     typed: str,
     now: datetime,
 ) -> VerifyResult:
@@ -196,7 +206,7 @@ def verify_code_unlocked(
     secret: str,
     classroom_id: int,
     email_norm: str,
-    device_id: int,
+    device_id: int | None,
     typed: str,
     now: datetime,
 ) -> VerifyResult:
@@ -209,9 +219,13 @@ def verify_code_unlocked(
         "SELECT * FROM login_challenges WHERE classroom_id = ? AND email_norm = ? ORDER BY id DESC LIMIT 1",
         (classroom_id, email_norm),
     ).fetchone()
-    if row is None or row["device_id"] != device_id:
-        # 다른 기기이거나 요청한 적이 없다. 코드가 있는지, 쓰였는지도 알려 주지 않고 아무것도 바꾸지 않는다(AC33)
+    if row is None:
+        # 이 이메일로 코드를 요청한 적이 없다. 아무것도 바꾸지 않는다
         return VerifyResult(Outcome.WRONG, GENERIC_WRONG)
+    if row["device_id"] != device_id:
+        # 다른 기기(기기 쿠키가 없는 기기 포함). 입력한 숫자는 보지 않고 쓰였는지·만료됐는지도 가리지 않으며
+        # 아무것도 바꾸지 않는다(AC33, AC56). 알려 주는 것은 "다른 기기에서 요청했다"는 사실뿐이다
+        return VerifyResult(Outcome.OTHER_DEVICE, OTHER_DEVICE_MESSAGE)
     challenge_id = row["id"]  # 가장 최근 챌린지다. 더 새 챌린지가 생기면 이전 것은 superseded가 되어 여기에 오지 않는다
     if row["status"] == "used":
         return VerifyResult(Outcome.USED, "이미 사용된 코드입니다. 코드를 다시 받아 주세요.", challenge_id=challenge_id)
@@ -228,6 +242,9 @@ def verify_code_unlocked(
             "UPDATE login_challenges SET status = 'used', used_at = ? WHERE id = ?", (now.isoformat(), challenge_id)
         )
         return VerifyResult(Outcome.OK, challenge_id=challenge_id)
+    if _matches_earlier_code(db, secret, row, typed, now):
+        # 이미 무효인 코드다. 현재 코드를 추측하는 데 쓸 수 없으므로 횟수를 깎지 않고 이유만 알린다(AC55)
+        return VerifyResult(Outcome.SUPERSEDED, SUPERSEDED_MESSAGE, challenge_id=challenge_id)
     attempts = row["attempts"] + 1
     if attempts >= MAX_ATTEMPTS:
         db.execute(
@@ -237,6 +254,22 @@ def verify_code_unlocked(
     db.execute("UPDATE login_challenges SET attempts = ? WHERE id = ?", (attempts, challenge_id))
     left = MAX_ATTEMPTS - attempts
     return VerifyResult(Outcome.WRONG, f"{GENERIC_WRONG} {left}번 더 입력할 수 있습니다.", left, challenge_id)
+
+
+def _matches_earlier_code(db: sqlite3.Connection, secret: str, latest: sqlite3.Row, typed: str, now: datetime) -> bool:
+    """같은 이메일의 직전 대체된 챌린지(최대 3건, 10분 안)의 코드와 같은가. 코드는 저장하지 않고 계산한다."""
+    earlier = db.execute(
+        "SELECT id, nonce FROM login_challenges WHERE classroom_id = ? AND email_norm = ? AND id < ? "
+        "AND status = 'superseded' AND created_at > ? ORDER BY id DESC LIMIT ?",
+        (
+            latest["classroom_id"],
+            latest["email_norm"],
+            latest["id"],
+            (now - CODE_LIFETIME).isoformat(),
+            EARLIER_CODES_CHECKED,
+        ),
+    ).fetchall()
+    return any(hmac.compare_digest(typed, compute_code(secret, r["id"], r["nonce"])) for r in earlier)
 
 
 def _unusable(row: sqlite3.Row) -> VerifyResult:

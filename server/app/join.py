@@ -96,6 +96,12 @@ def _clean_email(value: object) -> str:
     return normalize_email(raw)
 
 
+def mask_email(email: str) -> str:
+    """가운데를 가린 주소: 앞 한 글자와 도메인만 보인다(예: k***@x.kr). 한 글자뿐이면 *만 둔다(AC54)."""
+    local, _, domain = email.rpartition("@")
+    return f"{local[:1]}***@{domain}" if len(local) > 1 else f"*@{domain}"
+
+
 def _request_code(request: Request, db: sqlite3.Connection, classroom_id: int, email: str):
     """명단에 있으면 코드 메일을 요청하고, 없으면 입장 요청 안내를 준다(메일은 보내지 않는다). 첫 요청과 다시 받기가 같다."""
     entry = find_live_by_email(db, classroom_id, email)
@@ -120,7 +126,13 @@ def _request_code(request: Request, db: sqlite3.Connection, classroom_id: int, e
         raise _problem(429, None, str(err), wait_seconds=err.seconds) from err
     for old_id in superseded:  # 저장이 끝난 뒤에 알린다
         publish_admin(request, classroom_id, "pending_auth.updated", id=old_id)
-    response = JSONResponse({"next": "code", "wait_seconds": int(RESEND_INTERVAL.total_seconds())})
+    response = JSONResponse(
+        {
+            "next": "code",
+            "wait_seconds": int(RESEND_INTERVAL.total_seconds()),
+            "maskedEmail": mask_email(email),  # 학생이 방금 입력한 주소의 일부라 새 노출이 아니다(AC54)
+        }
+    )
     if device.is_new:
         _set_device_cookie(request, response, device.token)
     return response
@@ -211,9 +223,7 @@ def check_code(body: CodeBody, granted: EnterGuard, request: Request, db: Db):
     classroom_id = granted.resource.id
     now = request.app.state.clock.now()
     device_id = find_device(db, request.cookies.get(DEVICE_COOKIE))
-    if device_id is None:  # 이 기기는 코드를 요청한 적이 없다. 새 기기를 만들지도 않고 다른 기기와 같은 응답을 준다
-        raise _problem(422, "code", "코드가 맞지 않습니다.", outcome="wrong", remaining=None)
-
+    # 기기 쿠키가 없으면 새 기기를 만들지 않고 device_id=None으로 넘긴다. 코드가 있으면 다른 기기와 같은 응답이다(AC56)
     with transaction(db):
         entry = find_live_by_email(db, classroom_id, email)
         if entry is None:  # 코드를 받은 뒤 명단에서 빠졌다

@@ -14,6 +14,8 @@ NOT_IN_ROSTER = (
     "수강생 명단에 없는 이메일입니다. 수강신청에 쓴 이메일인지 확인하고, 계속 안 되면 교수님께 입장을 요청해 주세요."
 )
 GENERIC = "코드가 맞지 않습니다."
+OTHER_DEVICE = "이 코드는 요청한 기기에서만 쓸 수 있습니다. 코드를 받은 기기에서 입력하거나, 이 기기에서 코드를 다시 받아 주세요."
+SUPERSEDED = "새 코드를 받아 이전 코드는 쓸 수 없습니다. 가장 최근에 받은 메일의 코드를 입력해 주세요."
 
 
 def classroom(world, name="웹", owner="kim"):
@@ -289,7 +291,7 @@ def test_a_used_code_cannot_be_used_again(world):
 # --- 요청한 기기에서만 (AC33) ---------------------------------------------------------------------------------------
 
 
-def test_another_device_gets_the_generic_message_and_the_requesting_device_is_unaffected(world):
+def test_another_device_gets_the_other_device_message_and_the_requesting_device_is_unaffected(world):
     prof, cid, token = classroom(world)
     enroll(prof, cid)
     mine = world.client()
@@ -298,7 +300,8 @@ def test_another_device_gets_the_generic_message_and_the_requesting_device_is_un
     elsewhere.get(f"/api/join/{token}")  # 다른 기기: 링크를 열어 자기 기기 쿠키를 받았다
     res = submit(elsewhere, token, code)
     assert res.status_code == 422
-    assert res.json()["detail"]["message"] == GENERIC and res.json()["detail"]["remaining"] is None
+    assert res.json()["detail"]["message"] == OTHER_DEVICE and res.json()["detail"]["remaining"] is None
+    assert res.json()["detail"]["outcome"] == "other_device"
     for _ in range(10):
         submit(elsewhere, token, code)
     assert rows(world, "login_challenges")[0]["attempts"] == 0
@@ -306,14 +309,14 @@ def test_another_device_gets_the_generic_message_and_the_requesting_device_is_un
     assert submit(mine, token, code).status_code == 200  # 요청한 기기는 그대로 입장한다
 
 
-def test_a_client_without_a_device_cookie_gets_the_generic_message_and_creates_no_device(world):
+def test_a_client_without_a_device_cookie_gets_the_other_device_message_and_creates_no_device(world):
     prof, cid, token = classroom(world)
     enroll(prof, cid)
     request_code(world, world.client(), token)
     before = len(rows(world, "devices"))
     cookieless = world.client()
     res = submit(cookieless, token, "123456")
-    assert res.status_code == 422 and res.json()["detail"]["message"] == GENERIC
+    assert res.status_code == 422 and res.json()["detail"]["message"] == OTHER_DEVICE
     assert len(rows(world, "devices")) == before
 
 
@@ -426,13 +429,54 @@ def test_after_60_seconds_resend_sends_a_new_code_and_the_old_one_stops_working(
     old = request_code(world, student, token)
     world.clock.advance(seconds=60)
     res = resend(student, token)
-    assert res.status_code == 200 and res.json() == {"next": "code", "wait_seconds": 60}
+    assert res.status_code == 200 and res.json() == {"next": "code", "wait_seconds": 60, "maskedEmail": "k***@x.kr"}
     world.app.state.mail_worker.process_due()
     new = re.search(r"\b(\d{6})\b", world.app.state.mailer.sent[-1].text).group(1)
     assert new != old  # 난수가 다르다(우연히 같을 확률은 100만분의 1)
     assert [c["status"] for c in rows(world, "login_challenges")] == ["superseded", "active"]
-    assert submit(student, token, old).status_code == 422  # 이전 코드는 쓸 수 없다
+    res = submit(student, token, old)  # 이전 코드는 쓸 수 없고, 이유를 알려 준다(AC55)
+    assert res.status_code == 422 and res.json()["detail"]["message"] == SUPERSEDED
+    assert res.json()["detail"]["outcome"] == "superseded" and res.json()["detail"]["remaining"] is None
+    assert rows(world, "login_challenges")[-1]["attempts"] == 0
     assert submit(student, token, new).status_code == 200
+
+
+def test_the_email_step_shows_the_masked_address(world):
+    prof, cid, token = classroom(world)
+    enroll(prof, cid, email="kimchulsoo@x.kr")
+    res = world.client().post(f"/api/join/{token}/email", json={"email": "kimchulsoo@x.kr"}, headers=ORIGIN)
+    assert res.json()["maskedEmail"] == "k***@x.kr"  # 가운데를 가린 주소(AC54)
+    assert "kimchulsoo" not in res.text
+
+
+def test_resend_also_returns_the_masked_address(world):
+    prof, cid, token = classroom(world)
+    enroll(prof, cid, email="a@x.kr")
+    student = world.client()
+    request_code(world, student, token, "a@x.kr")
+    world.clock.advance(seconds=60)
+    res = resend(student, token, "a@x.kr")
+    assert res.json()["maskedEmail"] == "*@x.kr"
+
+
+def test_other_device_and_earlier_code_read_differently_over_http(world):
+    prof, cid, token = classroom(world)
+    enroll(prof, cid)
+    mine = world.client()
+    old = request_code(world, mine, token)
+    world.clock.advance(seconds=60)
+    resend(mine, token)
+    world.app.state.mail_worker.process_due()
+    new = re.search(r"\b(\d{6})\b", world.app.state.mailer.sent[-1].text).group(1)
+    elsewhere = world.client()
+    elsewhere.get(f"/api/join/{token}")
+    wrong = next(c for c in ("000000", "111111") if c not in (old, new))
+    msgs = {
+        "superseded": submit(mine, token, old).json()["detail"]["message"],
+        "other": submit(elsewhere, token, new).json()["detail"]["message"],
+        "wrong": submit(mine, token, wrong).json()["detail"]["message"],
+    }
+    assert len(set(msgs.values())) == 3 and msgs["superseded"] == SUPERSEDED and msgs["other"] == OTHER_DEVICE
 
 
 def test_resend_for_an_email_not_in_the_roster_sends_nothing(world):
