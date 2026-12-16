@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from app import events
 from app.attendance_notify import publish_live_tally
-from app.authz import Action, ClassroomRef, Granted, guard, guard_account
+from app.authz import Action, ClassroomRef, Granted, classroom_ref, guard, guard_account
 from app.challenges import supersede_classroom
 from app.clock import Clock
 from app.db import get_db, transaction
@@ -60,16 +60,16 @@ SELECT c.id, c.name, c.section_name, c.status, c.created_at, c.attendance_minute
          WHERE s.classroom_id = c.id AND s.first_started_at IS NOT NULL) AS session_count
   FROM classrooms c
 """
+# 삭제된 강좌(deleted_at)는 목록과 마이페이지에 나오지 않는다(AC62)
+_OWNED = " WHERE c.owner_github_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at DESC, c.id DESC"
 
 
 def load_classroom(classroom_id: int, db: Db) -> ClassroomRef | None:
     """`guard`가 쓰는 강좌 불러오기. 없으면 None."""
     row = db.execute(
-        "SELECT id, owner_github_id, status FROM classrooms WHERE id = ?", (classroom_id,)
+        "SELECT id, owner_github_id, status, deleted_at FROM classrooms WHERE id = ?", (classroom_id,)
     ).fetchone()
-    if row is None:
-        return None
-    return ClassroomRef(id=row["id"], owner_github_id=row["owner_github_id"], status=row["status"])
+    return None if row is None else classroom_ref(row)
 
 
 ReadGuard = Annotated[Granted, Depends(guard(Action.CLASSROOM_READ, load_classroom))]
@@ -263,7 +263,7 @@ def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
 @router.get("/api/classrooms")
 def list_classrooms(granted: ListGuard, db: Db):
     rows = db.execute(
-        _ITEM_SQL + " WHERE c.owner_github_id = ? ORDER BY c.created_at DESC, c.id DESC",
+        _ITEM_SQL + _OWNED,
         (granted.actor.github_id,),
     ).fetchall()
     classrooms = [_shape(r) for r in rows]
@@ -343,7 +343,7 @@ def me_summary(granted: MeGuard, db: Db):
     owner = granted.actor.github_id
     professor = db.execute("SELECT github_id, login FROM professors WHERE github_id = ?", (owner,)).fetchone()
     rows = db.execute(
-        _ITEM_SQL + " WHERE c.owner_github_id = ? ORDER BY c.created_at DESC, c.id DESC", (owner,)
+        _ITEM_SQL + _OWNED, (owner,)
     ).fetchall()
     classrooms = [_shape(r) for r in rows]
     active = [c for c in classrooms if c["status"] == "active"]

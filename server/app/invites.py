@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app.authz import Action, ClassroomRef, Granted, guard
+from app.authz import Action, ClassroomRef, Granted, classroom_ref, guard
 from app.classrooms import TOKEN_ATTEMPTS, load_classroom
 from app.db import get_db, transaction
 
@@ -25,11 +25,9 @@ ManageGuard = Annotated[Granted, Depends(guard(Action.CLASSROOM_MANAGE, load_cla
 def resolve_token(db: sqlite3.Connection, token: str) -> ClassroomRef | None:
     """초대 토큰이 가리키는 강좌. 없거나 폐기된 토큰은 모두 None이다."""
     row = db.execute(
-        "SELECT id, owner_github_id, status FROM classrooms WHERE invite_token = ?", (token,)
+        "SELECT id, owner_github_id, status, deleted_at FROM classrooms WHERE invite_token = ?", (token,)
     ).fetchone()
-    if row is None:
-        return None
-    return ClassroomRef(id=row["id"], owner_github_id=row["owner_github_id"], status=row["status"])
+    return None if row is None else classroom_ref(row)
 
 
 def _link(request: Request, token: str) -> JSONResponse:

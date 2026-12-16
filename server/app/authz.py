@@ -78,6 +78,14 @@ class ClassroomRef:
     id: int
     owner_github_id: int
     status: Literal["active", "archived"]
+    deleted: bool = False  # 교수가 삭제한 강좌(001 T041). 소유 교수에게는 "삭제된 강좌입니다."로 막는다
+
+
+def classroom_ref(row: sqlite3.Row) -> ClassroomRef:
+    """`classrooms` 행(id, owner_github_id, status, deleted_at)에서 권한 판단용 강좌를 만든다. `ClassroomRef`를 만드는 유일한 곳이다."""
+    return ClassroomRef(
+        id=row["id"], owner_github_id=row["owner_github_id"], status=row["status"], deleted=row["deleted_at"] is not None
+    )
 
 
 @dataclass(frozen=True)
@@ -151,6 +159,9 @@ def decide(actor: Actor, action: Action | str, classroom: ClassroomRef | None = 
     if actor.kind == "anonymous":
         return Decision(False, "not_logged_in")
 
+    if classroom.deleted and actor.kind == "professor" and actor.github_id == classroom.owner_github_id:
+        return Decision(False, "deleted")  # 삭제된 강좌는 소유 교수도 열 수 없다. 다른 사람에게는 삭제 여부를 알리지 않는다(아래 판단 그대로)
+
     if action in _OWNER_ONLY:
         if actor.kind != "professor":
             return Decision(False, "forbidden")
@@ -221,6 +232,7 @@ _DENIAL: dict[str, tuple[int, str]] = {
     "not_member_attend": (403, "이 강좌에 입장한 학생만 출석할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "not_member_chat": (403, "이 강좌에 입장한 학생만 글을 쓸 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "not_member_quiz": (403, "이 강좌에 입장한 학생만 답할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
+    "deleted": (404, "삭제된 강좌입니다."),  # 001 AC62
     "archived_no_class": (409, "보관된 강좌는 수업을 시작할 수 없습니다."),  # 002 AC11
 }
 _NOT_FOUND = "찾을 수 없는 강좌입니다."
