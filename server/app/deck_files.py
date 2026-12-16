@@ -20,7 +20,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from app.authz import Action, ClassroomRef, Granted
+from app.authz import Action, ClassroomRef, Granted, classroom_ref
 from app.class_access import NOT_FOUND as NO_SUCH_DECK
 from app.class_access import guard_class
 from app.db import get_db
@@ -41,13 +41,11 @@ Db = Annotated[sqlite3.Connection, Depends(get_db)]
 def load_deck_classroom(deck_id: int, db: Db) -> ClassroomRef | None:
     """살아 있는 묶음이 속한 강좌. 지웠거나 없으면 None(→ 404)."""
     row = db.execute(
-        "SELECT c.id, c.owner_github_id, c.status FROM decks d JOIN classrooms c ON c.id = d.classroom_id "
+        "SELECT c.id, c.owner_github_id, c.status, c.deleted_at FROM decks d JOIN classrooms c ON c.id = d.classroom_id "
         "WHERE d.id = ? AND d.removed_at IS NULL",
         (deck_id,),
     ).fetchone()
-    if row is None:
-        return None
-    return ClassroomRef(id=row["id"], owner_github_id=row["owner_github_id"], status=row["status"])
+    return None if row is None else classroom_ref(row)
 
 
 ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_deck_classroom))]
