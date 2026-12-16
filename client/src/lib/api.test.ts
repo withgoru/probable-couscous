@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS } from './api';
+import { ApiError, archiveClassroom, deleteClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -839,5 +839,22 @@ describe('채팅 (004 T014)', () => {
 			{ value: 'illegal', label: '불법 정보' },
 			{ value: 'cheating', label: '부정행위' }
 		]);
+	});
+});
+
+describe('deleteClassroom (001 T044)', () => {
+	it('POST /api/classrooms/{id}/delete에 이름을 JSON으로 보낸다', async () => {
+		const fetchFn = vi.fn(async () => new Response(null, { status: 204 }));
+		await deleteClassroom(7, '자료구조', fetchFn as never);
+		const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/classrooms/7/delete');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(String(init.body))).toEqual({ name: '자료구조' });
+	});
+
+	it('서버 거절 문구를 ApiError로 그대로 던진다', async () => {
+		const err = await deleteClassroom(7, 'x', () => json(409, { detail: '공개가 끝난 뒤 삭제해 주세요.' })).catch((e) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect([err.status, err.message]).toEqual([409, '공개가 끝난 뒤 삭제해 주세요.']);
 	});
 });

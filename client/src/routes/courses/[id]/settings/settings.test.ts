@@ -6,7 +6,8 @@ const api = vi.hoisted(() => ({
 	saveAttendanceMinutes: vi.fn(),
 	saveChatStartMode: vi.fn(),
 	archiveClassroom: vi.fn(),
-	cloneClassroom: vi.fn()
+	cloneClassroom: vi.fn(),
+	deleteClassroom: vi.fn()
 }));
 const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
@@ -105,5 +106,122 @@ describe('보관된 강좌의 설정 탭 (AC17)', () => {
 		expect(screen.queryByRole('button', { name: '보관' })).toBeNull();
 		expect(screen.getByRole('button', { name: '새 학기로 복제' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: '분반 만들기' })).toBeNull();
+	});
+});
+
+// 001 T044 (AC58, AC60~AC62). 서버 문구와 확인 문구는 그대로 보인다.
+const NOTICE =
+	'이 강좌를 삭제합니다. 수강생 명단(이메일, 학번, 이름), 입장 요청, 올린 슬라이드, 출석, 채팅, 퀴즈, 앱에 있는 공개 기록이 지워지고 되돌릴 수 없습니다. 이전에 저장소에 올린 자료는 지워지지 않고 남습니다.';
+const STARTED = '수업을 시작한 강좌는 먼저 보관해야 삭제할 수 있습니다.';
+const openDelete = async () => {
+	await fireEvent.click(screen.getByRole('button', { name: '강좌 삭제' }));
+	return screen.findByRole('alertdialog');
+};
+
+describe('강좌 삭제 (설정 탭, AC58·AC60·AC61·AC62)', () => {
+	it('설정 탭 맨 아래에 있고 높이가 44px 이상이다', () => {
+		const { container } = show();
+		const button = screen.getByRole('button', { name: '강좌 삭제' });
+		expect(button.classList.contains('btn')).toBe(true);
+		const sections = [...container.querySelectorAll('section')];
+		expect(sections.at(-1)!.contains(button)).toBe(true);
+		expect(button.hasAttribute('disabled')).toBe(false);
+	});
+
+	it('시작한 진행 중 강좌에서는 꺼져 있고 서버가 준 이유가 글로 보인다', () => {
+		show({ delete_blocked_reason: STARTED });
+		const button = screen.getByRole('button', { name: '강좌 삭제' }) as HTMLButtonElement;
+		expect(button.disabled).toBe(true);
+		expect(screen.getByText(STARTED)).toBeTruthy();
+		expect(button.getAttribute('aria-describedby')).toBe(screen.getByText(STARTED).id);
+	});
+
+	it('공개 진행 중 문구도 그대로 보인다', () => {
+		show({ delete_blocked_reason: '공개가 끝난 뒤 삭제해 주세요.' });
+		expect(screen.getByText('공개가 끝난 뒤 삭제해 주세요.')).toBeTruthy();
+		expect((screen.getByRole('button', { name: '강좌 삭제' }) as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('보관된 강좌에서는 다른 쓰기 버튼 없이 삭제만 켜져 있다', () => {
+		show({ status: 'archived', delete_blocked_reason: null });
+		expect(screen.queryByRole('button', { name: '보관' })).toBeNull();
+		expect((screen.getByRole('button', { name: '강좌 삭제' }) as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	it('확인 창에 지워지는 항목과 되돌릴 수 없음, 저장소 자료가 남는다는 문장이 그대로 나오고 회차는 쓰지 않는다', async () => {
+		show();
+		const dialog = await openDelete();
+		expect(dialog.textContent).toContain(NOTICE);
+		expect(dialog.textContent).not.toContain('회차');
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: '취소' }));
+	});
+
+	it('강좌 이름 입력이 같을 때만 삭제가 켜지고, 다르면 안내가 글로 보인다', async () => {
+		show({ section_name: null });
+		await openDelete();
+		const input = screen.getByLabelText('강좌 이름') as HTMLInputElement;
+		const del = () => screen.getByRole('button', { name: '삭제' }) as HTMLButtonElement;
+		expect(del().disabled).toBe(true);
+		expect(screen.queryByText(/일치하지 않습니다/)).toBeNull(); // 아직 아무것도 입력하지 않았다
+		await fireEvent.input(input, { target: { value: '자료구' } });
+		expect(del().disabled).toBe(true);
+		expect(screen.getByText('입력한 이름이 강좌 이름과 다릅니다. 강좌 이름 "자료구조"를 그대로 입력해 주세요.')).toBeTruthy();
+		expect(input.getAttribute('aria-invalid')).toBe('true');
+		await fireEvent.input(input, { target: { value: '자료구조' } });
+		expect(del().disabled).toBe(false);
+		expect(screen.queryByText(/다릅니다/)).toBeNull();
+	});
+
+	it('삭제하면 서버에 이름을 보내고 목록으로 이동한다', async () => {
+		api.deleteClassroom.mockResolvedValue(undefined);
+		show({ section_name: null });
+		await openDelete();
+		await fireEvent.input(screen.getByLabelText('강좌 이름'), { target: { value: '자료구조' } });
+		await fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+		await waitFor(() => expect(api.deleteClassroom).toHaveBeenCalledWith(7, '자료구조'));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses?deleted=1', { invalidateAll: true }));
+	});
+
+	it('Enter로도 삭제할 수 있다(이름이 같을 때만)', async () => {
+		api.deleteClassroom.mockResolvedValue(undefined);
+		show({ section_name: null });
+		await openDelete();
+		const input = screen.getByLabelText('강좌 이름');
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(api.deleteClassroom).not.toHaveBeenCalled();
+		await fireEvent.input(input, { target: { value: '자료구조' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => expect(api.deleteClassroom).toHaveBeenCalledTimes(1));
+	});
+
+	it('서버가 거절하면 그 문구를 그대로 보이고 창은 열려 있다', async () => {
+		api.deleteClassroom.mockRejectedValue(new ApiError(409, STARTED));
+		show({ section_name: null });
+		await openDelete();
+		await fireEvent.input(screen.getByLabelText('강좌 이름'), { target: { value: '자료구조' } });
+		await fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+		expect((await screen.findByRole('alert')).textContent).toContain(STARTED);
+		expect(nav.goto).not.toHaveBeenCalled();
+		expect(screen.getByRole('alertdialog')).toBeTruthy();
+	});
+
+	it('네트워크 오류는 무엇이 잘못됐고 어떻게 할지 알린다', async () => {
+		api.deleteClassroom.mockRejectedValue(new TypeError('x'));
+		show({ section_name: null });
+		await openDelete();
+		await fireEvent.input(screen.getByLabelText('강좌 이름'), { target: { value: '자료구조' } });
+		await fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('강좌를 삭제하지 못했습니다.');
+		expect(alert.textContent).toContain('네트워크 연결을 확인하고 다시 시도해 주세요.');
+	});
+
+	it('취소하면 닫히고 강좌 삭제 버튼으로 초점이 돌아온다', async () => {
+		show();
+		await openDelete();
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '강좌 삭제' })));
+		expect(api.deleteClassroom).not.toHaveBeenCalled();
 	});
 });

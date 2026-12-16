@@ -19,8 +19,10 @@
 
 	// GitHub 저장소 연결에서 확인 시간이 지나 돌아오면 주소에 `?publish=expired`가 붙는다(006 T012). 한 번 알리고 주소에서 지운다
 	let publishExpired = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('publish') === 'expired');
+	// 강좌를 삭제하고 돌아오면 주소에 `?deleted=1`이 붙는다(001 T044). 한 번 알리고 주소에서 지운다
+	let deleted = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('deleted') === '1');
 	onMount(() => {
-		if (publishExpired) replaceState('/courses', {});
+		if (deleted || publishExpired) replaceState('/courses', {});
 		// 이동 경로의 강좌 바꾸기 목록에서 온 새 강좌 만들기(009 AC9): 폼을 열고 주소에서 지운다
 		else if (new URLSearchParams(location.search).get('new') === '1') {
 			replaceState('/courses', {});
@@ -120,6 +122,13 @@
 
 	{#if publishExpired}
 		<ErrorNotice title={SPEC.expired} hint={PROVISIONAL.expiredHint} />
+	{/if}
+
+	{#if deleted}
+		<div role="status" class="alert alert-info">
+			<Icon name="check" />
+			<div class="alert-title">강좌를 삭제했습니다.</div>
+		</div>
 	{/if}
 
 	{#if created}
