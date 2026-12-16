@@ -1,7 +1,7 @@
 ---
 spec: 001-classroom-entry
-status: approved        # draft | approved | stale
-updated: 2026-12-15
+status: stale           # draft | approved | stale
+updated: 2026-12-16
 ---
 
 # 계획: 로그인, 강좌, 학생 입장
