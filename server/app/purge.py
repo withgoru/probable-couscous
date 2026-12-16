@@ -3,6 +3,7 @@
 하루 한 번 돈다. 지우는 것: 명단, 멤버십과 사람의 연결과 기기 인증 기록, 입장 요청, 인증 챌린지, 메일 발송 대기,
 그리고 어느 강좌에도 이어지지 않게 된 계정과 그 기기 로그인(사람 쪽은 `identity` 모듈이 지운다, C9).
 출석 창, 출석 기록, 수기 요청(사유)과 그 처리도 지운다(003 plan '보관 기간', T012).
+출석 창은 시작했다가 취소한 회차를 지울 때도 `delete_cancelled_session_windows`가 그 회차의 것만 지운다(002 T041).
 채팅 글, 숨김·복원 기록, 작성자 확인 기록도 지운다(004 plan '데이터 모델', T012). 이 표들을 지우는 코드는 여기뿐이다.
 퀴즈 응답(단답 글), 선택지, 퀴즈도 지운다(005 plan '데이터 모델', T007). 퀴즈를 지우는 곳은 여기와 연 적 없는 퀴즈 지우기뿐이다.
 회차의 보이는 퀴즈는 외래 키가 없어 함께 (없음, 0)으로 비운다.
@@ -67,6 +68,20 @@ def _remove_pdf_files(pdf_root: Path | None, classroom_id: int) -> None:
         pass
     except OSError:
         log.exception("강좌 %s의 PDF 파일을 지우지 못했습니다. 다음 차례에 다시 시도합니다.", classroom_id)
+
+
+def delete_cancelled_session_windows(db: sqlite3.Connection, classroom_id: int, session_id: int) -> int:
+    """시작했다가 취소한 회차를 지울 때 그 회차의 출석 창 행만 지운다(002 T041, AC4·AC56).
+
+    출석 창은 코드 난수와 시각뿐이고 학생 기록이 아니다. 열고 닫은 사실은 `events`에 남는다(C6). 시작한 기록이 남지 않은
+    회차(`first_started_at`이 비어 있음)에만 지우고, 그렇지 않으면 아무것도 지우지 않는다. 지운 수를 돌려준다.
+    출석 표시·요청·승인은 지우지 않는다(취소 조건이 막아 이 회차에는 없고, 있어도 이 함수는 건드리지 않는다).
+    """
+    return db.execute(
+        "DELETE FROM attendance_windows WHERE session_id = ? AND classroom_id = ? AND EXISTS ("
+        "SELECT 1 FROM class_sessions WHERE id = ? AND classroom_id = ? AND first_started_at IS NULL)",
+        (session_id, classroom_id, session_id, classroom_id),
+    ).rowcount
 
 
 def _purge_one(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict[str, int] | None:
