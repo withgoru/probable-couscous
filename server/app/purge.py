@@ -9,7 +9,10 @@
 회차의 보이는 퀴즈는 외래 키가 없어 함께 (없음, 0)으로 비운다.
 공개 결과·시도·연결과 슬라이드 PDF 행도 지우고 PDF 파일 폴더도 지운다(006 plan '데이터 모델', T019). 이 표들을 지우는 코드는 여기뿐이다.
 GitHub 저장소에 올린 자료는 지우지 않고 GitHub에 어떤 요청도 보내지 않는다(스펙 오류 표).
-남기는 것: 강좌, 회차, 멤버십(가명), 기록(events, C6). 강좌마다 한 트랜잭션이고, 정리 결과를 같은 트랜잭션에서
+남기는 것: 강좌, 회차, 멤버십(가명), 기록(events, C6).
+교수가 강좌를 삭제할 때(001 T040~T042)는 보관 시각과 상관없이 같은 범위를 바로 지운다: `purge_classroom_now`는 한 트랜잭션으로,
+삭제 처리기처럼 이미 연 트랜잭션 안에서는 `purge_classroom_unlocked`와 (트랜잭션이 끝난 뒤) `remove_pdf_files`를 쓴다.
+지우는 코드가 이 파일 하나뿐이라는 점은 그대로다. 강좌마다 한 트랜잭션이고, 정리 결과를 같은 트랜잭션에서
 `pii_purged` 기록으로 남긴다. 같은 입력에 여러 번 돌려도 결과가 같다: 지운 것이 없고 이미 기록이 있으면 다시 기록하지 않는다.
 """
 
@@ -58,7 +61,7 @@ def _due_classrooms(db: sqlite3.Connection, now: datetime) -> list[int]:
     return [r["id"] for r in rows]
 
 
-def _remove_pdf_files(pdf_root: Path | None, classroom_id: int) -> None:
+def remove_pdf_files(pdf_root: Path | None, classroom_id: int) -> None:
     """강좌의 PDF 폴더를 지운다. 경로는 숫자 번호로만 만든다. 없으면 넘어가고, 못 지우면 기록만 남겨 다음 차례에 다시 한다."""
     if pdf_root is None:
         return
@@ -84,25 +87,40 @@ def delete_cancelled_session_windows(db: sqlite3.Connection, classroom_id: int, 
     ).rowcount
 
 
+def purge_classroom_unlocked(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict[str, int] | None:
+    """한 강좌를 정리한다. 호출하는 쪽이 이미 연 쓰기 트랜잭션 안에서 부른다(강좌 삭제가 `deleted_at`, 이벤트와 한 번에 하려고).
+    기록했으면 지운 수를, 지운 것도 없고 이미 기록이 있으면 None을 돌려준다. 파일은 건드리지 않는다."""
+    counts = identity.forget_classroom_people(db, classroom_id)  # 명단을 가리키므로 먼저 지운다
+    # 보이는 퀴즈 번호가 지울 퀴즈를 가리키지 않게 먼저 비운다(이 열에는 외래 키가 없다)
+    db.execute(
+        "UPDATE class_sessions SET quiz_shown_id = NULL, quiz_result_shown = 0, version = version + 1 "
+        "WHERE classroom_id = ? AND (quiz_shown_id IS NOT NULL OR quiz_result_shown <> 0)",
+        (classroom_id,),
+    )
+    tables = ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES)
+    for table in (*tables, *QUIZ_TABLES, *PUBLISH_TABLES):
+        counts[table] = db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (classroom_id,)).rowcount
+    already = db.execute(
+        "SELECT 1 FROM events WHERE classroom_id = ? AND type = 'pii_purged' LIMIT 1", (classroom_id,)
+    ).fetchone()
+    if already and not any(counts.values()):
+        return None
+    events.record_event(db, classroom_id, "pii_purged", "system", None, None, counts, now)
+    return counts
+
+
 def _purge_one(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict[str, int] | None:
-    """한 강좌를 정리한다. 기록했으면 지운 수를, 지운 것도 없고 이미 기록이 있으면 None을 돌려준다."""
+    """한 강좌를 한 쓰기 트랜잭션으로 정리한다. 중간에 실패하면 그대로 남는다."""
     with transaction(db):
-        counts = identity.forget_classroom_people(db, classroom_id)  # 명단을 가리키므로 먼저 지운다
-        # 보이는 퀴즈 번호가 지울 퀴즈를 가리키지 않게 먼저 비운다(이 열에는 외래 키가 없다)
-        db.execute(
-            "UPDATE class_sessions SET quiz_shown_id = NULL, quiz_result_shown = 0, version = version + 1 "
-            "WHERE classroom_id = ? AND (quiz_shown_id IS NOT NULL OR quiz_result_shown <> 0)",
-            (classroom_id,),
-        )
-        tables = ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES)
-        for table in (*tables, *QUIZ_TABLES, *PUBLISH_TABLES):
-            counts[table] = db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (classroom_id,)).rowcount
-        already = db.execute(
-            "SELECT 1 FROM events WHERE classroom_id = ? AND type = 'pii_purged' LIMIT 1", (classroom_id,)
-        ).fetchone()
-        if already and not any(counts.values()):
-            return None
-        events.record_event(db, classroom_id, "pii_purged", "system", None, None, counts, now)
+        return purge_classroom_unlocked(db, classroom_id, now)
+
+
+def purge_classroom_now(
+    db: sqlite3.Connection, classroom_id: int, now: datetime, pdf_root: Path | None = None
+) -> dict[str, int] | None:
+    """보관 시각과 상관없이 한 강좌를 바로 정리한다(`purge_due`와 같은 범위). 행을 지운 트랜잭션이 끝난 뒤에 PDF 폴더를 지운다."""
+    counts = _purge_one(db, classroom_id, now)
+    remove_pdf_files(pdf_root, classroom_id)
     return counts
 
 
@@ -112,7 +130,7 @@ def purge_due(db: sqlite3.Connection, now: datetime, pdf_root: Path | None = Non
     for classroom_id in _due_classrooms(db, now):
         counts = _purge_one(db, classroom_id, now)
         # 행을 지운 트랜잭션이 끝난 뒤에 파일을 지운다. 이미 정리된 강좌도 남은 파일이 있으면 지운다(멱등)
-        _remove_pdf_files(pdf_root, classroom_id)
+        remove_pdf_files(pdf_root, classroom_id)
         if counts is not None:
             results.append({"classroom_id": classroom_id, "counts": counts})
             log.info("보관 6개월이 지난 강좌 %s의 개인정보를 정리했습니다: %s", classroom_id, counts)
