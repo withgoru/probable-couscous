@@ -1,5 +1,5 @@
 import { ApiError, fetchClassroom, fetchSessions, type Classroom, type ClassSession } from '#lib/api.js';
-import { COURSE_LOAD_FAILED, NOT_FOUND_MESSAGE } from '#lib/courseNotice.js';
+import { COURSE_LOAD_FAILED, DELETED_COURSE_MESSAGE, NOT_FOUND_MESSAGE } from '#lib/courseNotice.js';
 import { isClassScreen } from '#lib/routes.js';
 import type { LayoutLoad } from './$types';
 
@@ -27,6 +27,8 @@ export const load: LayoutLoad = async ({ fetch, params, url, depends }): Promise
 	try {
 		classroom = await fetchClassroom(id, fetch);
 	} catch (e) {
+		// 삭제한 강좌는 소유 교수에게만 이 문구가 온다(남의 강좌는 403/404 그대로 같은 안내)
+		if (e instanceof ApiError && e.status === 404 && e.message === DELETED_COURSE_MESSAGE) return none({ status: 404, message: DELETED_COURSE_MESSAGE });
 		if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return none({ status: 404, message: NOT_FOUND_MESSAGE });
 		if (e instanceof ApiError && e.status === 401) throw e; // 로그인이 풀렸다: 로그인 가드가 맡는다
 		return none({ status: e instanceof ApiError ? e.status : 0, message: COURSE_LOAD_FAILED });

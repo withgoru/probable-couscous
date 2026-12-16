@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api.js';
-import { NOT_FOUND_MESSAGE as NOT_FOUND, SESSIONS_LOAD_FAILED as LOAD_FAILED } from '#lib/courseNotice.js';
+import { DELETED_COURSE_MESSAGE as DELETED, NOT_FOUND_MESSAGE as NOT_FOUND, SESSIONS_LOAD_FAILED as LOAD_FAILED } from '#lib/courseNotice.js';
 
 const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), afterNavigate: vi.fn() }));
 const state = vi.hoisted(() => ({ url: new URL('http://localhost/courses/7/sessions') }));
@@ -74,6 +74,13 @@ describe('강좌 레이아웃 불러오기', () => {
 		expect(fetch).not.toHaveBeenCalled();
 		// 403과 404를 구별해 알려 주지 않는다: 남의 강좌가 있는지 새지 않는다
 		expect(a.notice).toEqual(b.notice);
+	});
+
+	it('삭제된 강좌(404 "삭제된 강좌입니다.")는 그 문구를 그대로 알린다(AC62)', async () => {
+		const r = await run(routed(res(404, { detail: '삭제된 강좌입니다.' }), res(404, { detail: '삭제된 강좌입니다.' })), '7');
+		expect(r.classroom).toBeNull();
+		expect(r.notice).toEqual({ status: 404, message: DELETED });
+		expect(DELETED).toBe('삭제된 강좌입니다.');
 	});
 
 	it('회차 목록만 못 불러오면 강좌는 그대로 두고 실패를 표시한다', async () => {

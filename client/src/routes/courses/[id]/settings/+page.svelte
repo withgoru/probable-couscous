@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
 	import { tick } from 'svelte';
+	import { goto, invalidate } from '$app/navigation';
 	import { cloneClassroom, type Classroom } from '#lib/api.js';
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
 	import ChatStartModeSettings from '#lib/components/ChatStartModeSettings.svelte';
+	import DeleteClassroomDialog from '#lib/components/DeleteClassroomDialog.svelte';
 	import ClassroomForm from '#lib/components/ClassroomForm.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -21,6 +22,8 @@
 	let cloneKey = $state(0);
 	let made = $state<Classroom | null>(null);
 	let archiving = $state(false);
+	let deleting = $state(false);
+	let deleteButton = $state<HTMLButtonElement | null>(null);
 	let cloneButton = $state<HTMLButtonElement | null>(null);
 	let archiveButton = $state<HTMLButtonElement | null>(null);
 	let title = $state<HTMLHeadingElement | null>(null);
@@ -51,6 +54,15 @@
 		await invalidate('app:sessions'); // 배너가 나타나고 이 화면의 보관 버튼은 사라진다
 		await tick();
 		title?.focus();
+	}
+	async function cancelDelete() {
+		deleting = false;
+		await tick();
+		deleteButton?.focus();
+	}
+	async function onDeleted() {
+		// 강좌가 사라졌으니 이 화면에 머물지 않는다. 목록이 "강좌를 삭제했습니다."를 알린다(AC62)
+		await goto('/courses?deleted=1', { invalidateAll: true });
 	}
 	const label = (c: Classroom) => `${c.name}${c.section_name ? ` (${c.section_name})` : ''}`;
 </script>
@@ -107,6 +119,33 @@
 				{/if}
 			</div>
 		</section>
+
+		<!-- 맨 아래: 되돌릴 수 없는 일. 보관한 강좌에서도 쓸 수 있다(AC58) -->
+		<section class="card gap-4" aria-labelledby="course-delete">
+			<div class="card-header">
+				<h2 id="course-delete" class="card-title">강좌 삭제</h2>
+				<p class="card-description">수강생 명단과 기록을 지웁니다. 되돌릴 수 없습니다.</p>
+			</div>
+			<div class="card-content flex flex-col items-start gap-2">
+				<button
+					bind:this={deleteButton}
+					type="button"
+					class="btn btn-destructive"
+					disabled={!!classroom.delete_blocked_reason}
+					aria-describedby={classroom.delete_blocked_reason ? 'delete-blocked' : undefined}
+					onclick={() => (deleting = true)}
+				>
+					강좌 삭제
+				</button>
+				{#if classroom.delete_blocked_reason}
+					<p id="delete-blocked" class="text-sm text-muted-foreground">{classroom.delete_blocked_reason}</p>
+				{/if}
+			</div>
+		</section>
+
+		{#if deleting}
+			<DeleteClassroomDialog {classroom} {onDeleted} onCancel={cancelDelete} />
+		{/if}
 
 		{#if archiving}
 			<ArchiveDialog {classroom} {onArchived} onAlready={() => invalidate('app:sessions')} onCancel={cancelArchive} />
