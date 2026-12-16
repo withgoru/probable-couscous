@@ -1,6 +1,6 @@
 ---
 spec: 001-classroom-entry
-status: stale           # draft | approved | stale
+status: draft           # draft | approved | stale
 updated: 2026-12-16
 ---
 
@@ -22,6 +22,60 @@ updated: 2026-12-16
 | AC22: 수업이 진행 중이면 다시 만들기 확인에 문구가 더해지고, 다시 만들기는 수업 화면에 없다(002 AC59) | 클라이언트만. 강좌의 회차 `status`로 진행 중 여부를 알아 문구를 더한다. 다시 만들기 API는 그대로다 | 002 T049 |
 
 새 구현 작업은 001에 없다. `/sdd-tasks 001`에서는 위 두 AC가 002의 작업으로 덮이는지 대조하는 작업 하나만 더할 것으로 본다. 이 판단은 문서를 읽어 정한 것이고, 구현 전이다.
+
+## 강좌 삭제와 코드 거절 문구에 따른 개정(2026-12-16)
+
+스펙 변경(PR #411: AC54~AC65, #327·#332)에 맞춘 설계다. 새 의존성과 새 기술 선택은 없다. 아래 세 가지가 핵심이다.
+
+1. **삭제는 정리 코드를 즉시 호출한다.** 새로 지우는 코드를 만들지 않는다. `purge.py`의 한 강좌 정리(`_purge_one`과 PDF 폴더 지우기)를 공개 함수 `purge_classroom_now`로 노출하고, 삭제 처리기는 그 함수만 부른다. 003~006의 소스 검사 테스트("이 표들을 지우는 코드는 `purge.py`뿐")가 그대로 통과한다.
+2. **강좌 행은 남기고 `deleted_at`을 채운다(소프트 삭제).** `events`가 `classrooms`를 참조하고 이벤트는 지울 수 없으므로(C6) 행을 지울 수 없다. 이 결과는 스펙의 미결정(이벤트까지 지우기)과 같은 선택 A다. `status` 열의 CHECK는 SQLite에서 고치려면 표를 다시 만들어야 해서 새 상태 값을 더하지 않고 `deleted_at` 열만 더한다. 삭제는 `status`를 `archived`로 두어 기존 "닫힘" 경로도 막는다.
+3. **코드 거절 이유는 검증 결과에 두 가지를 더해 구분한다.** `Outcome.SUPERSEDED`(AC55)와 `Outcome.OTHER_DEVICE`(AC56). 이유별 문구는 서버가 한 곳에서 정하고 화면은 그대로 보여 준다.
+
+### 삭제 처리 순서 (한 쓰기 트랜잭션)
+
+`POST /api/classrooms/{id}/delete`, 본문 `{name}`. 권한은 `classroom.manage`(소유 교수만, C8). 이름이 강좌 이름과 다르면 422(화면은 일치할 때만 버튼을 켜지만 서버도 검사한다, AC61). 처리기는 아래 순서로 한 트랜잭션에서 한다.
+
+1. 이미 `deleted_at`이 있으면 404 "삭제된 강좌입니다."(AC62).
+2. **시작한 적 있는가**(AC59, AC60): 진행 중 강좌이고, `class_sessions.first_started_at`이 있는 회차가 있거나 `attendance_marks`, `chat_messages`, `quiz_answers`에 행이 있거나 `publish_attempts`에 행이 있으면 409 "수업을 시작한 강좌는 먼저 보관해야 삭제할 수 있습니다."(`first_started_at`은 002가 "한 번이라도 시작한 시각"으로 이미 둔다). 보관된 강좌는 이 검사를 건너뛴다.
+3. **공개 진행 중**(AC64): `publish_results`가 아직 없는 `publish_attempts`가 있으면 409 "공개가 끝난 뒤 삭제해 주세요."
+4. `purge_classroom_now`로 6개월 정리와 같은 범위를 지운다(명단, 입장 요청, 기기 인증, 챌린지, 메일 대기, 출석, 채팅, 퀴즈, 공개 기록, `session_pdfs`). 이 안에서 `pii_purged` 기록이 쌓인다.
+5. `classrooms.deleted_at`을 채우고 `status`를 `archived`로 둔다. `invite_token`은 지우지 않는다(AC63의 문구를 정하려면 이 토큰이 삭제된 강좌의 것임을 알아야 한다).
+6. `classroom_deleted` 이벤트를 쌓는다(행위자 교수의 `github_id`, 내용은 비어 있음 — 이메일·이름 금지, AC65).
+7. 트랜잭션이 끝난 뒤 PDF 폴더를 지운다. 못 지우면 기록만 남기고, **하루 한 번 도는 정리 작업이 `deleted_at`이 있는 강좌의 남은 폴더도 다시 지운다**(멱등). 행 정리는 트랜잭션이라 중간에 멈춰도 일부만 남지 않는다(스펙의 "삭제 중 실패").
+
+GitHub에는 요청을 보내지 않는다. `publish_links`(연결 행)만 지우고 저장소 자료는 건드리지 않는다(AC64, 006 규칙).
+
+### `deleted_at`을 읽는 곳
+
+`deleted_at`이 있는 강좌는 한 함수(`classroom_visible`)로 걸러 아래에서 같은 규칙을 쓴다. 이 함수를 쓰지 않는 조회는 테스트가 실패하게 한다(C8의 접근 판단과 같은 방식).
+
+- 목록, 마이페이지 합계(AC62): 제외.
+- 강좌 조회와 모든 `/classrooms/{id}/…`: 404 "삭제된 강좌입니다."(AC62). 권한 판단 함수가 소유 확인 뒤 이 상태를 본다.
+- 보관 해제: 409 "삭제된 강좌는 다시 열 수 없습니다."(`unarchive`가 `deleted_at`을 먼저 검사).
+- `GET /join/{token}`과 학생 쪽 모든 처리기: 삭제된 강좌의 토큰이면 "이 링크는 더 이상 사용할 수 없습니다. 교수님께 문의해 주세요."(AC63). 없는 토큰·재생성으로 무효가 된 토큰의 문구(AC22)와 다르다. 삭제된 강좌의 토큰은 행에 남아 있어서 알아볼 수 있고, 이 구분이 알려 주는 것은 "이 링크가 삭제된 강좌의 것"뿐이다. 기기 로그인 유지는 `classroom_verifications`가 지워져 이어지지 않는다.
+- 002 수업 화면·WebSocket: 연결 때 같은 검사를 한다. 삭제는 수업을 시작하지 않은 강좌나 보관된 강좌만 하므로 진행 중인 연결은 없다.
+
+### 코드 거절 이유 구분 (AC55~AC57, 서버 `challenges.verify_code`)
+
+지금은 다른 기기와 이전 코드가 모두 `GENERIC_WRONG`이고, 이전 코드는 최신 챌린지의 틀린 입력으로 세어져 횟수까지 깎인다. 다음처럼 바꾼다.
+
+| 경우 | 판단 | 결과 | 횟수 |
+|---|---|---|---|
+| 마지막 챌린지가 다른 기기 것(AC56) | `row.device_id != device_id`. 입력한 숫자는 보지 않는다 | `Outcome.OTHER_DEVICE`와 AC56 문구 | 안 깎임, 원래 기기에 영향 없음 |
+| 이전 코드(AC55) | 같은 기기이고 최신 챌린지의 코드와 다르며, 같은 이메일의 직전 `superseded` 챌린지(최대 3건, 10분 안) 중 하나의 코드와 같음 | `Outcome.SUPERSEDED`와 AC55 문구 | 안 깎임 |
+| 틀림, 잠김, 만료, 사용됨 | 지금과 같음(AC30, AC31, AC47) | 문구는 AC57의 표대로 | 지금과 같음 |
+
+최신 챌린지의 코드와 먼저 비교하므로 두 코드가 우연히 같아도 맞는 쪽이 이긴다. 이전 코드 비교는 저장하지 않고 `compute_code`로 계산한다(코드 열 없음 유지).
+
+**AC56 정보 노출 계산(스펙 미결정 질문 답)**: 다른 기기 판단은 입력한 숫자와 무관하게 기기 번호만 본다. 따라서 이 문구는 "그 숫자가 맞다"는 것을 알려 주지 않고, 추측 정확도를 높이지 못한다. 알려 주는 것은 "이 이메일로 다른 기기에서 코드를 요청했다"는 사실뿐이다. 이는 초대 링크를 가진 사람에게 명단 여부를 알리는 AC38의 노출보다 작다. 이전 코드 비교도 이미 무효인 코드에 대한 것이라 현재 코드를 추측하는 데 쓸 수 없다. 이전 코드를 맞히려는 시도는 횟수를 깎지 않지만 이 코드들은 무효라 얻을 것이 없고, 최신 코드의 5회 제한과 60초 재요청 간격(AC30, AC32)은 그대로다. 이 계산이 받아들여지지 않으면 AC56 문구를 AC30 문구로 되돌리는 것이 안전한 후퇴안이다.
+
+### 학생 화면(AC54, AC26)
+
+클라이언트만. 코드 입력 단계에 제목 "메일로 받은 코드", 가운데를 가린 주소(서버가 `maskedEmail`을 응답에 더함. 이메일 응답은 이미 학생이 입력한 값이라 새 노출이 아니다), 출석코드 구분 안내, 로그인 유지 아래 "공용 기기라면 끄세요."를 더한다. 오류 문구는 서버 응답의 `message`를 그대로 보여 준다.
+
+### 설정 탭의 삭제(AC58~AC62)
+
+009의 설정 탭에 '강좌 삭제' 구역을 맨 아래에 더한다. 보관된 강좌의 설정 탭은 읽기 전용이지만 이 구역만 켠다(009 AC17의 예외, 009 정렬은 별도 PR). 꺼진 이유 문구는 서버가 목록 응답에 `delete_blocked_reason`(비어 있으면 삭제 가능)으로 내려 화면이 보여 준다. 확인 창은 이름 입력이 같을 때만 '삭제'를 켠다. 삭제 뒤 목록으로 이동하고 "강좌를 삭제했습니다."를 보인다.
 
 ## 기술 선택과 근거
 
@@ -72,7 +126,7 @@ updated: 2026-12-16
 - `device_logins`: 토큰 해시, `account_id`, `device_id`, `persistent`(로그인 유지), 만료(유지 끔은 24시간 안전 상한), 폐기 시각.
 
 **강좌와 명단 (개인정보는 여기)**
-- `classrooms`: `id`, `owner_github_id`, `name`, `section_name`, `term`(비어 있을 수 있음, 학기 표기는 스펙 미결정이라 화면에서 쓰지 않음), `status`(active/archived), `archived_at`, `invite_token`(고유), `source_classroom_id`(복제 원본), `organization_id`(비어 있음, 자리만. C5), `created_at`.
+- `classrooms`: `id`, `owner_github_id`, `name`, `section_name`, `term`(비어 있을 수 있음, 학기 표기는 스펙 미결정이라 화면에서 쓰지 않음), `status`(active/archived), `archived_at`, `deleted_at`(강좌 삭제, 아래 개정. 마이그레이션 0009가 열만 더한다), `invite_token`(고유), `source_classroom_id`(복제 원본), `organization_id`(비어 있음, 자리만. C5), `created_at`.
 - `roster_entries`: `classroom_id`, `student_no`, `name`, `email_norm`, `created_at`, `removed_at`. 고유: 같은 강좌에서 살아 있는 `email_norm`과 `student_no`는 각각 하나. 한 강좌 200건 상한은 입력 전 같은 쓰기 트랜잭션 안에서 센다.
 - `join_requests`: `classroom_id`, `email_norm`, `name`, `student_no`, `status`(pending/approved/rejected), `created_at`, `decided_at`. 고유: 같은 강좌에서 pending인 `email_norm`은 하나(AC43).
 
@@ -86,7 +140,7 @@ updated: 2026-12-16
 - `mail_outbox`: `id`, `classroom_id`, `kind`, `to_email`, `body_ref`(챌린지 번호), `status`(pending/sent/failed), `attempts`, `next_try_at`, `sent_at`. 발송 뒤 `to_email`은 비운다.
 
 **기록 (C6)**
-- `events`: `id`, `classroom_id`, `type`, `actor_kind`(professor/student/system), `actor_ref`(교수는 `github_id`, 학생은 `membership_id`), `subject_roster_entry_id`(비어 있을 수 있음), `payload`(JSON, 이메일·이름·학번 금지), `created_at`. `BEFORE UPDATE`와 `BEFORE DELETE` 트리거가 오류를 내서 추가만 가능하다. 종류: `code_revealed`, `join_request_approved/rejected`, `roster_removed`, `login_revoked`, `classroom_archived`, `classroom_unarchived`, `pii_purged`.
+- `events`: `id`, `classroom_id`, `type`, `actor_kind`(professor/student/system), `actor_ref`(교수는 `github_id`, 학생은 `membership_id`), `subject_roster_entry_id`(비어 있을 수 있음), `payload`(JSON, 이메일·이름·학번 금지), `created_at`. `BEFORE UPDATE`와 `BEFORE DELETE` 트리거가 오류를 내서 추가만 가능하다. 종류: `code_revealed`, `join_request_approved/rejected`, `roster_removed`, `login_revoked`, `classroom_archived`, `classroom_unarchived`, `classroom_deleted`, `pii_purged`.
 
 **보관 후 6개월 삭제 (C11)**
 하루 한 번 도는 정리 작업이 `archived_at + 6개월`이 지난 강좌에서 `roster_entries`, `member_identities`, `join_requests`, `login_challenges`, `mail_outbox`, `device_logins`와 이들만 가리키던 `accounts`를 지운다(다른 살아 있는 강좌에 쓰이는 계정은 남긴다). `memberships`(가명)와 `events`는 남는다. 정리 결과는 `pii_purged` 기록으로 쌓는다. 작업은 같은 입력에 여러 번 돌려도 결과가 같다.
@@ -106,7 +160,7 @@ updated: 2026-12-16
 
 - HTTP, 교수:
   - `GET /auth/github/login`, `GET /auth/github/callback`, `POST /auth/logout`, `GET /me`, `GET /me/summary`
-  - `GET /classrooms`, `POST /classrooms`, `GET /classrooms/{id}`, `POST /classrooms/{id}/archive`, `POST /classrooms/{id}/unarchive`, `POST /classrooms/{id}/clone`
+  - `GET /classrooms`, `POST /classrooms`, `GET /classrooms/{id}`, `POST /classrooms/{id}/archive`, `POST /classrooms/{id}/unarchive`, `POST /classrooms/{id}/delete`(본문 `{name}`), `POST /classrooms/{id}/clone`
   - `GET /classrooms/{id}/roster`, `POST /classrooms/{id}/roster/import`(CSV), `POST /classrooms/{id}/roster`, `DELETE /classrooms/{id}/roster/{entry}`, `POST /classrooms/{id}/roster/{entry}/revoke-login`
   - `GET /classrooms/{id}/invite`, `POST /classrooms/{id}/invite/regenerate`
   - `GET /classrooms/{id}/join-requests`, `POST …/join-requests/{req}/approve`, `POST …/join-requests/{req}/reject`
@@ -140,6 +194,9 @@ updated: 2026-12-16
 | 7. 닉네임 단어 목록에 부적절한 조합이 없고 200명 안에서 충돌 재시도가 문제없다 | 단위 테스트(한 강좌 200명 생성, 충돌 재시도 횟수 기록)와 사용자가 단어 목록을 검토 | 미확인 |
 | 8. C5를 계정층 표에도 그대로 적용할지 | constitution 문구는 "모든 테이블"이라 계정층 표에는 강의실 식별자가 없다는 점이 걸렸다 | **결정됨(사용자, 2026-11-17)**: 계정층은 정의상 강좌를 넘나들므로 예외로 본다. 강좌에 속한 데이터는 모두 `classroom_id`로 구분한다 |
 | 9. 보관 후 6개월 삭제가 학교 규정과 맞는다 | 학교 정보 보호 담당 확인(스펙 미결정과 같음) | 미확인 |
+| 11. AC56 문구가 코드 추측에 쓰인다 | 개정 절의 계산: 다른 기기 판단이 입력 숫자와 무관하고, 이전 코드는 이미 무효라 새로 알려 주는 것이 없다. 단위 테스트로 "같은 이메일의 다른 기기 입력은 숫자와 상관없이 같은 응답, 횟수 불변"을 확인한다 | 계산 끝. 구현 때 테스트로 고정 |
+| 12. 삭제가 중간에 멈추면 일부만 지워진 채 남는다 | 행 정리는 한 트랜잭션이라 전체가 롤백되는지 시험(중간에 예외를 던지는 가짜 표). PDF 폴더 삭제 실패는 다음 정리 때 이어진다는 시험 | 미확인 |
+| 13. `deleted_at`을 거르지 않는 조회가 남는다 | 강좌를 읽는 모든 모듈에서 `classroom_visible`을 거치는지 소스 검사 테스트(`FROM classrooms`를 쓰는 곳 목록 고정). 새로 생기는 조회는 테스트가 막는다 | 미확인 |
 | 10. 학기 표기(스펙 미결정)가 정해지기 전에는 카드의 "분반 · 학기"를 구현할 수 없다 | 스펙 결정 후 반영. 그 전에는 `term` 열만 만들어 둠 | 미확인 |
 
 ## constitution 점검
@@ -149,14 +206,14 @@ updated: 2026-12-16
 | 원칙 | 충족 방법 |
 |---|---|
 | C5 | 강좌 소속 표는 모두 `classroom_id`를 가지고 모든 조회에 조건으로 쓴다. `classrooms.organization_id`는 자리만. 계정층 표(`professors`, `professor_sessions`, `accounts`, `devices`, `device_logins`)는 강좌를 넘나들어 예외다(사용자 결정 2026-11-17, 위험 8). 예외는 이 층에 한정하고, 새 표를 만들 때마다 계정층인지 강좌 소속인지 plan에 밝힌다 |
-| C6 | `events`는 트리거로 수정·삭제를 막고, 교수 행동(코드 열람, 승인·거절, 빼기, 끊기, 보관)을 쌓는다. 삭제 작업도 `events`는 건드리지 않는다 |
+| C6 | `events`는 트리거로 수정·삭제를 막고, 교수 행동(코드 열람, 승인·거절, 빼기, 끊기, 보관, 강좌 삭제)을 쌓는다. 정리와 강좌 삭제 모두 `events`는 건드리지 않는다. 그래서 강좌 행은 지우지 않고 `deleted_at`으로 숨긴다 |
 | C7 | 계정(`accounts`)·멤버십(`memberships`, 닉네임만)·활동 기록(멤버십 번호만) 세 층. 이메일·이름·학번 열은 `memberships`와 `events`에 없다. 닉네임은 강좌마다 따로 발급 |
 | C8 | `authz.decide` 한 함수. 라우트가 호출하지 않으면 테스트 실패 |
 | C9 | 멤버십과 사람을 잇는 `member_identities`는 `identity` 모듈만 읽는다. 명단·대기 중인 인증 응답에 닉네임을 넣지 않는다(AC17, AC45). 작성자 확인 화면 자체는 004 |
 | C10 | 채팅 이용 안내 문구는 스펙 AC27의 문장 그대로 화면에 둔다. "익명"이라는 단어를 쓰지 않는다 |
-| C11 | 수집은 학번·이름·이메일로 한정(입장 요청은 이름·학번·이메일). 발송 후 메일 표의 수신 주소를 비움. 보관 후 6개월 정리 작업. 학교 규정 확인은 위험 9 |
+| C11 | 수집은 학번·이름·이메일로 한정(입장 요청은 이름·학번·이메일). 발송 후 메일 표의 수신 주소를 비움. 보관 후 6개월 정리 작업과, 교수가 삭제할 때 같은 정리를 즉시 실행(`purge_classroom_now`). 학교 규정 확인은 위험 9 |
 | C12 | 코드가 DB에 먼저 남으므로 메일이 늦어도 교수가 코드를 보고 알려 줄 수 있다. 명단 밖 학생은 입장 요청 경로. `Mailer` 실패는 재시도하되 화면은 막지 않는다 |
-| C13 | 명단, 챌린지, 멤버십, 로그인 상태, 입장 요청, 메일 대기열은 모두 DB가 진실이다. 서버를 다시 시작해도 남는다. 실시간 이벤트는 기록 뒤에 보낸다 |
+| C13 | 명단, 챌린지, 멤버십, 로그인 상태, 입장 요청, 메일 대기열은 모두 DB가 진실이다. 서버를 다시 시작해도 남는다. 실시간 이벤트는 기록 뒤에 보낸다. 삭제는 한 트랜잭션으로 DB에 먼저 쓰고 파일은 그 뒤에 지우며, 파일 삭제 실패는 정리 작업이 이어서 한다 |
 | C14 | 색은 `theme.css` 토큰만 쓴다. 오류와 상태에 아이콘과 문구를 함께 쓰고, 버튼·입력 `h-11`, 코드 입력 72px, 포커스 링 `ring-2 ring-ring ring-offset-2`. 학생 화면 390px 기준 |
 | C15 | `Mailer`, `RoomBus`, `AuthProvider`, `Clock`, 데이터 접근을 인터페이스 뒤에 모으고, 지금 필요 없는 구현은 만들지 않는다 |
 | C16 | 설정 화면, 6개월이 지난 강좌 다시 열기, 출석, 채팅 등 스펙 밖 기능은 만들지 않는다 |
@@ -174,6 +231,17 @@ updated: 2026-12-16
   - (C9에 가까운 확인) 명단 응답과 대기 중인 인증 응답에 닉네임이 없다.
   - (C11) 시계를 6개월 넘겨 정리 작업을 돌리면 개인정보 표가 비고 `memberships`와 `events`는 남으며, 두 번 돌려도 같다.
   - 004에서 만드는 (C9) 신원 조회 테스트는 이 스펙 범위가 아니다.
+- **강좌 삭제 테스트 (개정)**
+  - (C6) 삭제 뒤에도 `events`의 행 수가 줄지 않고 `classroom_deleted`가 늘며, 내용에 이메일·이름·학번이 없다(AC65).
+  - (C7·C11) 삭제 뒤 명단, 입장 요청, 기기 인증, 챌린지, 메일 대기에 그 강좌의 행이 없고 다른 강좌의 행과 계정은 그대로다(AC65). 시작하지 않은 강좌와 보관된 강좌 둘 다 확인한다.
+  - (C11 정리 규칙) 소스 검사: 003~006의 "이 표들을 지우는 코드는 `purge.py`뿐" 테스트가 삭제 처리기를 넣어도 통과한다. 삭제 처리기는 `DELETE`를 직접 쓰지 않는다.
+  - AC59, AC60: 시작한 회차·출석·채팅·퀴즈 응답·공개 시도 각각 하나만 있어도 진행 중 강좌의 삭제가 거절되고, 명단과 회차 준비물만 있으면 삭제된다. 보관된 강좌는 항상 삭제된다.
+  - AC61, AC62: 이름이 다르면 422, 삭제 뒤 목록·마이페이지 합계·강좌 조회·다시 열기 모두 제외되거나 거절된다.
+  - AC63: 삭제된 강좌의 링크 문구가 AC22(재생성)와 AC10(보관)의 문구와 서로 다르다. 로그인 유지 중이던 기기도 같다.
+  - AC64: 공개 진행 중 거절, 삭제가 GitHub 호출을 하지 않는다(가짜 클라이언트 호출 0).
+  - 위험 12: 중간 실패 시 전부 롤백, PDF 폴더 삭제 실패 뒤 정리 작업이 이어서 지운다. 같은 삭제를 두 번 요청해도 두 번째는 404.
+  - 위험 13: 강좌를 읽는 모든 곳이 `classroom_visible`을 거치는지 검사.
+- **코드 거절 문구 테스트 (개정)**: AC55(이전 코드는 문구가 다르고 횟수 불변, 최신 코드와 같으면 최신이 이김), AC56(다른 기기는 입력 숫자와 무관한 같은 응답, 원래 기기의 코드와 횟수 불변), AC57(여섯 가지 원인의 문구가 서로 다름), AC54(제목, 가린 주소, 출석코드 구분 안내, 입력 6칸)와 AC26(공용 기기 안내)은 클라이언트 테스트와 E2E.
 - **단위 테스트**: 이메일 정규화(AC16), 코드 계산·검증·만료·횟수·재요청 간격(AC30~AC32), 기기 묶음(AC33), 닉네임 생성과 충돌, CSV 행 검사(AC14), 200명 상한(AC18), 권한 판단 함수의 행동별 표.
 - **통합 테스트(서버, `OutboxMailer`와 가짜 `Clock`)**: S1~S11 흐름, 교수 소유 확인(AC8), 보관 뒤 접근(AC10), 다시 열기와 6개월 기준(AC52, AC53), 링크 재생성(AC22), 로그인 끊기(AC20), 로그인 유지와 다른 강좌 입장(AC35~AC37), 입장 요청 상태 전이(AC38~AC43), 대기 중인 인증과 `code_revealed` 기록(AC44~AC48), 서버 재시작 뒤 상태 유지(C13), 마이페이지 합계(AC49).
 - **클라이언트 테스트(vitest)**: 학생 4단계 화면의 오류 문구와 비활성 버튼, 오류가 글로 나오는지(AC50).
