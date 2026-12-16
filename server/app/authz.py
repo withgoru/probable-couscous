@@ -154,6 +154,9 @@ def decide(actor: Actor, action: Action | str, classroom: ClassroomRef | None = 
 
     if action is Action.STUDENT_ENTER:
         # 초대 링크로 들어오는 사람은 아직 로그인하지 않았다. 보관된 강좌만 막는다
+        # 삭제된 강좌의 링크는 보관·폐기와 다른 문구를 낸다(001 AC63). 가장 먼저 본다: 삭제는 status도 archived로 둔다
+        if classroom.deleted:
+            return Decision(False, "link_deleted")
         return Decision(True) if classroom.status == "active" else Decision(False, "archived")
 
     if actor.kind == "anonymous":
@@ -233,6 +236,7 @@ _DENIAL: dict[str, tuple[int, str]] = {
     "not_member_chat": (403, "이 강좌에 입장한 학생만 글을 쓸 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "not_member_quiz": (403, "이 강좌에 입장한 학생만 답할 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."),
     "deleted": (404, "삭제된 강좌입니다."),  # 001 AC62
+    "link_deleted": (404, "이 링크는 더 이상 사용할 수 없습니다. 교수님께 문의해 주세요."),  # 001 AC63(학생에게)
     "archived_no_class": (409, "보관된 강좌는 수업을 시작할 수 없습니다."),  # 002 AC11
 }
 _NOT_FOUND = "찾을 수 없는 강좌입니다."
