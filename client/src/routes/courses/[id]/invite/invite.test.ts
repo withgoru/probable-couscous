@@ -3,9 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()) }));
-const api = vi.hoisted(() => ({ regenerateInvite: vi.fn() }));
+const api = vi.hoisted(() => ({ regenerateInvite: vi.fn(), fetchSessions: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
-vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), regenerateInvite: api.regenerateInvite }));
+vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), regenerateInvite: api.regenerateInvite, fetchSessions: api.fetchSessions }));
 
 import { load } from './+page.js';
 import Page from './+page.svelte';
@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	api.fetchSessions.mockReset();
 	vi.clearAllMocks();
 });
 
@@ -86,5 +87,46 @@ describe('초대 링크 탭 화면 (AC14)', () => {
 	it('강좌 안내(없는 강좌)일 때는 본문을 그리지 않는다', () => {
 		show({ classroom: null, invite: null, inviteFailed: false });
 		expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+	});
+});
+
+describe('수업 중 다시 만들기 확인 (AC59)', () => {
+	const sess = (status: string) => [{ id: 1, status }] as never;
+	const page = (sessions: unknown) => ({ classroom: { id: 7 }, invite: INVITE, inviteFailed: false, sessions });
+	const click = () => fireEvent.click(screen.getByRole('button', { name: '링크 다시 만들기' }));
+
+	it('목록은 수업 중이 아니라 해도 새로 받은 목록에 수업 중이 있으면 확인 창이 뜬다', async () => {
+		api.fetchSessions.mockResolvedValue(sess('live'));
+		show(page(sess('ended')));
+		await click();
+		expect((await screen.findByRole('alertdialog')).textContent).toContain('진행 중인 수업이 있습니다');
+		expect(api.fetchSessions).toHaveBeenCalledWith(7);
+		expect(api.regenerateInvite).not.toHaveBeenCalled();
+	});
+
+	it('새로 받은 목록에 수업 중이 없으면 바로 만든다', async () => {
+		api.fetchSessions.mockResolvedValue(sess('ended'));
+		api.regenerateInvite.mockResolvedValue({ token: 'n', url: 'x' });
+		show(page(sess('live')));
+		await click();
+		await waitFor(() => expect(api.regenerateInvite).toHaveBeenCalledWith(7));
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('새로 받지 못하면 받아 둔 목록을 따른다: 수업 중이면 확인 창', async () => {
+		api.fetchSessions.mockRejectedValue(new Error('network'));
+		show(page(sess('live')));
+		await click();
+		await screen.findByRole('alertdialog');
+		expect(api.regenerateInvite).not.toHaveBeenCalled();
+	});
+
+	it('새로 받지 못하면 받아 둔 목록을 따른다: 수업 중이 아니면 바로 만든다', async () => {
+		api.fetchSessions.mockRejectedValue(new Error('network'));
+		api.regenerateInvite.mockResolvedValue({ token: 'n', url: 'x' });
+		show(page(sess('ended')));
+		await click();
+		await waitFor(() => expect(api.regenerateInvite).toHaveBeenCalledTimes(1));
+		expect(screen.queryByRole('alertdialog')).toBeNull();
 	});
 });

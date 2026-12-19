@@ -1,28 +1,54 @@
 <script lang="ts">
+	import { onDestroy, tick } from 'svelte';
 	import { ApiError, regenerateInvite, type Invite } from '#lib/api.js';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import { copyText, selectText } from '#lib/copyText.js';
 
 	let {
 		classroomId,
 		invite,
-		onChanged
-	}: { classroomId: number; invite: Invite; onChanged: () => void | Promise<void> } = $props();
+		onChanged,
+		checkLive
+	}: {
+		classroomId: number;
+		invite: Invite;
+		onChanged: () => void | Promise<void>;
+		/** 클릭할 때 수업이 진행 중인지 새로 확인한다(AC59). 없으면 확인 창 없이 바로 만든다. */
+		checkLive?: () => Promise<boolean>;
+	} = $props();
 
 	// 알림 문구 하나. ok는 보통 알림(role=status), error는 경고(role=alert)로 보인다
 	let message = $state('');
 	let problem = $state<string | null>(null);
 	let busy = $state(false);
+	let confirming = $state(false);
 	let linkInput: HTMLInputElement;
+	let regenButton: HTMLButtonElement;
+	let destroyed = false;
+	onDestroy(() => (destroyed = true));
+
+	function failure(e: unknown) {
+		return e instanceof ApiError
+			? { title: e.message }
+			: { title: '링크를 만들지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
+	}
+
+	// 확인 창을 닫으면 초점을 다시 만들기 버튼으로 돌려준다
+	async function backToButton() {
+		confirming = false;
+		await tick();
+		regenButton?.focus();
+	}
 
 	async function copy() {
 		message = '';
 		problem = null;
-		try {
-			await navigator.clipboard.writeText(invite.url);
+		if (await copyText(invite.url)) {
 			message = '복사했습니다';
-		} catch {
+		} else {
 			// 복사했다고 거짓으로 알리지 않고, 직접 복사할 수 있게 링크를 선택해 둔다
-			linkInput.select();
+			selectText(linkInput);
 			problem = '복사하지 못했습니다. 링크를 선택해 직접 복사해 주세요.';
 		}
 	}
@@ -32,15 +58,41 @@
 		busy = true;
 		message = '';
 		problem = null;
+		if (checkLive) {
+			let live = false;
+			try {
+				live = await checkLive();
+			} catch {
+				live = false;
+			}
+			if (destroyed) return;
+			if (live) {
+				busy = false;
+				confirming = true;
+				return;
+			}
+		}
 		try {
 			await regenerateInvite(classroomId);
 			await onChanged();
 			message = '새 링크를 만들었습니다. 이전 링크는 더 이상 사용할 수 없습니다.';
 		} catch (e) {
-			problem =
-				e instanceof ApiError ? e.message : '링크를 만들지 못했습니다. 네트워크 연결을 확인하고 다시 시도해 주세요.';
+			const f = failure(e);
+			problem = f.hint ? `${f.title} ${f.hint}` : f.title;
 		} finally {
 			busy = false;
+		}
+	}
+
+	// 확인 창에서 누른 경우: 실패는 창 안에 보이고 창은 그대로 둔다
+	async function confirmRegenerate() {
+		try {
+			await regenerateInvite(classroomId);
+			await onChanged();
+			message = '새 링크를 만들었습니다. 이전 링크는 더 이상 사용할 수 없습니다.';
+			return null;
+		} catch (e) {
+			return failure(e);
 		}
 	}
 </script>
@@ -71,7 +123,7 @@
 			</div>
 		</div>
 		<div class="flex flex-wrap items-center gap-3">
-			<button type="button" class="btn btn-outline" onclick={regenerate} disabled={busy}>
+			<button type="button" class="btn btn-outline" onclick={regenerate} disabled={busy} bind:this={regenButton}>
 				{busy ? '만드는 중…' : '링크 다시 만들기'}
 			</button>
 			<p class="text-sm text-muted-foreground">다시 만들면 이전 링크는 바로 사용할 수 없게 됩니다.</p>
@@ -85,3 +137,20 @@
 		{/if}
 	</div>
 </section>
+
+{#if confirming}
+	<ConfirmDialog
+		title="초대 링크를 다시 만들까요?"
+		description="다시 만들면 이전 링크는 바로 사용할 수 없게 됩니다."
+		confirmLabel="링크 다시 만들기"
+		busyLabel="만드는 중…"
+		tone="default"
+		onConfirm={confirmRegenerate}
+		onDone={backToButton}
+		onCancel={backToButton}
+	>
+		<p class="flex items-start gap-2 text-foreground">
+			<Icon name="warning-circle" class="mt-0.5 size-4 shrink-0" />진행 중인 수업이 있습니다. 이전 링크로는 새 학생이 입장할 수 없게 됩니다.
+		</p>
+	</ConfirmDialog>
+{/if}
