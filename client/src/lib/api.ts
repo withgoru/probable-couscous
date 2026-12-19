@@ -750,6 +750,18 @@ export function endSession(classroomId: number, sessionId: number, fetchFn: Fetc
 	return postSession(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/end`);
 }
 
+export type CancelStartCheck = { cancellable: boolean; reason: string | null };
+
+/** 수업 시작을 취소할 수 있는지(AC55, AC57). 못 하면 이유가 함께 온다. */
+export function checkCancelStart(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<CancelStartCheck> {
+	return getJson<CancelStartCheck>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/cancel-start`);
+}
+
+/** 수업 시작 취소(AC55). 그 사이 기록이 생겼으면 ApiError(409, 이유). */
+export function cancelStart(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<StartedSession> {
+	return postSession(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/cancel-start`);
+}
+
 // --- 학생 수업 화면(002) ---------------------------------------------------------------------
 
 export type ClassSessionSummary = {

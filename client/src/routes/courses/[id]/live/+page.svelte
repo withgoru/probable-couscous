@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { ApiError, endSession, fetchDeckNotes, type DeckNotes } from '#lib/api.js';
+	import { ApiError, cancelStart, endSession, fetchDeckNotes, type DeckNotes } from '#lib/api.js';
 	import { frameFocus } from '#lib/frameFocus.js';
 	import { connectClass, type ClassLive, type ClassSnapshot, type GotoFailure } from '#lib/classLive.js';
 	import AttendancePanel from '#lib/components/AttendancePanel.svelte';
 	import AttendanceRequests from '#lib/components/AttendanceRequests.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import MoreMenu from '#lib/components/MoreMenu.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ChatSwitches from '#lib/components/ChatSwitches.svelte';
 	import ProfessorChat from '#lib/components/ProfessorChat.svelte';
@@ -123,6 +124,12 @@
 		return !!el?.closest?.('button, a[href], summary, [role="button"], [role="link"]');
 	}
 
+	/** 더보기 메뉴(열린 메뉴, 메뉴 항목, 여는 버튼). 여기서는 Space·화살표가 메뉴를 다루는 것이지 슬라이드를 넘기지 않는다. */
+	function inMoreMenu(target: EventTarget | null): boolean {
+		const el = target as HTMLElement | null;
+		return !!document.querySelector('[role="menu"]') || !!el?.closest?.('[role="menu"], [role="menuitem"], [data-more-menu-trigger]');
+	}
+
 	/** ←·→를 제 동작으로 쓰는 요소(탭, 라디오, 슬라이더, 메뉴 등). 여기서 화살표는 그 요소 안에서 옮기는 것이다(004 AC12 탭). */
 	function arrowWidget(target: EventTarget | null): boolean {
 		const el = target as HTMLElement | null;
@@ -164,7 +171,7 @@
 	function slideKey(event: KeyboardEvent) {
 		// 확인 창이 열린 동안에는 넘기지 않는다(발표용 리모컨은 화살표 키를 보낸다). 칸·패널 안의 확인 창(퀴즈 마감,
 		// 보낸 자료 거두기 등)은 문서에 있는지로 본다
-		if (endingSessionId !== null || attendanceDialog || document.querySelector('[role="alertdialog"]')) return;
+		if (endingSessionId !== null || cancelingSessionId !== null || attendanceDialog || inMoreMenu(event.target) || document.querySelector('[role="alertdialog"]')) return;
 		if (!showSlides || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
 		// 답 상자처럼 스크롤하는 곳에서 Space는 상자를 넘긴다
 		if (event.key === ' ' && (event.shiftKey || pressable(event.target) || (event.target as Element | null)?.closest?.('[data-scroll-region]'))) return;
@@ -282,6 +289,34 @@
 		endButton?.focus(); // 확인 창을 연 버튼으로 초점을 돌려준다
 	}
 
+	// 수업 시작 취소(AC55, AC57): 더보기 메뉴에서 고르면 확인 창을 연다. 창과 상태는 이 화면이 갖는다.
+	// 취소되면 서버가 회차를 'scheduled'로 발행해 메뉴가 사라지는데, 그래도 창은 요청의 결과를 받아야 한다.
+	// 취소할 회차는 확인 창을 연 때 정한다(다른 탭에서 회차가 바뀌어도 다른 회차를 취소하지 않는다)
+	let cancelingSessionId = $state<number | null>(null);
+	let moreButton = $state<HTMLButtonElement | null>(null);
+
+	async function cancelClassStart() {
+		if (!data.classroom || cancelingSessionId === null) return null;
+		const [classroomId, sessionId] = [data.classroom.id, cancelingSessionId];
+		try {
+			await cancelStart(classroomId, sessionId);
+		} catch (e) {
+			// 409: 그 사이 기록이 생겼다. 서버가 준 이유를 그대로 보이고 수업은 이어진다
+			return e instanceof ApiError
+				? { title: e.message }
+				: { title: '수업 시작을 취소하지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
+		}
+		// 회차 목록(레이아웃)도 새로 받아 회차 화면이 '수업 전'으로 열리게 한다
+		if (alive) await goto(`/courses/${classroomId}/sessions/${sessionId}?cancelled=1`, { invalidateAll: true });
+		return null;
+	}
+
+	async function dismissCancel() {
+		cancelingSessionId = null;
+		await tick();
+		moreButton?.focus(); // 메뉴를 연 버튼으로 초점을 돌려준다
+	}
+
 	function openProjector() {
 		if (data.classroom) window.open(`/courses/${data.classroom.id}/projector`, 'classroom-projector');
 	}
@@ -354,6 +389,12 @@
 				>
 					수업 종료
 				</button>
+				<MoreMenu
+					classroomId={data.classroom.id}
+					sessionId={liveState.session.id}
+					bind:triggerRef={moreButton}
+					onChoose={() => (cancelingSessionId = liveState?.session.id ?? null)}
+				/>
 			{/if}
 		</div>
 	</header>
@@ -367,7 +408,7 @@
 			<p>진행 중인 수업이 없습니다.</p>
 			<a class="btn btn-outline self-start" href="/courses/{data.classroom.id}/sessions">회차 목록으로</a>
 		{:else if liveState.session.status !== 'live'}
-			<p>수업이 끝났습니다.</p>
+			<p>{liveState.session.status === 'scheduled' ? '수업 시작을 취소했습니다.' : '수업이 끝났습니다.'}</p>
 			<a class="btn btn-outline self-start" href="/courses/{data.classroom.id}/sessions/{liveState.session.id}">회차 화면으로</a>
 		{:else}
 			<!-- 자리는 늘 두고 글만 넣는다. 처음부터 있는 알림 자리여야 화면 낭독기가 바뀐 글을 읽는다 -->
@@ -540,5 +581,17 @@
 		onConfirm={endClass}
 		onDone={() => (endingSessionId = null)}
 		onCancel={cancelEnd}
+	/>
+{/if}
+
+{#if cancelingSessionId !== null}
+	<ConfirmDialog
+		title="수업 시작을 취소할까요?"
+		description={`회차가 '수업 전'으로 돌아갑니다.${online ? ` 접속 중인 학생 ${online}명은 대기 화면으로 돌아갑니다.` : ''} 올린 자료는 그대로 남습니다.`}
+		confirmLabel="수업 시작 취소"
+		busyLabel="취소하는 중…"
+		onConfirm={cancelClassStart}
+		onDone={() => (cancelingSessionId = null)}
+		onCancel={dismissCancel}
 	/>
 {/if}

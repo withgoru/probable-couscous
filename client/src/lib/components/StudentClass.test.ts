@@ -727,6 +727,101 @@ describe('수업이 끝나면 (AC38)', () => {
 	});
 });
 
+// --- T047: 수업 시작 취소(AC56) -----------------------------------------------------------------
+
+describe('수업 시작이 취소되면 (AC56)', () => {
+	const status = () => document.querySelector('[data-class-status]') as HTMLElement;
+	const gone = (ended: number[] | undefined) => snapshot({ state: null, liveSessionId: null, endedSessionIds: ended });
+	const startedOnly = (items: unknown[]) => api.fetchClassSessions.mockResolvedValue({ items, live_session_id: null });
+
+	it('다시 보기 없이 대기 화면이 되고 "지금 진행 중인 수업이 없습니다."를 알린다', async () => {
+		mount();
+		await server(snapshot());
+		await server(gone([4, 3])); // 5번은 끝난 회차 목록에 없다
+		expect(screen.getByText(WAITING)).toBeTruthy();
+		expect(screen.queryByText('수업이 끝났습니다.', { selector: ':not([data-class-status])' })).toBeNull();
+		expect(screen.queryByRole('heading', { name: /다시 보기/ })).toBeNull();
+		expect(api.fetchClassLive).not.toHaveBeenCalled();
+		expect(status().textContent).toBe('지금 진행 중인 수업이 없습니다.');
+	});
+
+	it('초점이 수업 화면 안에 있었으면 대기 화면 제목으로 옮긴다', async () => {
+		mount();
+		await server(snapshot());
+		screen.getByRole('button', { name: '다음' }).focus();
+		await server(gone([]));
+		const heading = await screen.findByRole('heading', { level: 1, name: '웹 프로그래밍 · 월수반' });
+		await waitFor(() => expect(document.activeElement).toBe(heading));
+	});
+
+	it('초점이 수업 화면 밖에 있었으면 옮기지 않는다', async () => {
+		mount();
+		await server(snapshot());
+		const next = screen.getByRole('button', { name: '다음' });
+		next.focus();
+		await act(() => next.blur());
+		await server(gone([]));
+		await screen.findByText(WAITING);
+		await act(() => Promise.resolve());
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it('끝난 회차 번호를 모르면(필드 없음) 예전처럼 끝난 것으로 본다', async () => {
+		mount();
+		await server(snapshot());
+		await server(gone(undefined));
+		expect(await screen.findByRole('heading', { level: 1, name: '3주차 1회차 다시 보기' })).toBeTruthy();
+		expect(status().textContent).toBe('수업이 끝났습니다.');
+	});
+
+	it('끝난 회차 목록에 있으면 다시 보기가 열린다', async () => {
+		mount();
+		await server(snapshot());
+		await server(gone([5, 4]));
+		expect(await screen.findByRole('heading', { level: 1, name: '3주차 1회차 다시 보기' })).toBeTruthy();
+		expect(status().textContent).toBe('수업이 끝났습니다.');
+	});
+
+	it('직접 넘겨 보던 중이면 따라가기로 돌아가고, 다시 시작해도 넘기던 위치가 남지 않는다', async () => {
+		await classAt();
+		await act(() => button('다음').click());
+		expect(screen.getByText(/직접 넘겨 보는 중/)).toBeTruthy();
+		await server(gone([]));
+		expect(live.setMode).toHaveBeenLastCalledWith('follow');
+		await server(snapshot());
+		expect(screen.queryByText(/직접 넘겨 보는 중/)).toBeNull();
+		expect(screen.queryByText('수업이 끝났습니다.', { selector: ':not([data-class-status])' })).toBeNull();
+		expect(status().textContent).toBe('수업이 시작되었습니다.');
+	});
+
+	it('취소 → 다시 시작 → 끝남이면 그때는 다시 보기가 열린다', async () => {
+		mount();
+		await server(snapshot());
+		await server(gone([]));
+		await server(snapshot());
+		expect(screen.getByTitle('수업 슬라이드')).toBeTruthy();
+		await server(gone([5]));
+		expect(await screen.findByRole('heading', { level: 1, name: '3주차 1회차 다시 보기' })).toBeTruthy();
+	});
+
+	it('다른 회차가 이미 진행 중이면 그 수업을 바로 보인다', async () => {
+		mount();
+		await server(snapshot());
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, id: 6, title: '3주차 2회차' } }, liveSessionId: 6, endedSessionIds: [] }));
+		expect(screen.getByTitle('수업 슬라이드')).toBeTruthy();
+		expect(screen.queryByText(WAITING)).toBeNull();
+	});
+
+	it('공개 묶음이 있는 취소된 회차는 미리 볼 수 있는 회차에 보인다', async () => {
+		startedOnly([{ id: 5, title: '3주차 1회차', status: 'scheduled', started_at: null, ended_at: null, deck: { id: 9, slide_count: 4, available: true, public: true } }]);
+		mount();
+		await server(snapshot());
+		await server(gone([]));
+		const list = await screen.findByRole('list', { name: '미리 볼 수 있는 회차' });
+		expect(within(list).getByText(/3주차 1회차/)).toBeTruthy();
+	});
+});
+
 describe('지난 회차 (AC39)', () => {
 	it('끝난 회차마다 다시 보기가 있고, 누르면 그 회차를 처음부터 다시 본다', async () => {
 		mount();

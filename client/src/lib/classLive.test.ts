@@ -39,7 +39,7 @@ const LIVE: LiveState = {
 };
 
 type Server = {
-	sessions: { live_session_id: number | null };
+	sessions: { live_session_id: number | null; items?: { id: number; status: string }[] };
 	live: LiveState;
 	fail?: number;
 	/** 004 이전 글(`chat/older`). 없으면 404. */
@@ -1540,5 +1540,40 @@ describe('퀴즈 (005 T014)', () => {
 			expect(await reloads('professor', profLive(), { type: 'quiz.tally', session_id: 5, quiz_id: 1, tally: { total: 1 } })).toBe(false);
 			expect(await reloads('student', studentLive(null), shown(open()))).toBe(false);
 		});
+	});
+});
+
+describe('끝난 회차 번호 (T047, AC56)', () => {
+	it('회차 목록에서 끝난 회차의 번호만 상태와 함께 갱신한다', async () => {
+		const { server, now, snapshots } = setup({
+			server: { sessions: { live_session_id: 5, items: [{ id: 5, status: 'live' }, { id: 4, status: 'ended' }, { id: 6, status: 'scheduled' }] } }
+		});
+		await ready();
+		expect(now()).toMatchObject({ liveSessionId: 5, endedSessionIds: [4] });
+		server.sessions = { live_session_id: null, items: [{ id: 5, status: 'ended' }, { id: 4, status: 'ended' }] };
+		last().push({ type: 'session.updated', session_id: 5, status: 'ended', version: 4 });
+		await vi.runAllTimersAsync();
+		expect(now()).toMatchObject({ liveSessionId: null, state: null, endedSessionIds: [5, 4] });
+		// 상태와 번호는 한 번의 갱신으로 함께 바뀐다(중간 모습이 없다)
+		expect(snapshots.some((s) => s.state === null && s.loaded && s.endedSessionIds?.join() === '4')).toBe(false);
+	});
+
+	it('취소는 session.updated 없이 다시 연결한 뒤에도 목록으로 알 수 있다', async () => {
+		const { server, now } = setup({ server: { sessions: { live_session_id: 5, items: [{ id: 5, status: 'live' }] } } });
+		await ready();
+		expect(now().state?.session.id).toBe(5);
+		last().drop();
+		server.sessions = { live_session_id: null, items: [{ id: 5, status: 'scheduled' }] }; // 끊긴 사이에 취소됐다
+		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
+		await ready();
+		expect(now()).toMatchObject({ state: null, liveSessionId: null, endedSessionIds: [] });
+	});
+
+	it('목록에 items가 없으면 알 수 없다(없음)', async () => {
+		const { fetchFn, now } = setup();
+		const base = fetchFn.getMockImplementation()!;
+		fetchFn.mockImplementation(async (url: string) => (url === '/api/class/7/sessions' ? Response.json({ live_session_id: null }) : base(url)));
+		await ready();
+		expect(now().endedSessionIds).toBeUndefined();
 	});
 });

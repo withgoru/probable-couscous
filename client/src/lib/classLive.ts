@@ -68,6 +68,8 @@ export type ClassSnapshot = {
 	loadError: string | null;
 	/** 처음 불러오기를 마쳤는가. 거짓이면 아직 "수업 없음"인지 모른다. */
 	loaded: boolean;
+	/** 회차 목록에서 받은 끝난 회차의 번호. 모르면(목록을 받기 전, 낡은 서버) 없다. 사라진 회차가 끝났는지 취소됐는지 가른다. */
+	endedSessionIds?: number[];
 };
 export type GotoFailure = { reason: string; message: string };
 
@@ -201,7 +203,7 @@ export function connectClass(classroomId: number, options: Options) {
 	}
 
 	async function fetchAll() {
-		const list = await getJson<{ live_session_id: number | null }>(fetchFn, `/api/class/${classroomId}/sessions`);
+		const list = await getJson<{ live_session_id: number | null; items?: { id: number; status: string }[] }>(fetchFn, `/api/class/${classroomId}/sessions`);
 		const focus = options.sessionId ?? list.live_session_id;
 		const state =
 			focus == null
@@ -213,7 +215,9 @@ export function connectClass(classroomId: number, options: Options) {
 					);
 		// 학생·프로젝터의 최근 30개: 경계 번호를 정해 둔다(004 T031)
 		if (state?.chat) state.chat = windowed(state.chat);
-		return { liveSessionId: list.live_session_id, state };
+		// 끝난 회차는 학생·교수·프로젝터 목록에 늘 있다. 취소된 회차는 예정이거나 목록에 없다
+		const endedSessionIds = Array.isArray(list.items) ? list.items.filter((i) => i.status === 'ended').map((i) => i.id) : undefined;
+		return { liveSessionId: list.live_session_id, state, endedSessionIds };
 	}
 
 	function reload() {
@@ -226,12 +230,12 @@ export function connectClass(classroomId: number, options: Options) {
 		reloadTimer = null;
 		loading = (async () => {
 			try {
-				const { liveSessionId, state } = await fetchAll();
+				const { liveSessionId, state, endedSessionIds } = await fetchAll();
 				if (stopped) return;
 				loadFailures = 0;
 				generation += 1;
 				rememberMine(state);
-				update({ liveSessionId, state, loadError: null, loaded: true });
+				update({ liveSessionId, state, endedSessionIds, loadError: null, loaded: true });
 				const events = queued;
 				queued = [];
 				for (const event of events) {

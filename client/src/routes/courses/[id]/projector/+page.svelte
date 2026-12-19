@@ -33,6 +33,7 @@
 	let toggleFocused = $state(false);
 	let idleTimer: ReturnType<typeof setTimeout> | null = null;
 	let hadClass = $state(false); // 이 화면이 수업을 보이고 있었다(끝나면 "수업이 끝났습니다.")
+	let lastLiveId = $state<number | null>(null); // 마지막으로 보인 진행 중 회차. 사라졌을 때 끝났는지 취소됐는지 가른다
 	let classLive: ClassLive | null = null;
 	let sidebarState = $state<SidebarState>(INITIAL_SIDEBAR);
 	let goto: ((p: { slide: number; click: number }) => void) | null = null;
@@ -43,7 +44,13 @@
 	const current = $derived(liveState?.current ?? null);
 	const offline = $derived(snapshot?.status === 'reconnecting');
 	const heading = $derived(liveState ? `${liveState.session.title} · 프로젝터` : '프로젝터');
-	const ended = $derived(liveState ? liveState.session.status !== 'live' : hadClass);
+	const ended = $derived(liveState ? liveState.session.status !== 'live' : hadClass); // 끝났거나 취소돼 슬라이드를 내린다
+	// 시작이 취소됐다(AC56): 예정으로 돌아갔거나, 보던 회차가 끝난 회차 목록에 없다. 목록을 모르면 끝난 것으로 본다
+	const cancelled = $derived.by(() => {
+		if (liveState) return liveState.session.status === 'scheduled';
+		const known = snapshot?.endedSessionIds;
+		return hadClass && lastLiveId !== null && !!known && !known.includes(lastLiveId);
+	});
 	const showButton = $derived(!fullscreen && (!idle || buttonFocused));
 	// 사이드바 내용이 있을 때만 숨기기·보이기 조작이 있다(AC10). 전체 화면 중에도 쓸 수 있다
 	const hasSidebarContent = $derived(sidebarState.last.quiz !== null || sidebarState.last.chat);
@@ -64,7 +71,10 @@
 	});
 
 	$effect(() => {
-		if (liveState?.session.status === 'live') hadClass = true;
+		if (liveState?.session.status === 'live') {
+			hadClass = true;
+			lastLiveId = liveState.session.id;
+		}
 	});
 
 	// 버튼이 사라지면 blur가 오지 않을 수 있어 초점 표시를 직접 푼다
@@ -169,7 +179,7 @@
 				<p role="status">수업을 불러오는 중…</p>
 			{:else if !liveState || ended}
 				<!-- 프로젝터는 진행 중인 회차를 따라가므로 수업이 끝나면 회차가 사라진다. 보던 수업이었으면 끝났다고 알린다 -->
-				<p>{ended ? '수업이 끝났습니다.' : '진행 중인 수업이 없습니다.'}</p>
+				<p>{cancelled ? '수업 시작이 취소되었습니다. 이 창을 닫아도 됩니다.' : ended ? '수업이 끝났습니다.' : '진행 중인 수업이 없습니다.'}</p>
 			{:else if !deck}
 				<p class="px-8 text-center text-5xl font-bold" aria-hidden="true">{liveState.session.title}</p>
 			{:else if !deck.available}

@@ -318,6 +318,83 @@ describe('슬라이드를 보일 수 없을 때', () => {
 	});
 });
 
+// --- T047: 수업 시작 취소(AC56) -----------------------------------------------------------------
+
+describe('수업 시작이 취소되면 (AC56)', () => {
+	const CANCELLED = '수업 시작이 취소되었습니다. 이 창을 닫아도 됩니다.';
+	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
+	const CHAT: LiveChat = { read_only: false, on_projector: true, messages: [] };
+	const gone = (ended?: number[]) => snapshot({ state: null, liveSessionId: null, endedSessionIds: ended });
+	const sidebar = () => document.querySelector('aside[data-projector-sidebar]:not([inert])');
+	const banner = () => document.querySelector('[data-projector-code-banner]');
+
+	beforeEach(() => {
+		attendance.ids = [];
+		attendance.listener = null;
+	});
+
+	it('진행 중이던 회차가 끝난 회차 목록에 없으면 슬라이드·배너·사이드바를 내리고 취소 문구를 보인다', async () => {
+		await open(snapshot({ state: { ...STATE, attendance: { window: WINDOW }, chat: CHAT } }));
+		await act(() => attendance.listener?.({ status: 'open', code: '482913', slotEndsAt: Date.now() + 9_000, closesAt: Date.now() + 300_000, stale: false, message: null }));
+		expect(banner()).not.toBeNull();
+		expect(sidebar()).not.toBeNull();
+		await server(gone([4]));
+		expect(screen.getByText(CANCELLED)).toBeTruthy();
+		expect(screen.queryByText('수업이 끝났습니다.')).toBeNull();
+		expect(screen.queryByTitle('슬라이드')).toBeNull();
+		expect(banner()).toBeNull();
+		expect(sidebar()).toBeNull();
+	});
+
+	it('회차가 지워져 목록에서 사라져도(빈 목록) 취소다', async () => {
+		await open();
+		await server(gone([]));
+		expect(screen.getByText(CANCELLED)).toBeTruthy();
+	});
+
+	it('예정으로 돌아간 상태를 받아도 취소다', async () => {
+		await open();
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'scheduled' } }, liveSessionId: null }));
+		expect(screen.getByText(CANCELLED)).toBeTruthy();
+		expect(screen.queryByTitle('슬라이드')).toBeNull();
+	});
+
+	it('끝난 회차 목록에 있으면 예전처럼 끝났다고 알린다. 목록을 모르면(필드 없음)도 같다', async () => {
+		await open();
+		await server(gone([5]));
+		expect(screen.getByText('수업이 끝났습니다.')).toBeTruthy();
+		expect(screen.queryByText(CANCELLED)).toBeNull();
+		await server(snapshot());
+		await server(gone(undefined));
+		expect(screen.getByText('수업이 끝났습니다.')).toBeTruthy();
+	});
+
+	it('같은 회차가 다시 시작되면 슬라이드로 돌아오고 취소 문구가 남지 않는다. 그 뒤 끝나면 끝남 문구다', async () => {
+		await open();
+		await server(gone([]));
+		await server(snapshot());
+		expect(screen.getByTitle('슬라이드')).toBeTruthy();
+		expect(screen.queryByText(CANCELLED)).toBeNull();
+		await server(gone([5]));
+		expect(screen.getByText('수업이 끝났습니다.')).toBeTruthy();
+		expect(screen.queryByText(CANCELLED)).toBeNull();
+	});
+
+	it('다른 회차가 시작돼도 돌아오고, 그 회차가 끝나면 끝남 문구다', async () => {
+		await open();
+		await server(gone([]));
+		await server(snapshot({ state: { ...STATE, session: { ...STATE.session, id: 6 } }, liveSessionId: 6 }));
+		expect(screen.getByTitle('슬라이드')).toBeTruthy();
+		await server(gone([6]));
+		expect(screen.getByText('수업이 끝났습니다.')).toBeTruthy();
+	});
+
+	it('수업을 본 적이 없으면 취소 문구를 보이지 않는다', async () => {
+		await open(gone([]));
+		expect(screen.getByText('진행 중인 수업이 없습니다.')).toBeTruthy();
+	});
+});
+
 describe('출석코드 배너 (010 AC1, AC4, 003 AC8, AC9)', () => {
 	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
 	const withWindow = (window: AttendanceWindow | null) => snapshot({ state: { ...STATE, attendance: { window } } });

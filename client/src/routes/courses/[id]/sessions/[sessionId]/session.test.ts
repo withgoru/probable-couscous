@@ -24,6 +24,7 @@ import { load } from './+page.js';
 import SessionPage from './+page.svelte';
 
 afterEach(() => {
+	window.history.replaceState(null, '', '/');
 	cleanup();
 	vi.clearAllMocks();
 });
@@ -194,5 +195,42 @@ describe('없는 회차·다른 강좌의 회차(오류와 예외)', () => {
 		show({ data: data(3, null, { sessionsFailed: true }) });
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.queryByRole('link', { name: '회차 목록으로' })).toBeNull();
+	});
+});
+
+describe('수업 시작을 취소하고 온 뒤(002 AC55, ?cancelled=1)', () => {
+	const NOTICE = '수업 시작을 취소했습니다.';
+	const arrive = () => window.history.replaceState(null, '', '/courses/7/sessions/3?cancelled=1');
+
+	it('수업 전 회차에 한 번 알리고 주소에서 cancelled를 지운다', () => {
+		arrive();
+		show({ data: data(3) });
+		const notice = screen.getByText(NOTICE).closest('[role="status"]')!;
+		expect(notice.className).toContain('alert-info');
+		expect(nav.replaceState).toHaveBeenCalledWith('/courses/7/sessions/3', {});
+	});
+
+	it('값이 없으면 알리지 않는다', () => {
+		show({ data: data(3) });
+		expect(screen.queryByText(NOTICE)).toBeNull();
+		expect(nav.replaceState).not.toHaveBeenCalled();
+	});
+
+	it('다시 수업을 시작하면 사라진다', async () => {
+		arrive();
+		const view = show({ data: data(3) });
+		expect(screen.getByText(NOTICE)).toBeTruthy();
+		await view.rerender({ params: { id: '7', sessionId: '0' }, data: data(3, [session(3, '3주차', 'live')]) });
+		expect(screen.queryByText(NOTICE)).toBeNull();
+		await view.rerender({ params: { id: '7', sessionId: '0' }, data: data(3) });
+		expect(screen.queryByText(NOTICE)).toBeNull();
+	});
+
+	it('다른 회차로 옮기면 그 회차에는 보이지 않는다', async () => {
+		arrive();
+		const view = show({ data: data(3, [session(3, '3주차', 'scheduled'), session(4, '4주차', 'scheduled')]) });
+		expect(screen.getByText(NOTICE)).toBeTruthy();
+		await view.rerender({ params: { id: '7', sessionId: '0' }, data: data(4, [session(3, '3주차', 'scheduled'), session(4, '4주차', 'scheduled')]) });
+		expect(screen.queryByText(NOTICE)).toBeNull();
 	});
 });
