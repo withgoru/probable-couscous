@@ -8,6 +8,7 @@
 	import AttendanceRequests from '#lib/components/AttendanceRequests.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import InviteCopyButton from '#lib/components/InviteCopyButton.svelte';
 	import MoreMenu from '#lib/components/MoreMenu.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ChatSwitches from '#lib/components/ChatSwitches.svelte';
@@ -340,7 +341,7 @@
 		<a href="/courses" class="btn btn-outline self-start">내 강좌로 돌아가기</a>
 	</main>
 {:else}
-	<header class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-3">
+	<header class="relative flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-3">
 		<div class="flex min-w-0 flex-col">
 			<p class="text-sm text-muted-foreground">{data.classroom.name}</p>
 			<h1 class="truncate text-xl font-bold">{liveState?.session.title ?? '수업 화면'}</h1>
@@ -359,6 +360,7 @@
 			{/if}
 			{#if elapsed}<span>경과 {elapsed}</span>{/if}
 			{#if online !== null}<span class="flex items-center gap-1"><Icon name="group" />접속 {online}명{stale}</span>{/if}
+			<InviteCopyButton classroomId={data.classroom.id} />
 			{#if liveState?.session.status === 'live'}
 				<!-- 채팅 읽기 전용(AC9)·프로젝터에 채팅 표시(AC20). 회차가 바뀌면 바꾸던 값과 안내를 새로 시작한다 -->
 				{#key liveState.session.id}

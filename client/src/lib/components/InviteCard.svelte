@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ApiError, regenerateInvite, type Invite } from '#lib/api.js';
 	import Icon from '#lib/components/Icon.svelte';
+	import { copyText, selectText } from '#lib/copyText.js';
 
 	let {
 		classroomId,
@@ -17,12 +18,11 @@
 	async function copy() {
 		message = '';
 		problem = null;
-		try {
-			await navigator.clipboard.writeText(invite.url);
+		if (await copyText(invite.url)) {
 			message = '복사했습니다';
-		} catch {
+		} else {
 			// 복사했다고 거짓으로 알리지 않고, 직접 복사할 수 있게 링크를 선택해 둔다
-			linkInput.select();
+			selectText(linkInput);
 			problem = '복사하지 못했습니다. 링크를 선택해 직접 복사해 주세요.';
 		}
 	}

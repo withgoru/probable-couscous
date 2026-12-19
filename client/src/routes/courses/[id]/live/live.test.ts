@@ -79,7 +79,8 @@ const api = vi.hoisted(() => ({
 	hideChat: vi.fn(),
 	postChat: vi.fn(),
 	saveChatSettings: vi.fn(),
-	runQuiz: vi.fn()
+	runQuiz: vi.fn(),
+	fetchInvite: vi.fn()
 }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
@@ -93,6 +94,7 @@ vi.mock('#lib/api.js', async (original) => ({
 	postChat: api.postChat,
 	saveChatSettings: api.saveChatSettings,
 	runQuiz: api.runQuiz,
+	fetchInvite: api.fetchInvite,
 	fetchAttendanceRequests: api.fetchAttendanceRequests,
 	decideAttendanceRequest: api.decideAttendanceRequest
 }));
@@ -172,6 +174,8 @@ beforeEach(() => {
 	api.endSession.mockReset();
 	api.checkCancelStart.mockReset();
 	api.cancelStart.mockReset();
+	api.fetchInvite.mockReset();
+	api.fetchInvite.mockResolvedValue({ token: 't', url: 'http://x/join/t' });
 	nav.goto.mockClear();
 	api.fetchDeckNotes.mockReset();
 	api.fetchDeckNotes.mockResolvedValue(NOTES);
@@ -205,6 +209,22 @@ describe('위쪽 줄 (AC12)', () => {
 		vi.setSystemTime(new Date('2026-03-04T06:05:00+00:00'));
 		await open();
 		expect(screen.getByRole('banner').textContent).toContain('경과 1시간 5분');
+	});
+
+	it('초대 링크 복사 버튼이 접속 수 바로 뒤에 늘 있고 링크 다시 만들기는 없다 (AC12, AC58, AC59)', async () => {
+		api.fetchInvite.mockResolvedValue({ token: 't', url: 'http://x/join/t' });
+		await open();
+		const top = screen.getByRole('banner');
+		const count = [...top.querySelectorAll('span')].find((s) => s.textContent?.includes('접속 34명'))!;
+		const copy = screen.getByRole('button', { name: '초대 링크 복사' });
+		expect(count.nextElementSibling === copy || count.nextElementSibling?.contains(copy)).toBe(true);
+		expect(screen.queryByText('링크 다시 만들기')).toBeNull();
+	});
+
+	it('접속 수를 몰라도 초대 링크 복사 버튼은 보인다', async () => {
+		api.fetchInvite.mockResolvedValue({ token: 't', url: 'http://x/join/t' });
+		await open(snapshot({ presence: null }));
+		expect(screen.getByRole('button', { name: '초대 링크 복사' })).toBeTruthy();
 	});
 
 	it('접속 수를 아직 모르면 숫자를 지어내지 않는다', async () => {
@@ -913,6 +933,23 @@ describe('수업 시작 취소 (AC12, AC55, AC57, T046)', () => {
 			for (const target of [item, document.body, window]) {
 				for (const key of [' ', 'ArrowRight', 'ArrowLeft', 'Enter']) await fireEvent.keyDown(target, { key });
 			}
+			expect(live.goto).not.toHaveBeenCalled();
+		});
+		it('초대 링크 복사 실패 칸에서 키를 눌러도 슬라이드가 넘어가지 않고, 일반 버튼의 화살표는 그대로 넘긴다', async () => {
+			await ready();
+			Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockRejectedValue(new Error('x')) }, configurable: true });
+			await act(async () => {});
+			await fireEvent.click(screen.getByRole('button', { name: '초대 링크 복사' }));
+			const input = await screen.findByRole('textbox', { name: /초대 링크/ });
+			for (const key of [' ', 'ArrowRight', 'ArrowLeft']) await fireEvent.keyDown(input, { key });
+			for (const key of [' ', 'ArrowRight', 'ArrowLeft']) await fireEvent.keyDown(screen.getByRole('button', { name: '닫기' }), { key });
+			expect(live.goto).not.toHaveBeenCalled();
+			await fireEvent.keyDown(screen.getByRole('button', { name: '프로젝터 화면 열기' }), { key: 'ArrowRight' });
+			expect(live.goto).toHaveBeenCalled();
+		});
+		it('복사 버튼에서 Space는 슬라이드를 넘기지 않는다', async () => {
+			await ready();
+			await fireEvent.keyDown(screen.getByRole('button', { name: '초대 링크 복사' }), { key: ' ' });
 			expect(live.goto).not.toHaveBeenCalled();
 		});
 		it('취소 확인 창이 열린 동안에도 넘기지 않는다', async () => {
