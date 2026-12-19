@@ -7,6 +7,7 @@
 	import QuizForm from '#lib/components/QuizForm.svelte';
 	import QuizResult from '#lib/components/QuizResult.svelte';
 	import QuizStateBadge from '#lib/components/QuizStateBadge.svelte';
+	import SavedNotice from '#lib/components/SavedNotice.svelte';
 	import type { Quiz } from '#lib/quiz.js';
 
 	// 005 관리 페이지의 회차 퀴즈 카드(AC1~AC5). 회차를 바꾸면 관리 페이지가 카드를 새로 만든다({#key}).
@@ -41,6 +42,7 @@
 	let createButton = $state<HTMLButtonElement | null>(null);
 	let heading = $state<HTMLHeadingElement | null>(null);
 	let list = $state<HTMLOListElement | null>(null);
+	let saved = $state<{ show(): void; clear(): void } | null>(null);
 
 	const canCreate = $derived(!archived && session.status !== 'ended');
 	const canEdit = (q: Quiz) => !archived && q.state === 'ready' && session.status !== 'ended';
@@ -83,6 +85,7 @@
 		const target = editing;
 		if (target === null) return;
 		notice = null;
+		saved?.clear();
 		try {
 			if (target === 'new') {
 				const made = await createQuiz(classroomId, session.id, input);
@@ -103,6 +106,7 @@
 			throw e; // 폼이 칸별 오류를 보인다
 		}
 		await closeForm(target);
+		saved?.show(); // 포커스를 돌려보낸 뒤 알린다
 	}
 
 	/** 폼을 닫고 포커스를 누른 버튼(고치기·퀴즈 만들기)으로 돌려보낸다. 그 버튼이 없어졌으면 카드 제목으로. */
@@ -219,6 +223,8 @@
 				</button>
 			{/if}
 		{/if}
+		<!-- 맨 뒤에 둔다: 나타나고 사라져도 위의 줄과 버튼이 움직이지 않는다 -->
+		<SavedNotice bind:this={saved} />
 	</div>
 </section>
 

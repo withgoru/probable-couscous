@@ -116,6 +116,15 @@ describe('회차 화면 틀(AC24, AC25, AC28)', () => {
 		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:sessions'));
 	});
 
+	it('자료 구역 위에 바로 저장된다는 안내가 있고 저장 버튼은 없다 (002 AC52)', () => {
+		show({ data: data(3, [session(3, '3주차', 'scheduled', DECK)]) });
+		const zone = screen.getByRole('region', { name: '자료' });
+		const hint = within(zone).getByText('올리거나 바꾸면 바로 저장됩니다.');
+		const deckCard = within(zone).getByRole('region', { name: '이 회차의 자료' });
+		expect(hint.compareDocumentPosition(deckCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(zone).queryByRole('button', { name: /저장/ })).toBeNull();
+	});
+
 	it('구역이 자료 → 출석 현황 → 퀴즈 → 채팅 기록과 작성자 확인 → 수업 후 공개 순서이고 모두 제목이다', () => {
 		show({ data: data(1) });
 		const names = ['자료', '출석 현황', '퀴즈', '채팅 기록과 작성자 확인', '수업 후 공개'];

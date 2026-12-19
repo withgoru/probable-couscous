@@ -14,6 +14,7 @@
 
 <section class="flex flex-col gap-3" aria-labelledby="zone-materials">
 	<h2 id="zone-materials" class="text-2xl font-semibold tracking-tight">자료</h2>
+	<p class="text-sm text-muted-foreground">올리거나 바꾸면 바로 저장됩니다.</p>
 	<DeckSection {classroomId} {session} {onChanged} />
 	<!-- 준비 요약의 PDF 줄이 오는 자리(002 AC51) -->
 	<div id="zone-pdf" tabindex="-1" class="card rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">
