@@ -426,3 +426,95 @@ describe('이미 지운 퀴즈 지우기 (002 AC51)', () => {
 		await waitFor(() => expect(onChanged).toHaveBeenCalled());
 	});
 });
+
+describe('저장 알림 (002 AC52)', () => {
+	const SAVED = '저장되었습니다.';
+	const open = async (button: string) => {
+		await fireEvent.click(await screen.findByRole('button', { name: button }));
+		return screen.getByRole('form');
+	};
+
+	it('처음에는 빈 role=status 영역이 있고 글이 없다', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		setup();
+		await screen.findByText(/퀴즈가 없습니다/);
+		expect(screen.getByRole('status').textContent?.trim()).toBe('');
+	});
+
+	it('만들기에 성공하면 알린다', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		api.createQuiz.mockResolvedValue(quiz(2, 'ready', { prompt: '새 문제' }));
+		setup();
+		const form = await open('퀴즈 만들기');
+		await fireEvent.input(within(form).getByRole('textbox', { name: '문제' }), { target: { value: '새 문제' } });
+		await fireEvent.click(within(form).getByRole('button', { name: '저장' }));
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+		expect(screen.getByRole('status').textContent).toContain(SAVED);
+	});
+
+	it('고치기에 성공하면 알린다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		api.editQuiz.mockResolvedValue(quiz(1, 'ready', { prompt: '고친 문제' }));
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		await fireEvent.click(within(screen.getByRole('form')).getByRole('button', { name: '저장' }));
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+	});
+
+	it('만들기를 거절당하면 알림이 없다', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		api.createQuiz.mockRejectedValue(new ApiError(422, '문제는 1~300자로 써 주세요.', 'prompt', {}));
+		setup();
+		await open('퀴즈 만들기');
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(screen.getByRole('textbox', { name: '문제' }).getAttribute('aria-invalid')).toBe('true'));
+		expect(screen.queryByText(SAVED)).toBeNull();
+	});
+
+	it('충돌로 거절당하면 알림이 없다', async () => {
+		api.fetchQuizzes.mockResolvedValueOnce([quiz(1, 'ready')]).mockResolvedValue([quiz(1, 'open')]);
+		api.editQuiz.mockRejectedValue(new ApiError(409, '이미 열린 퀴즈는 고칠 수 없습니다.'));
+		setup('live');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		await fireEvent.click(within(screen.getByRole('form')).getByRole('button', { name: '저장' }));
+		await screen.findByRole('alert');
+		expect(screen.queryByText(SAVED)).toBeNull();
+	});
+
+	it('새로 저장을 시작하면 앞의 알림은 지워진다', async () => {
+		api.fetchQuizzes.mockResolvedValue([]);
+		api.createQuiz.mockResolvedValueOnce(quiz(2, 'ready')).mockReturnValueOnce(new Promise(() => {}));
+		setup();
+		await open('퀴즈 만들기');
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		await screen.findByText(SAVED);
+		await fireEvent.click(await screen.findByRole('button', { name: '퀴즈 만들기' }));
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		await waitFor(() => expect(api.createQuiz).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.queryByText(SAVED)).toBeNull());
+	});
+
+	it('퀴즈를 지워도 알림은 없다(AC52 목록에 없다)', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		api.deleteQuiz.mockResolvedValue(undefined);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(api.deleteQuiz).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(screen.queryByText(SAVED)).toBeNull();
+	});
+
+	it('알림 영역은 목록과 버튼 뒤에 있어 나타나고 사라져도 줄이 움직이지 않는다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		setup();
+		await waitFor(() => expect(items()).toHaveLength(1));
+		const region = screen.getByRole('status');
+		for (const el of [items()[0], screen.getByRole('button', { name: '퀴즈 만들기' })])
+			expect(el.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+});
