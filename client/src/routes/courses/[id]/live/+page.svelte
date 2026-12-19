@@ -523,12 +523,13 @@
 			<section class="card pt-2" aria-label="채팅·퀴즈·보내기">
 				{#key liveState.session.id}
 					<Tabs.Root bind:value={sideTab} class="card-content gap-3">
+						<!-- 좁은 폭에서 탭 글자가 줄바꿈되지 않도록 글자 길이대로 나누고 작은 화면에서는 아이콘을 뺀다 -->
 						<Tabs.List class="w-full">
-							<Tabs.Trigger value="chat" class="flex-1">
-								<Icon name="chat-bubble" class="size-4" />채팅 <span class="tabular-nums">{chatCount}</span>
+							<Tabs.Trigger value="chat" class="flex-auto px-2 whitespace-nowrap">
+								<Icon name="chat-bubble" class="size-4 max-sm:hidden" />채팅 <span class="tabular-nums">{chatCount}</span>
 							</Tabs.Trigger>
-							<Tabs.Trigger value="quiz" class="flex-1"><Icon name="help-circle" class="size-4" />퀴즈</Tabs.Trigger>
-							<Tabs.Trigger value="send" class="flex-1"><Icon name="send" class="size-4" />메시지·자료 보내기</Tabs.Trigger>
+							<Tabs.Trigger value="quiz" class="flex-auto px-2 whitespace-nowrap"><Icon name="help-circle" class="size-4 max-sm:hidden" />퀴즈</Tabs.Trigger>
+							<Tabs.Trigger value="send" class="flex-auto px-2 whitespace-nowrap"><Icon name="send" class="size-4 max-sm:hidden" />메시지·자료 보내기</Tabs.Trigger>
 						</Tabs.List>
 						<!-- 패널 안의 목록이 Tab으로 닿으므로 패널 자체는 Tab 정지점이 아니다(학생 화면과 같다) -->
 						<Tabs.Content value="chat" tabindex={-1}>
