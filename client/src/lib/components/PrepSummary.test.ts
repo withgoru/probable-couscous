@@ -31,6 +31,13 @@ describe('준비 요약 (AC51)', () => {
 		for (const text of ['없음', '비어 있음']) for (const el of screen.getAllByText(text)) expect(el.className).toContain('text-warning-text');
 	});
 
+	it('비어 있는 줄은 색만이 아니라 아이콘도 다르다 (C14)', () => {
+		render(PrepSummary, { session: session({ deck: DECK }) });
+		const icon = (name: RegExp) => screen.getByRole('link', { name }).querySelector('svg')!.innerHTML;
+		expect(icon(/슬라이드 PDF/)).not.toBe(icon(/슬라이드 묶음/));
+		expect(icon(/퀴즈/)).toBe(icon(/슬라이드 PDF/));
+	});
+
 	it('공개한 묶음은 공개 문구를 보인다', () => {
 		render(PrepSummary, { session: session({ deck: { ...DECK, public: true } }) });
 		expect(rows()[3]).toBe('학생 공개 공개 · 학생이 언제든 처음부터 끝까지 볼 수 있습니다.');
