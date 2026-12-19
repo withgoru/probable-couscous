@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique, type FocusIssue } from './a11y-helpers';
+import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, expectTargets44, noTransitions, tabTo, unique, type FocusIssue } from './a11y-helpers';
 import { classroomWith } from './helpers';
 
 // 009 T022(AC32, AC33, AC34, C14): 새 정보 구조 화면(강좌 레이아웃과 탭, 회차 목록, 회차 화면, 마이페이지 빈 상태, 보관된 강좌)의
@@ -13,29 +13,6 @@ async function login(browser: Browser, viewport = DESKTOP) {
 	await page.waitForURL('**/courses');
 	await noTransitions(page);
 	return page;
-}
-
-/** 보이는 링크·버튼·탭·입력은 모두 높이 44px 이상이다(AC32). */
-async function expectTargets44(page: Page, screen: string) {
-	const small = await page.evaluate(() => {
-		const found: string[] = [];
-		const targets = document.querySelectorAll<HTMLElement>('a[href], button, [role="tab"], [role="menuitem"], input:not([type="hidden"]), select, textarea');
-		for (const el of targets) {
-			// 줄 전체를 덮는 링크(after:absolute inset-0)는 눌리는 범위인 줄을 잰다(회차 줄)
-			const stretched = getComputedStyle(el, '::after').position === 'absolute' ? el.closest('li') : null;
-			const box = (stretched ?? el).getBoundingClientRect();
-			// 화면 밖에 숨긴 파일 입력(aria-hidden, Tab으로 닿지 않음)은 사람이 쓰지 않는다
-			if (box.width === 0 || box.height === 0 || getComputedStyle(el).visibility === 'hidden' || el.closest('[aria-hidden="true"]')) continue;
-			const type = el.getAttribute('type');
-			// 체크 상자와 스위치는 눌리는 범위(label)를 잰다
-			const inner = (type === 'checkbox' || type === 'radio' || el.getAttribute('role') === 'switch') && el.closest('label') ? el.closest('label')!.getBoundingClientRect() : box;
-			if (inner.height < 43.5) {
-				found.push(`<${el.tagName.toLowerCase()}> ${(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30)}: ${inner.height.toFixed(1)}px`);
-			}
-		}
-		return found;
-	});
-	expect(small, `${screen}: 44px 미만인 요소`).toEqual([]);
 }
 
 /** 화면의 글에 한글 없이 영어 낱말만 있는 것이 없다. 고유 명칭과 약어는 허용한다(AC34). */

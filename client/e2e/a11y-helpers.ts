@@ -117,3 +117,26 @@ export async function expectNoHorizontalScrollOf(page: Page, screen: string) {
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow, `${screen}: 가로로 ${overflow}px 넘침`).toBeLessThanOrEqual(0);
 }
+
+/** 보이는 링크·버튼·탭·입력은 모두 높이 44px 이상이다(AC32). */
+export async function expectTargets44(page: Page, screen: string) {
+	const small = await page.evaluate(() => {
+		const found: string[] = [];
+		const targets = document.querySelectorAll<HTMLElement>('a[href], button, [role="tab"], [role="menuitem"], input:not([type="hidden"]), select, textarea');
+		for (const el of targets) {
+			// 줄 전체를 덮는 링크(after:absolute inset-0)는 눌리는 범위인 줄을 잰다(회차 줄)
+			const stretched = getComputedStyle(el, '::after').position === 'absolute' ? el.closest('li') : null;
+			const box = (stretched ?? el).getBoundingClientRect();
+			// 화면 밖에 숨긴 파일 입력(aria-hidden, Tab으로 닿지 않음)은 사람이 쓰지 않는다
+			if (box.width === 0 || box.height === 0 || getComputedStyle(el).visibility === 'hidden' || el.closest('[aria-hidden="true"]')) continue;
+			const type = el.getAttribute('type');
+			// 체크 상자와 스위치는 눌리는 범위(label)를 잰다
+			const inner = (type === 'checkbox' || type === 'radio' || el.getAttribute('role') === 'switch') && el.closest('label') ? el.closest('label')!.getBoundingClientRect() : box;
+			if (inner.height < 43.5) {
+				found.push(`<${el.tagName.toLowerCase()}> ${(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30)}: ${inner.height.toFixed(1)}px`);
+			}
+		}
+		return found;
+	});
+	expect(small, `${screen}: 44px 미만인 요소`).toEqual([]);
+}
