@@ -172,6 +172,7 @@ test.describe('교수 화면 (노트북)', () => {
 		await page.getByLabel('슬라이드 묶음(zip) 올리기').setInputFiles(DECK_ZIP);
 		const materials = page.getByRole('region', { name: '이 회차의 자료' });
 		await expect(materials.getByText('업로드됨')).toBeVisible();
+		await expect(materials.getByText('저장되었습니다.')).toBeVisible(); // AC52
 		await expect(materials.getByText('슬라이드 4장')).toBeVisible();
 		await expectNoAxeViolations(page, '묶음을 올린 회차 화면');
 		// 학생에게 공개(AC47): 키보드만으로 켠다

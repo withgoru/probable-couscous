@@ -83,7 +83,8 @@ describe('올리기와 바꾸기 (AC5, AC6)', () => {
 		await choose(file);
 		await waitFor(() => expect(onChanged).toHaveBeenCalled());
 		expect(api.uploadDeck).toHaveBeenCalledWith(7, 3, file);
-		expect((await screen.findByRole('status')).textContent).toContain('올렸습니다: a.zip');
+		expect(await screen.findByText('저장되었습니다.')).toBeTruthy();
+		expect(screen.queryByText(/올렸습니다/)).toBeNull(); // 같은 성공을 두 번 알리지 않는다
 	});
 
 	it('올리는 동안에는 다시 고를 수 없고 진행 중임을 알린다', async () => {
@@ -311,5 +312,138 @@ describe('학생에게 공개: 리뷰 뒤 추가', () => {
 		await waitFor(() => expect(onChanged).toHaveBeenCalled());
 		await Promise.resolve();
 		expect(screen.queryByText('공개 여부를 바꾸지 못했습니다.')).toBeNull();
+	});
+});
+
+describe('저장 알림 (AC52)', () => {
+	const SAVED = '저장되었습니다.';
+	const toggle = () => screen.getByRole('switch', { name: '학생에게 공개' }) as HTMLButtonElement;
+	const notice = () => screen.queryByText(SAVED);
+	const reloadFails = () => vi.fn(() => Promise.reject(new Error('reload failed')));
+
+	it('처음에는 빈 role=status 영역이 있고 글이 없다', () => {
+		setup(session('scheduled'));
+		const regions = screen.getAllByRole('status');
+		expect(regions.some((r) => r.textContent?.trim() === '')).toBe(true);
+		expect(notice()).toBeNull();
+	});
+
+	it('올리면 저장되었습니다가 보이고 4초 뒤 사라진다', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			api.uploadDeck.mockResolvedValue(DECK);
+			setup(session('scheduled', null));
+			await choose(new File(['zip'], 'a.zip'));
+			for (let i = 0; i < 20; i++) await Promise.resolve();
+			expect(notice()).toBeTruthy();
+			vi.advanceTimersByTime(4_000);
+			for (let i = 0; i < 10; i++) await Promise.resolve();
+			expect(notice()).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('바꾸기(이미 묶음이 있을 때)도 알린다', async () => {
+		api.uploadDeck.mockResolvedValue(DECK);
+		setup(session('scheduled'));
+		await choose(new File(['zip'], 'b.zip'));
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+	});
+
+	it('올리기가 실패하면 알림 없이 기존 오류만 보인다', async () => {
+		api.uploadDeck.mockRejectedValue(new ApiError(422, '읽을 수 없습니다.'));
+		setup(session('scheduled', null));
+		await choose(new File(['x'], 'b.zip'));
+		expect((await screen.findByRole('alert')).textContent).toContain('읽을 수 없습니다.');
+		expect(notice()).toBeNull();
+	});
+
+	it('이전 성공 알림은 새 올리기가 시작되면 지워져 실패 곁에 남지 않는다', async () => {
+		api.uploadDeck.mockResolvedValueOnce(DECK).mockRejectedValueOnce(new ApiError(422, '읽을 수 없습니다.'));
+		setup(session('scheduled', null));
+		await choose(new File(['x'], 'a.zip'));
+		await screen.findByText(SAVED);
+		await choose(new File(['x'], 'b.zip'));
+		await screen.findByRole('alert');
+		expect(notice()).toBeNull();
+	});
+
+	it('올린 뒤 다시 불러오기가 실패해도 올리지 못했다고 하지 않고 알림은 보인다', async () => {
+		api.uploadDeck.mockResolvedValue(DECK);
+		const onChanged = reloadFails();
+		render(DeckSection, { classroomId: 7, session: session('scheduled', null), onChanged });
+		await choose(new File(['x'], 'a.zip'));
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('지우기가 끝나고 확인 창이 닫힌 뒤에 알린다', async () => {
+		api.removeDeck.mockResolvedValue(undefined);
+		setup(session('scheduled'));
+		await fireEvent.click(screen.getByRole('button', { name: '슬라이드 지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('지우기가 실패하면 알림이 없고 창 안에 오류가 보인다', async () => {
+		api.removeDeck.mockRejectedValue(new ApiError(409, '지울 수 없습니다.'));
+		setup(session('scheduled'));
+		await fireEvent.click(screen.getByRole('button', { name: '슬라이드 지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		expect((await within(dialog).findByRole('alert')).textContent).toContain('지울 수 없습니다.');
+		expect(notice()).toBeNull();
+	});
+
+	it('지운 뒤 다시 불러오기가 실패해도 지우지 못했다고 하지 않고 알림은 보인다', async () => {
+		api.removeDeck.mockResolvedValue(undefined);
+		render(DeckSection, { classroomId: 7, session: session('scheduled'), onChanged: reloadFails() });
+		await fireEvent.click(screen.getByRole('button', { name: '슬라이드 지우기' }));
+		const dialog = await screen.findByRole('alertdialog');
+		await fireEvent.click(within(dialog).getByRole('button', { name: '지우기' }));
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('공개 전환이 끝나면 알린다', async () => {
+		api.setDeckVisibility.mockResolvedValue({ ...DECK, public: true });
+		setup(session('scheduled'));
+		await fireEvent.click(toggle());
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+	});
+
+	it('공개 전환이 실패하면 알림이 없다', async () => {
+		api.setDeckVisibility.mockRejectedValue(new TypeError('x'));
+		setup(session('scheduled'));
+		await fireEvent.click(toggle());
+		await screen.findByRole('alert');
+		expect(notice()).toBeNull();
+	});
+
+	it('공개 전환이 404면(묶음이 이미 지워짐) 구역만 다시 불러오고 알림은 없다', async () => {
+		api.setDeckVisibility.mockRejectedValue(new ApiError(404, '이 회차에 올린 슬라이드가 없습니다.'));
+		const { onChanged } = setup(session('scheduled'));
+		await fireEvent.click(toggle());
+		await screen.findByRole('alert');
+		await waitFor(() => expect(onChanged).toHaveBeenCalled());
+		expect(notice()).toBeNull();
+	});
+
+	it('공개 전환 뒤 다시 불러오기가 실패해도 알림은 보인다', async () => {
+		api.setDeckVisibility.mockResolvedValue({ ...DECK, public: true });
+		render(DeckSection, { classroomId: 7, session: session('scheduled'), onChanged: reloadFails() });
+		await fireEvent.click(toggle());
+		expect(await screen.findByText(SAVED)).toBeTruthy();
+	});
+
+	it('알림 영역은 버튼들 뒤에 있어 나타나고 사라져도 버튼이 움직이지 않는다', () => {
+		setup(session('scheduled'));
+		const region = screen.getAllByRole('status').find((r) => r.textContent?.trim() === '')!;
+		for (const el of [toggle(), screen.getByRole('button', { name: '슬라이드 지우기' }), input()])
+			expect(el.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 });

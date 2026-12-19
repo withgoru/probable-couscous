@@ -3,6 +3,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import SavedNotice from '#lib/components/SavedNotice.svelte';
 	import { PRIVATE_TEXT, PUBLIC_TEXT } from '#lib/deckText.js';
 	import { dateTime } from '#lib/time.js';
 
@@ -24,7 +25,7 @@
 
 	let uploading = $state(false);
 	let problem = $state<string | null>(null);
-	let done = $state<string | null>(null);
+	let saved = $state<{ show(): void; clear(): void } | null>(null);
 	let confirming = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 
@@ -41,20 +42,23 @@
 		const target = { deckId: deck.id, value: !deck.public };
 		pendingPublic = target;
 		publicProblem = null;
-		let saved = false;
+		saved?.clear();
+		let reload = false; // 구역을 다시 불러와야 하는가
+		let ok = false; // 서버에 저장됐는가(404는 아니다)
 		try {
 			await setDeckVisibility(classroomId, session.id, target.value);
-			saved = true;
+			reload = ok = true;
 		} catch (e) {
 			publicProblem =
 				e instanceof ApiError
 					? { title: e.message }
 					: { title: '공개 여부를 바꾸지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 눌러 주세요.' };
-			if (e instanceof ApiError && e.status === 404) saved = true; // 묶음이 이미 지워졌다: 구역을 다시 불러온다
+			if (e instanceof ApiError && e.status === 404) reload = true; // 묶음이 이미 지워졌다: 구역을 다시 불러온다
 		}
 		// 다시 불러오기가 실패해도 저장은 끝났다. 바꾸지 못했다고 하지 않는다
-		if (saved) await Promise.resolve(onChanged()).catch(() => {});
+		if (reload) await Promise.resolve(onChanged()).catch(() => {});
 		pendingPublic = null; // 성공하면 다시 받은 묶음이, 실패하면 원래 값이 보인다
+		if (ok) saved?.show();
 	}
 
 	async function upload(event: Event) {
@@ -63,11 +67,13 @@
 		if (!file) return; // 올리는 동안에는 입력 칸이 흐려져 다시 고를 수 없다
 		uploading = true;
 		problem = null;
-		done = null;
+		saved?.clear();
+		let ok = false;
 		try {
 			await uploadDeck(classroomId, session.id, file);
-			await onChanged();
-			done = `올렸습니다: ${file.name}`; // 파일 이름에 따라 조사가 달라져 이름을 뒤에 둔다
+			ok = true;
+			// 다시 불러오기가 실패해도 올리기는 끝났다
+			await Promise.resolve(onChanged()).catch(() => {});
 		} catch (e) {
 			problem =
 				e instanceof ApiError ? e.message : '슬라이드를 올리지 못했습니다. 네트워크 연결을 확인하고 다시 올려 주세요.';
@@ -75,9 +81,11 @@
 			uploading = false;
 			input.value = ''; // 같은 파일을 다시 골라도 다시 올린다
 		}
+		if (ok) saved?.show();
 	}
 
 	async function remove() {
+		saved?.clear();
 		try {
 			await removeDeck(classroomId, session.id);
 		} catch (e) {
@@ -85,8 +93,8 @@
 				? { title: e.message }
 				: { title: '슬라이드를 지우지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
 		}
-		done = null;
-		await onChanged();
+		// 다시 불러오기가 실패해도 지우기는 끝났다. 알림은 확인 창이 닫힌 뒤(onDone)에 보인다
+		await Promise.resolve(onChanged()).catch(() => {});
 		return null;
 	}
 </script>
@@ -155,7 +163,6 @@
 			{#if uploading}<p class="text-sm" role="status">올리는 중…</p>{/if}
 		</div>
 		{#if problem}<ErrorNotice title={problem} />{/if}
-		{#if done && !uploading}<p class="text-sm" role="status">{done}</p>{/if}
 		{#if deck}
 			<button
 				type="button"
@@ -168,6 +175,8 @@
 				지우기
 			</button>
 		{/if}
+		<!-- 맨 뒤에 둔다: 나타나고 사라져도 위의 버튼이 움직이지 않는다 -->
+		<SavedNotice bind:this={saved} />
 	</div>
 </section>
 
@@ -178,7 +187,10 @@
 		confirmLabel="지우기"
 		busyLabel="지우는 중…"
 		onConfirm={remove}
-		onDone={() => (confirming = false)}
+		onDone={() => {
+			confirming = false;
+			saved?.show(); // 열린 창은 뒤 화면을 읽는 도구에서 가린다. 닫힌 뒤에 알린다
+		}}
 		onCancel={() => (confirming = false)}
 	/>
 {/if}
