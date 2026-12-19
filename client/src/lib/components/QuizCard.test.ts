@@ -290,7 +290,7 @@ describe('그 사이 바뀐 퀴즈(T015 리뷰)', () => {
 		expect(items()).toHaveLength(1);
 		expect((within(items()[0]).getByRole('button', { name: '고치기' }) as HTMLButtonElement).disabled).toBe(false);
 		expect((screen.getByRole('button', { name: '퀴즈 만들기' }) as HTMLButtonElement).disabled).toBe(false);
-		expect(onChanged).not.toHaveBeenCalled(); // 404는 회차를 다시 받지 않는다
+		expect(onChanged).toHaveBeenCalled(); // 다른 곳에서 지워져 퀴즈 수가 달라졌다(002 AC51)
 	});
 
 	it('고치던 퀴즈가 그 사이 열렸으면(409) 폼을 닫고 회차도 다시 받는다', async () => {
@@ -396,5 +396,33 @@ describe('마감한 퀴즈 결과 펼치기(AC25, T016)', () => {
 		await fireEvent.click(a);
 		expect([a, b].map((x) => x.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
 		expect(within(items()[1]).getByRole('list', { name: '선택지별 결과' })).toBeTruthy();
+	});
+});
+
+describe('퀴즈 수 갱신 (002 AC51)', () => {
+	it('만들거나 지우면 회차 목록을 다시 받게 한다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		api.createQuiz.mockResolvedValue(quiz(2, 'ready'));
+		api.deleteQuiz.mockResolvedValue(undefined);
+		const { onChanged } = setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '퀴즈 만들기' }));
+		const form = screen.getByRole('form', { name: '새 퀴즈' });
+		await fireEvent.input(within(form).getByRole('textbox', { name: '문제' }), { target: { value: '새 문제' } });
+		await fireEvent.submit(form);
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+		await fireEvent.click((await screen.findAllByRole('button', { name: '지우기' }))[0]);
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe('이미 지운 퀴즈 지우기 (002 AC51)', () => {
+	it('404여도 회차 목록을 다시 받게 한다', async () => {
+		api.fetchQuizzes.mockResolvedValueOnce([quiz(1, 'ready')]).mockResolvedValue([]);
+		api.deleteQuiz.mockRejectedValue(new ApiError(404, '찾을 수 없는 퀴즈입니다.'));
+		const { onChanged } = setup();
+		await fireEvent.click(await screen.findByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(onChanged).toHaveBeenCalled());
 	});
 });

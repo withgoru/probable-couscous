@@ -12,8 +12,19 @@
 		classroomId,
 		sessionId,
 		title,
-		editable
-	}: { classroomId: number; sessionId: number; title: string; editable: boolean } = $props();
+		editable,
+		onChanged
+	}: {
+		classroomId: number;
+		sessionId: number;
+		title: string;
+		editable: boolean;
+		/** 올리거나 지웠다. 회차 목록의 `pdf`를 쓰는 화면이 다시 받는다(002 AC51). */
+		onChanged?: () => void | Promise<void>;
+	} = $props();
+
+	// 다시 받기가 실패해도 저장은 끝났다
+	const changed = () => void Promise.resolve(onChanged?.()).catch(() => {});
 
 	let loaded = $state(false);
 	let unknown = $state(false); // 올린 PDF가 있는지 확인하지 못했다(없다고 하지 않는다)
@@ -47,6 +58,7 @@
 		try {
 			pdf = await uploadPdf(classroomId, sessionId, file);
 			unknown = false;
+			changed();
 		} catch (e) {
 			problem =
 				e instanceof ApiError
@@ -64,9 +76,12 @@
 		try {
 			await removePdf(classroomId, sessionId);
 			pdf = null;
+			changed();
 		} catch (e) {
-			if (e instanceof ApiError && e.status === 404) pdf = null; // 다른 화면에서 이미 지웠다
-			else
+			if (e instanceof ApiError && e.status === 404) {
+				pdf = null; // 다른 화면에서 이미 지웠다
+				changed();
+			} else
 				problem =
 					e instanceof ApiError
 						? { title: e.message }

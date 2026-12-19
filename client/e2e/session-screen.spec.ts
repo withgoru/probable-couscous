@@ -32,6 +32,18 @@ test('회차 화면: 이름·배지·주 버튼·구역 순서, 이동 경로, �
 	expect(at.every((i) => i >= 0), headings.join(' | ')).toBe(true);
 	expect([...at].sort((a, b) => a - b)).toEqual(at);
 
+	// 준비 요약(002 AC51): 줄을 누르면 그 자료 자리로 초점이 간다
+	const summary = page.getByRole('list', { name: '준비 요약' });
+	await summary.getByRole('link', { name: /슬라이드 PDF/ }).click();
+	await expect(page.locator('#zone-pdf')).toBeFocused();
+	await summary.getByRole('link', { name: /퀴즈/ }).click();
+	await expect(page.locator('#quiz-heading')).toBeFocused();
+	// PDF를 올리면 새로 고치지 않아도 요약이 바뀐다
+	await expect(summary.getByRole('link', { name: /슬라이드 PDF/ })).toContainText('비어 있음');
+	await page.locator('#zone-pdf input[type="file"]').setInputFiles({ name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n') });
+	await expect(summary.getByRole('link', { name: /슬라이드 PDF/ })).toContainText('있음');
+	await expect(summary.getByRole('link', { name: /슬라이드 PDF/ })).not.toContainText('비어');
+
 	const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
 	expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 

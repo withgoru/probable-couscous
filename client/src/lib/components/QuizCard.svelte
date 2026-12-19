@@ -56,6 +56,9 @@
 	}
 	load();
 
+	// 회차 목록의 퀴즈 수(준비 요약, 002 AC51)를 다시 받는다. 실패해도 저장은 끝났다
+	const changed = () => void Promise.resolve(onChanged()).catch(() => {});
+
 	const isConflict = (e: unknown) => e instanceof ApiError && (e.status === 409 || e.status === 404);
 
 	/**
@@ -64,7 +67,8 @@
 	 */
 	async function refresh(e: unknown) {
 		const reloads: Promise<unknown>[] = [load()];
-		if (e instanceof ApiError && e.status === 409) reloads.push(Promise.resolve(onChanged()).catch(() => {}));
+		// 404는 다른 곳에서 지운 것이라 퀴즈 수가 달라졌다
+		if (isConflict(e)) reloads.push(Promise.resolve(onChanged()).catch(() => {}));
 		await Promise.all(reloads);
 	}
 
@@ -83,6 +87,7 @@
 			if (target === 'new') {
 				const made = await createQuiz(classroomId, session.id, input);
 				quizzes = [...(quizzes ?? []), made];
+				changed();
 			} else {
 				const changed = await editQuiz(classroomId, session.id, target, input);
 				quizzes = (quizzes ?? []).map((q) => (q.id === target ? changed : q));
@@ -124,6 +129,7 @@
 			// 이미 지워졌으면(다른 탭) 지운 것과 같다
 			if (e instanceof ApiError && e.status === 404) {
 				await load();
+				changed();
 				return null;
 			}
 			if (isConflict(e)) await refresh(e);
@@ -132,6 +138,7 @@
 				: { title: '퀴즈를 지우지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
 		}
 		quizzes = (quizzes ?? []).filter((q) => q.id !== target.id);
+		changed();
 		return null;
 	}
 </script>

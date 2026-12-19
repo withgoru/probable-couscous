@@ -106,6 +106,7 @@ test("수업 한 번: 시작부터 다시 보기까지 교수·프로젝터·학
     await teacher.waitForURL("**/courses");
     await teacher.goto(`/courses/${room.id}/sessions/${session.id}`);
     await teacher.getByRole("button", { name: "수업 시작" }).click();
+    await teacher.getByRole("alertdialog").getByRole("button", { name: "수업 시작" }).click();
     await expect(teacher).toHaveURL(new RegExp(`/courses/${room.id}/live$`));
     await noTransitions(teacher);
     await expect(

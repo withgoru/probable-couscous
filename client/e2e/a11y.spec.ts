@@ -163,10 +163,10 @@ test.describe('교수 화면 (노트북)', () => {
 		await expect(page.getByRole('heading', { level: 1, name: '1주차 1회차' })).toBeVisible();
 		await noTransitions(page);
 		await expectNoAxeViolations(page, '회차를 만든 회차 화면');
-		// 슬라이드 없이 시작하려 하면 먼저 묻는다(AC9). 여기서는 취소한다
+		// 수업 시작은 항상 먼저 묻고, 슬라이드가 없으면 그 문장도 보인다(AC53). 여기서는 취소한다
 		await page.getByRole('button', { name: '수업 시작' }).click();
 		await expect(page.getByRole('alertdialog')).toContainText('슬라이드 없이 시작할까요?');
-		await expectNoAxeViolations(page, '슬라이드 없이 시작 확인 창');
+		await expectNoAxeViolations(page, '슬라이드 없는 수업 시작 확인 창');
 		await page.keyboard.press('Escape');
 		// 이 회차의 자료(AC5): 테스트용 묶음을 올린다
 		await page.getByLabel('슬라이드 묶음(zip) 올리기').setInputFiles(DECK_ZIP);
@@ -293,6 +293,9 @@ test.describe('002 수업 화면 (AC45)', () => {
 		await expect(prof.getByRole('switch', { name: '학생에게 공개' })).toHaveAttribute('aria-checked', 'true');
 		await expect.poll(async () => (await room.state()).deck.public).toBe(true);
 		await tabTo(prof, prof.getByRole('button', { name: '수업 시작' }), issues);
+		await prof.keyboard.press('Enter');
+		// 확인 창은 '취소'에 초점을 두고 열린다. 창의 수업 시작까지 Tab으로 간다(AC53)
+		await tabTo(prof, prof.getByRole('alertdialog').getByRole('button', { name: '수업 시작' }), issues);
 		await prof.keyboard.press('Enter');
 		await expect(prof).toHaveURL(new RegExp(`/courses/${room.id}/live$`));
 		await noTransitions(prof);
@@ -531,6 +534,9 @@ test.describe('003 출석 (AC28)', () => {
 
 		// 수업 시작 → 교수 수업 화면의 출석코드 상자(AC2~AC5)
 		await tabTo(prof, prof.getByRole('button', { name: '수업 시작' }), issues);
+		await prof.keyboard.press('Enter');
+		// 확인 창은 '취소'에 초점을 두고 열린다. 창의 수업 시작까지 Tab으로 간다(AC53)
+		await tabTo(prof, prof.getByRole('alertdialog').getByRole('button', { name: '수업 시작' }), issues);
 		await prof.keyboard.press('Enter');
 		await expect(prof).toHaveURL(new RegExp(`/courses/${room.id}/live$`));
 		await noTransitions(prof);
