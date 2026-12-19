@@ -74,3 +74,43 @@ test('초대 링크를 복사하고, 새로 만든 링크를 따라가며, 실�
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 	await context.close();
 });
+
+test('수업 중 초대 링크 탭에서 다시 만들기는 확인을 거치고, 수업이 끝나면 바로 만든다 (AC59)', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const room = await classroomWith([], `초대 확인 ${Date.now()}`);
+	const made = await room.api.post(`/api/classrooms/${room.id}/sessions`, { data: { title: '1주차' } });
+	const session = (await made.json()) as { id: number };
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/start`)).status()).toBe(200);
+
+	const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	const page = await context.newPage();
+	await page.goto('/api/auth/github/login');
+	await page.waitForURL('**/courses');
+	await page.goto(`/courses/${room.id}/invite`);
+	await noTransitions(page);
+	const field = page.getByRole('textbox', { name: '초대 링크 주소' });
+	const regen = page.getByRole('button', { name: '링크 다시 만들기' });
+	const first = await field.inputValue();
+
+	await regen.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toContainText('다시 만들면 이전 링크는 바로 사용할 수 없게 됩니다.');
+	await expect(dialog).toContainText('진행 중인 수업이 있습니다. 이전 링크로는 새 학생이 입장할 수 없게 됩니다.');
+	await expectNoAxeViolations(page, '초대 링크 다시 만들기 확인');
+	await dialog.getByRole('button', { name: '취소' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(regen).toBeFocused();
+	expect(await field.inputValue()).toBe(first);
+
+	await regen.click();
+	await dialog.getByRole('button', { name: '링크 다시 만들기' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(field).not.toHaveValue(first);
+	const second = await field.inputValue();
+
+	expect((await room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/end`)).status()).toBe(200);
+	await regen.click();
+	await expect(field).not.toHaveValue(second);
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await context.close();
+});
