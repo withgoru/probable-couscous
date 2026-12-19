@@ -3,6 +3,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import { PRIVATE_TEXT, PUBLIC_TEXT } from '#lib/deckText.js';
 	import { dateTime } from '#lib/time.js';
 
 	// 선택한 회차의 '이 회차의 자료'(002 AC5~AC7, AC47): 슬라이드 묶음(zip) 올리기·바꾸기·지우기, 학생에게 공개.
@@ -92,7 +93,7 @@
 
 <section class="card" aria-labelledby="deck-heading">
 	<div class="card-header flex flex-row items-center justify-between gap-2">
-		<h2 id="deck-heading" class="card-title text-xl">이 회차의 자료</h2>
+		<h2 id="deck-heading" tabindex="-1" class="card-title text-xl">이 회차의 자료</h2>
 		{#if deck}
 			<span class="badge badge-success"><Icon name="check" />업로드됨</span>
 		{:else}
@@ -112,7 +113,7 @@
 			{#if !deck.available}
 				<ErrorNotice title="슬라이드를 열 수 없습니다. 묶음을 다시 올려 주세요." />
 			{/if}
-			<div class="flex flex-col gap-1">
+			<div id="deck-public" tabindex="-1" class="flex flex-col gap-1">
 				<!-- 글자를 눌러도 바뀌고, 누를 수 있는 높이가 44px 이상이다(AC45) -->
 				<label class="flex min-h-11 cursor-pointer items-center gap-3 self-start">
 					<button
@@ -128,9 +129,7 @@
 					<span id="deck-public-label" class="text-sm font-medium">학생에게 공개</span>
 				</label>
 				<p id="deck-public-state" class="text-sm text-muted-foreground">
-					{isPublic
-						? '공개 · 학생이 언제든 처음부터 끝까지 볼 수 있습니다.'
-						: '비공개 · 학생은 수업 중 교수 화면을 따라갈 때만 봅니다.'}
+					{isPublic ? PUBLIC_TEXT : PRIVATE_TEXT}
 				</p>
 				{#if publicProblem}<ErrorNotice title={publicProblem.title} hint={publicProblem.hint} />{/if}
 			</div>

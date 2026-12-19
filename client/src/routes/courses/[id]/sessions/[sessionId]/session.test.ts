@@ -13,7 +13,8 @@ const api = vi.hoisted(() => ({
 	startSession: vi.fn(async () => ({})),
 	resumeSession: vi.fn(async () => ({})),
 	renameSession: vi.fn(),
-	deleteSession: vi.fn()
+	deleteSession: vi.fn(),
+	uploadPdf: vi.fn()
 }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
@@ -74,16 +75,44 @@ describe('회차 화면 틀(AC24, AC25, AC28)', () => {
 		expect(screen.queryByRole('button', { name: '수업 시작' })).toBeNull();
 	});
 
-	it('슬라이드가 없으면 수업 시작 전에 확인 문구를 보이고, 있으면 바로 시작한다', async () => {
-		show({ data: data(3, [session(3, '3주차', 'scheduled')]) });
-		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
-		expect(await screen.findByText('슬라이드 없이 시작할까요?')).toBeTruthy();
-		expect(api.startSession).not.toHaveBeenCalled();
-		cleanup();
+	it('수업 시작은 슬라이드가 있어도 확인을 거쳐 시작한다 (002 AC53)', async () => {
 		show({ data: data(3, [session(3, '3주차', 'scheduled', DECK)]) });
 		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(api.startSession).not.toHaveBeenCalled();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작' }));
 		await waitFor(() => expect(api.startSession).toHaveBeenCalledWith(7, 3));
 		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/live'));
+	});
+
+	it('준비 요약은 수업 전 회차에만, 구역들 위에 있다 (002 AC51)', () => {
+		show({ data: data(3) });
+		const summary = screen.getByRole('list', { name: '준비 요약' });
+		const materials = screen.getByRole('heading', { level: 2, name: '자료' });
+		expect(summary.compareDocumentPosition(materials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		for (const id of [1, 2]) {
+			cleanup();
+			show({ data: data(id) });
+			expect(screen.queryByRole('list', { name: '준비 요약' })).toBeNull();
+		}
+	});
+
+	it('준비 요약의 모든 줄은 초점을 받을 수 있는 자리를 가리킨다 (002 AC51)', async () => {
+		show({ data: data(3, [session(3, '3주차', 'scheduled', DECK)]) });
+		await screen.findByRole('heading', { name: '퀴즈' });
+		const links = within(screen.getByRole('list', { name: '준비 요약' })).getAllByRole('link');
+		expect(links).toHaveLength(4);
+		for (const link of links) expect(document.querySelector(link.getAttribute('href')!)?.getAttribute('tabindex')).toBe('-1');
+	});
+
+	it('자료 구역에 슬라이드 PDF 줄이 있고 올리면 목록을 다시 받는다 (009 AC25, 002 AC51)', async () => {
+		api.uploadPdf.mockResolvedValue({ original_name: 'a.pdf', size_bytes: 1 });
+		show({ data: data(3) });
+		const zone = screen.getByRole('region', { name: '자료' });
+		await within(zone).findByRole('button', { name: /^PDF 올리기/ });
+		const input = zone.querySelector('input[accept=".pdf,application/pdf"]') as HTMLInputElement;
+		await fireEvent.change(input, { target: { files: [new File(['%PDF-'], 'a.pdf')] } });
+		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:sessions'));
 	});
 
 	it('구역이 자료 → 출석 현황 → 퀴즈 → 채팅 기록과 작성자 확인 → 수업 후 공개 순서이고 모두 제목이다', () => {

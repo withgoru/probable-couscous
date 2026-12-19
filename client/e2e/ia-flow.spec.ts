@@ -49,7 +49,7 @@ test('로그인 → 강좌 → 회차 → 자료·퀴즈 → 수업 → 나갔�
 
 	// 회차 화면에서 자료 올리기와 퀴즈 만들기(AC24)
 	await page.getByLabel('슬라이드 묶음(zip) 올리기').setInputFiles(DECK_ZIP);
-	await expect(page.getByRole('region', { name: '이 회차의 자료' }).getByText('슬라이드 4장')).toBeVisible();
+	await expect(page.getByRole('region', { name: '이 회차의 자료' }).getByText('슬라이드 4장', { exact: true })).toBeVisible();
 	const quiz = page.locator('section', { has: page.getByRole('heading', { name: '퀴즈', exact: true }) });
 	await quiz.getByRole('button', { name: '퀴즈 만들기' }).click();
 	const form = quiz.getByRole('form', { name: '새 퀴즈' });
@@ -64,11 +64,12 @@ test('로그인 → 강좌 → 회차 → 자료·퀴즈 → 수업 → 나갔�
 	await page.reload();
 	await expect(page).toHaveURL(sessionUrl);
 	await expect(page.getByRole('heading', { level: 1, name: '1주차' })).toBeVisible();
-	await expect(page.getByText('슬라이드 4장')).toBeVisible();
+	await expect(page.getByText('슬라이드 4장', { exact: true })).toBeVisible();
 	await expect(page.getByText('HTTP에서 안전한 메서드는?')).toBeVisible();
 
 	// 수업 시작 → 수업 화면(메뉴바와 이동 경로가 없다, AC29)
 	await page.getByRole('button', { name: '수업 시작' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: '수업 시작' }).click();
 	await expect(page).toHaveURL(new RegExp(`/courses/${courseId}/live$`));
 	await expect(page.getByRole('heading', { level: 1, name: '1주차' })).toBeVisible();
 	await expect(page.getByRole('navigation', { name: '이동 경로' })).toHaveCount(0);

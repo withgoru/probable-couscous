@@ -56,7 +56,7 @@
 	<AlertDialog.Portal>
 		<AlertDialog.Overlay class="fixed inset-0 z-50 bg-foreground/50" />
 		<AlertDialog.Content
-			class="dialog fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2"
+			class="dialog fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto -translate-x-1/2 -translate-y-1/2"
 			onOpenAutoFocus={(e) => {
 				e.preventDefault();
 				cancelButton?.focus();
@@ -69,9 +69,12 @@
 		>
 			<div class="flex flex-col gap-2">
 				<AlertDialog.Title class="text-lg font-semibold">{title}</AlertDialog.Title>
-				<AlertDialog.Description class="text-sm text-muted-foreground">{description}</AlertDialog.Description>
 			</div>
-			{@render children?.()}
+			<!-- 설명 아래에 더한 내용도 창을 열 때 함께 읽히게 설명 안에 둔다 -->
+			<AlertDialog.Description class="-mt-2 flex flex-col gap-3 text-sm">
+				<p class="text-muted-foreground">{description}</p>
+				{@render children?.()}
+			</AlertDialog.Description>
 			{#if problem}<ErrorNotice title={problem.title} hint={problem.hint} />{/if}
 			<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
 				<AlertDialog.Cancel bind:ref={cancelButton} class="btn btn-outline" disabled={pending}>취소</AlertDialog.Cancel>

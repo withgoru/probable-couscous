@@ -49,41 +49,75 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('수업 시작 (AC9)', () => {
-	it('예정 회차에 수업 시작이 보이고, 누르면 시작한 뒤 교수 수업 화면으로 간다', async () => {
+	const open = async () => {
+		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
+		return screen.findByRole('alertdialog');
+	};
+	const confirm = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작' }));
+	const NO_SLIDES = '슬라이드 없이 시작할까요? 메시지·자료 보내기만 쓸 수 있습니다.';
+
+	it('누르면 항상 요약과 안내가 있는 확인이 먼저 나오고, 확인하면 시작해 교수 수업 화면으로 간다 (AC53)', async () => {
 		api.startSession.mockResolvedValue({ ...session(3, '3회차', 'live'), version: 1 });
 		const { onChanged } = setup(session(3, '3회차', 'scheduled'));
-		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
+		const dialog = await open();
+		expect(dialog.textContent).toContain('학생이 입장하는 수업이 시작됩니다.');
+		expect(dialog.textContent).not.toContain('슬라이드 없이 시작할까요?');
+		expect(within(dialog).getByRole('list', { name: '준비 요약' }).textContent).toContain('a.zip');
+		expect(within(dialog).queryAllByRole('link')).toEqual([]);
+		expect(api.startSession).not.toHaveBeenCalled();
+		await confirm(dialog);
 		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/live'));
 		expect(api.startSession).toHaveBeenCalledWith(7, 3);
 		expect(onChanged).toHaveBeenCalled();
 	});
 
-	it('슬라이드가 없으면 먼저 확인한다', async () => {
+	it('취소하면 아무것도 바뀌지 않고 초점이 수업 시작으로 돌아온다', async () => {
+		const { onChanged } = setup(session(3, '3회차', 'scheduled'));
+		await fireEvent.click(within(await open()).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '수업 시작' })));
+		expect(api.startSession).not.toHaveBeenCalled();
+		expect(onChanged).not.toHaveBeenCalled();
+		expect(nav.goto).not.toHaveBeenCalled();
+	});
+
+	it('슬라이드가 없으면 비어 있음과 슬라이드 없음 문장이 함께 보인다', async () => {
 		api.startSession.mockResolvedValue({ ...session(3, '3회차', 'live', null), version: 1 });
 		setup(session(3, '3회차', 'scheduled', null));
-		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
-		const dialog = await screen.findByRole('alertdialog');
-		expect(dialog.textContent).toContain('슬라이드 없이 시작할까요?');
-		expect(dialog.textContent).toContain('메시지·자료 보내기만 쓸 수 있습니다.');
-		expect(api.startSession).not.toHaveBeenCalled();
-		await fireEvent.click(within(dialog).getByRole('button', { name: '슬라이드 없이 시작' }));
+		const dialog = await open();
+		expect(dialog.textContent).toContain(NO_SLIDES);
+		expect(dialog.textContent).toContain('비어 있음');
+		await confirm(dialog);
 		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/live'));
 	});
 
-	it('열 수 없는 묶음도 슬라이드가 없는 것과 같이 확인한다', async () => {
+	it('열 수 없는 묶음도 슬라이드 없음 문장이 보인다', async () => {
 		setup(session(3, '3회차', 'scheduled', { ...DECK, available: false }));
-		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
-		expect((await screen.findByRole('alertdialog')).textContent).toContain('슬라이드 없이 시작할까요?');
+		expect((await open()).textContent).toContain(NO_SLIDES);
+	});
+
+	it('확인 창의 설명에 안내, 준비 요약, 슬라이드 없음 문장이 함께 묶여 읽힌다', async () => {
+		setup(session(3, '3회차', 'scheduled', null));
+		const dialog = await open();
+		const described = dialog.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent).join(' ');
+		for (const text of ['학생이 입장하는 수업이 시작됩니다.', '비어 있음', '슬라이드 없이 시작할까요?']) expect(described).toContain(text);
+	});
+
+	it('시작에 실패하면 초점이 수업 시작에 남는다', async () => {
+		api.startSession.mockRejectedValue(new TypeError('Failed to fetch'));
+		setup(session(3, '3회차', 'scheduled'));
+		await confirm(await open());
+		await screen.findByRole('alert');
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '수업 시작' })));
 	});
 
 	it('시작하는 동안에는 다시 누를 수 없다', async () => {
 		api.startSession.mockReturnValue(new Promise(() => {}));
 		setup(session(3, '3회차', 'scheduled'));
-		const button = screen.getByRole('button', { name: '수업 시작' }) as HTMLButtonElement;
-		await fireEvent.click(button);
-		await fireEvent.click(button);
+		await confirm(await open());
+		const button = (await screen.findByRole('button', { name: '시작하는 중…' })) as HTMLButtonElement;
+		expect(button.disabled).toBe(true);
 		expect(api.startSession).toHaveBeenCalledTimes(1);
-		expect(screen.getByRole('button', { name: '시작하는 중…' })).toBeTruthy();
 	});
 });
 
@@ -106,6 +140,7 @@ describe('다른 회차가 진행 중 (AC10)', () => {
 		api.startSession.mockRejectedValue(new ApiError(409, LIVE_ELSEWHERE, undefined, { live_session_id: 1 }));
 		const { onChanged, onSelect } = setup(session(3, '3회차', 'scheduled'));
 		await fireEvent.click(screen.getByRole('button', { name: '수업 시작' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '수업 시작' }));
 		expect((await screen.findByRole('alert')).textContent).toContain(LIVE_ELSEWHERE);
 		expect(onChanged).toHaveBeenCalled();
 		await fireEvent.click(screen.getByRole('button', { name: '진행 중인 회차로 가기' }));

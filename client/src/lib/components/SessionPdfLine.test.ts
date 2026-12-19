@@ -17,7 +17,7 @@ const MB = 1024 * 1024;
 const ROW = { id: 3, title: '3주차 1회차' };
 const pdf = (file: File = new File(['%PDF-1.7'], 'week03.pdf', { type: 'application/pdf' })) => file;
 
-function setup(props: { editable?: boolean } = {}) {
+function setup(props: { editable?: boolean; onChanged?: () => void } = {}) {
 	return render(SessionPdfLine, { classroomId: 7, sessionId: ROW.id, title: ROW.title, editable: true, ...props });
 }
 const fileInput = (c: HTMLElement) => c.querySelector('input[type="file"]') as HTMLInputElement;
@@ -202,5 +202,33 @@ describe('접근성 (AC26)', () => {
 		await screen.findByText('week03.pdf · 1.0MB');
 		expect(screen.getAllByRole('status')).toHaveLength(1);
 		expect(screen.getByRole('status').textContent).toContain('week03.pdf');
+	});
+});
+
+describe('바뀜 알림 (002 AC51)', () => {
+	it('올리기와 지우기에 성공하면 알리고, 실패하면 알리지 않는다', async () => {
+		const onChanged = vi.fn();
+		api.uploadPdf.mockRejectedValueOnce(new ApiError(422, '거절')).mockResolvedValue({ original_name: 'a.pdf', size_bytes: 1 });
+		api.removePdf.mockResolvedValue(undefined);
+		const { container } = setup({ onChanged });
+		await screen.findByText('아직 없음');
+		await choose(container, pdf());
+		await screen.findByRole('alert');
+		expect(onChanged).not.toHaveBeenCalled();
+		await choose(container, pdf());
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+		await fireEvent.click(await screen.findByRole('button', { name: /^PDF 지우기/ }));
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe('이미 지운 PDF 지우기 (002 AC51)', () => {
+	it('404여도 알린다', async () => {
+		const onChanged = vi.fn();
+		api.fetchPdfInfo.mockResolvedValue({ original_name: 'a.pdf', size_bytes: 1 });
+		api.removePdf.mockRejectedValue(new ApiError(404, '없음'));
+		setup({ onChanged });
+		await fireEvent.click(await screen.findByRole('button', { name: /^PDF 지우기/ }));
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 	});
 });

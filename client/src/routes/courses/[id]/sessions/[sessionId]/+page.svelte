@@ -4,6 +4,7 @@
 	import type { ClassSession } from '#lib/api.js';
 	import ClassStart from '#lib/components/ClassStart.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import PrepSummary from '#lib/components/PrepSummary.svelte';
 	import SessionActions from '#lib/components/SessionActions.svelte';
 	import AttendanceZone from './AttendanceZone.svelte';
 	import ChatZone from './ChatZone.svelte';
@@ -53,8 +54,12 @@
 					/>
 				{/key}
 			</header>
+			<!-- 수업 전 회차의 준비 요약(002 AC51) -->
+			{#if session.status === 'scheduled'}
+				<div class="flex flex-col gap-2"><PrepSummary {session} /></div>
+			{/if}
 			{#key session.id}
-				<MaterialsZone classroomId={classroom.id} {session} onChanged={reload} />
+				<MaterialsZone classroomId={classroom.id} {session} archived={classroom.status === 'archived'} onChanged={reload} />
 				<AttendanceZone classroomId={classroom.id} {session} />
 				<QuizZone classroomId={classroom.id} {session} archived={classroom.status === 'archived'} onChanged={reload} />
 				<ChatZone classroomId={classroom.id} {session} />
