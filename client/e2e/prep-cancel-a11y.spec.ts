@@ -250,3 +250,48 @@ for (const [name, viewport] of SIZES) {
 		expect(unique(issues)).toEqual([]);
 	});
 }
+
+// 옆 패널 탭(채팅·퀴즈·메시지·자료 보내기)이 줄바꿈 없이 탭 줄 안에 들어가고 서로 겹치지 않는다.
+test('옆 패널 탭이 모든 폭에서 한 줄로 들어간다(채팅 수 0과 네 자리)', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const { room } = await startedRoom('옆 패널 탭');
+	const page = await login(browser, { width: 1280, height: 800 });
+	await openLive(page, room.id);
+	const tablist = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: /^채팅/ }) });
+	for (const count of ['0', '8888']) {
+		await tablist.locator('.tabular-nums').first().evaluate((el, text) => (el.textContent = text), count);
+		for (const width of [1280, 1024, 390, 320]) {
+			await page.setViewportSize({ width, height: 800 });
+			const where = `폭 ${width}px, 채팅 ${count}`;
+			const found = await tablist.evaluate((list) => {
+				const problems: string[] = [];
+				if (list.scrollWidth > list.clientWidth + 1) problems.push(`탭 줄 가로 넘침 ${list.scrollWidth}>${list.clientWidth}`);
+				if (list.scrollHeight > list.clientHeight + 1) problems.push(`탭 줄 세로 넘침 ${list.scrollHeight}>${list.clientHeight}`);
+				const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
+				const rects = tabs.map((t) => t.getBoundingClientRect());
+				tabs.forEach((t, i) => {
+					const label = (t.textContent ?? '').trim();
+					if (t.scrollWidth > t.clientWidth + 1) problems.push(`${label}: 탭 안에서 가로 넘침`);
+					if (t.scrollHeight > t.clientHeight + 1) problems.push(`${label}: 탭 안에서 세로 넘침`);
+					if (rects[i].height < 44) problems.push(`${label}: 높이 ${rects[i].height} < 44`);
+					// 글자가 한 줄이다(줄 높이의 1.5배 미만)
+					const range = document.createRange();
+					range.selectNodeContents(t);
+					const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top / 4)));
+					const lh = parseFloat(getComputedStyle(t).lineHeight) || 20;
+					const box = range.getBoundingClientRect();
+					if (box.height > lh * 1.5) problems.push(`${label}: 여러 줄(${box.height}px, ${lines.size}묶음)`);
+					const lr = list.getBoundingClientRect();
+					if (rects[i].left < lr.left - 1 || rects[i].right > lr.right + 1) problems.push(`${label}: 탭 줄 밖`);
+					if (box.left < rects[i].left - 1 || box.right > rects[i].right + 1) problems.push(`${label}: 글자가 탭 밖`);
+					for (let j = i + 1; j < tabs.length; j++) {
+						const o = rects[j];
+						if (Math.min(rects[i].right, o.right) - Math.max(rects[i].left, o.left) > 1) problems.push(`겹침: ${i}-${j}`);
+					}
+				});
+				return problems;
+			});
+			expect(found, where).toEqual([]);
+		}
+	}
+});
