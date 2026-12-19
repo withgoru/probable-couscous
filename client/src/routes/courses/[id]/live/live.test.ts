@@ -71,6 +71,8 @@ const api = vi.hoisted(() => ({
 	fetchDeckNotes: vi.fn(),
 	sendItem: vi.fn(),
 	endSession: vi.fn(),
+	checkCancelStart: vi.fn(),
+	cancelStart: vi.fn(),
 	controlAttendance: vi.fn(),
 	fetchAttendanceRequests: vi.fn(),
 	decideAttendanceRequest: vi.fn(),
@@ -84,6 +86,8 @@ vi.mock('#lib/api.js', async (original) => ({
 	fetchDeckNotes: api.fetchDeckNotes,
 	sendItem: api.sendItem,
 	endSession: api.endSession,
+	checkCancelStart: api.checkCancelStart,
+	cancelStart: api.cancelStart,
 	controlAttendance: api.controlAttendance,
 	hideChat: api.hideChat,
 	postChat: api.postChat,
@@ -166,6 +170,8 @@ beforeEach(() => {
 	api.saveChatSettings.mockReset();
 	api.sendItem.mockReset();
 	api.endSession.mockReset();
+	api.checkCancelStart.mockReset();
+	api.cancelStart.mockReset();
 	nav.goto.mockClear();
 	api.fetchDeckNotes.mockReset();
 	api.fetchDeckNotes.mockResolvedValue(NOTES);
@@ -696,6 +702,226 @@ describe('수업 종료 (AC37)', () => {
 		cleanup();
 		await open(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' } }, liveSessionId: null }));
 		expect(screen.queryByRole('button', { name: '수업 종료' })).toBeNull();
+	});
+});
+
+describe('수업 시작 취소 (AC12, AC55, AC57, T046)', () => {
+	const OK = { cancellable: true, reason: null };
+	const DESC = "회차가 '수업 전'으로 돌아갑니다.";
+	const STUDENTS = '접속 중인 학생 34명은 대기 화면으로 돌아갑니다.';
+	const KEPT = '올린 자료는 그대로 남습니다.';
+
+	async function openMore(check: unknown = OK) {
+		api.checkCancelStart.mockResolvedValue(check);
+		const trigger = screen.getByRole('button', { name: '더보기' });
+		await fireEvent.keyDown(trigger, { key: 'Enter' });
+		await screen.findByRole('menu');
+		return trigger;
+	}
+	async function choose() {
+		const item = await screen.findByRole('menuitem', { name: '수업 시작 취소' });
+		await waitFor(() => expect(item.getAttribute('aria-disabled')).not.toBe('true'));
+		await fireEvent.click(item);
+		return screen.findByRole('alertdialog');
+	}
+
+	it('상단 줄에 수업 종료 다음으로 더보기 버튼이 있고, 수업 중일 때만 보인다', async () => {
+		await open();
+		const buttons = within(screen.getByRole('banner')).getAllByRole('button').map((b) => b.textContent?.trim());
+		expect(buttons.indexOf('더보기')).toBe(buttons.indexOf('수업 종료') + 1);
+		expect(screen.getByRole('button', { name: '더보기' }).getAttribute('aria-haspopup')).toBe('menu');
+		expect(api.checkCancelStart).not.toHaveBeenCalled();
+		cleanup();
+		await open(snapshot({ state: { ...STATE, session: { ...STATE.session, status: 'ended' } }, liveSessionId: null }));
+		expect(screen.queryByRole('button', { name: '더보기' })).toBeNull();
+	});
+
+	it('가능하면 확인 창(제목·설명·버튼)을 보이고, 확인하면 회차 화면으로 가며 목록을 새로 받는다', async () => {
+		api.cancelStart.mockResolvedValue({ id: 5, status: 'scheduled', version: 8 });
+		await open();
+		await openMore();
+		const dialog = await choose();
+		expect(within(dialog).getByRole('heading', { name: '수업 시작을 취소할까요?' })).toBeTruthy();
+		expect(dialog.textContent).toContain(DESC);
+		expect(dialog.textContent).toContain(STUDENTS);
+		expect(dialog.textContent).toContain(KEPT);
+		expect(api.cancelStart).not.toHaveBeenCalled();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작 취소' }));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/sessions/5?cancelled=1', { invalidateAll: true }));
+		expect(api.cancelStart).toHaveBeenCalledWith(7, 5);
+	});
+
+	it('접속 학생이 0명이거나 모르면 학생 문장이 빠진다', async () => {
+		await open(snapshot({ presence: { follow: 0, browse: 0 } }));
+		await openMore();
+		let dialog = await choose();
+		expect(dialog.textContent).toContain(DESC);
+		expect(dialog.textContent).toContain(KEPT);
+		expect(dialog.textContent).not.toContain('접속 중인 학생');
+		cleanup();
+		await open(snapshot({ presence: null }));
+		await openMore();
+		dialog = await choose();
+		expect(dialog.textContent).not.toContain('접속 중인 학생');
+	});
+
+	it('메뉴를 열 때마다 취소 가능 여부를 조회한다', async () => {
+		await open();
+		await openMore();
+		await fireEvent.keyDown(await screen.findByRole('menu'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await openMore();
+		expect(api.checkCancelStart).toHaveBeenCalledTimes(2);
+		expect(api.checkCancelStart).toHaveBeenCalledWith(7, 5);
+	});
+
+	it('불가능하면 항목은 aria-disabled이고 사유가 보이며 초점은 받고 고르면 아무 일도 없다', async () => {
+		const reason = '보낸 항목이 있어 취소할 수 없습니다.';
+		await open();
+		await openMore({ cancellable: false, reason });
+		const item = await screen.findByRole('menuitem', { name: '수업 시작 취소' });
+		await waitFor(() => expect(screen.getByText(reason)).toBeTruthy());
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+		expect(item.hasAttribute('data-disabled')).toBe(false); // bits-ui disabled를 쓰지 않는다
+		expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toContain(reason);
+		(item as HTMLElement).focus();
+		expect(document.activeElement).toBe(item);
+		await fireEvent.click(item);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(screen.getByRole('menu')).toBeTruthy();
+	});
+
+	it('조회하는 동안은 확인하는 중…이고 항목을 고를 수 없다', async () => {
+		api.checkCancelStart.mockReturnValue(new Promise(() => {}));
+		await open();
+		await fireEvent.keyDown(screen.getByRole('button', { name: '더보기' }), { key: 'Enter' });
+		const item = await screen.findByRole('menuitem', { name: '수업 시작 취소' });
+		expect(screen.getByText('확인하는 중…')).toBeTruthy();
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(item);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('조회에 실패하면 항목을 쓸 수 없고 다시 열라고 알린다', async () => {
+		api.checkCancelStart.mockRejectedValue(new TypeError('Failed to fetch'));
+		await open();
+		await fireEvent.keyDown(screen.getByRole('button', { name: '더보기' }), { key: 'Enter' });
+		const item = await screen.findByRole('menuitem', { name: '수업 시작 취소' });
+		await screen.findByText('취소할 수 있는지 확인하지 못했습니다. 네트워크 연결을 확인하고 메뉴를 다시 열어 주세요.');
+		expect(item.getAttribute('aria-disabled')).toBe('true');
+	});
+
+	it('확인하는 사이 기록이 생겨 409면 같은 문구를 창 안에 보이고 수업은 이어진다', async () => {
+		const { ApiError } = await import('#lib/api.js');
+		const reason = '보낸 항목이 있어 취소할 수 없습니다.';
+		api.cancelStart.mockRejectedValue(new ApiError(409, reason));
+		await open();
+		await openMore();
+		const dialog = await choose();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작 취소' }));
+		expect((await within(dialog).findByRole('alert')).textContent).toContain(reason);
+		expect(nav.goto).not.toHaveBeenCalled();
+		expect(screen.getByTitle('현재 슬라이드')).toBeTruthy();
+	});
+
+	it('네트워크 오류면 이유와 할 일을 창 안에 보인다', async () => {
+		api.cancelStart.mockRejectedValue(new TypeError('Failed to fetch'));
+		await open();
+		await openMore();
+		const dialog = await choose();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작 취소' }));
+		const alert = await within(dialog).findByRole('alert');
+		expect(alert.textContent).toContain('수업 시작을 취소하지 못했습니다.');
+		expect(alert.textContent).toContain('네트워크 연결을 확인하고 다시 시도해 주세요.');
+		expect(nav.goto).not.toHaveBeenCalled();
+	});
+
+	it('열 때의 회차를 취소한다(다른 탭에서 회차가 바뀌어도)', async () => {
+		api.cancelStart.mockResolvedValue({});
+		await open();
+		await openMore();
+		const dialog = await choose();
+		await server(snapshot({ liveSessionId: 6, state: { ...STATE, session: { ...STATE.session, id: 6, title: '다른 회차' } } }));
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작 취소' }));
+		await waitFor(() => expect(api.cancelStart).toHaveBeenCalledWith(7, 5));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/sessions/5?cancelled=1', { invalidateAll: true }));
+	});
+
+	it('서버가 먼저 scheduled를 알려도 확인 창과 결과는 그대로 남는다', async () => {
+		let finish: (v: unknown) => void = () => {};
+		api.cancelStart.mockReturnValue(new Promise((r) => (finish = r)));
+		await open();
+		await openMore();
+		const dialog = await choose();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작 취소' }));
+		await server(snapshot({ liveSessionId: null, state: { ...STATE, session: { ...STATE.session, status: 'scheduled' } } }));
+		expect(screen.queryByRole('button', { name: '더보기' })).toBeNull();
+		expect(screen.getByRole('alertdialog')).toBeTruthy();
+		await act(() => finish({ id: 5, status: 'scheduled', version: 8 }));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/courses/7/sessions/5?cancelled=1', { invalidateAll: true }));
+	});
+
+	it('취소를 끝내기 전에 화면을 떠났으면 이동하지 않는다', async () => {
+		let finish: (v: unknown) => void = () => {};
+		api.cancelStart.mockReturnValue(new Promise((r) => (finish = r)));
+		await open();
+		await openMore();
+		const dialog = await choose();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '수업 시작 취소' }));
+		cleanup();
+		await act(() => finish({}));
+		expect(nav.goto).not.toHaveBeenCalled();
+	});
+
+	it('확인 창은 초점을 창의 취소에 두고, 창을 닫으면 더보기 버튼으로 돌려준다', async () => {
+		await open();
+		const trigger = await openMore();
+		const dialog = await choose();
+		const dismiss = within(dialog).getByRole('button', { name: '취소' });
+		await waitFor(() => expect(document.activeElement).toBe(dismiss));
+		await new Promise((r) => setTimeout(r, 50)); // 닫히는 메뉴가 초점을 가져가지 않는다
+		expect(document.activeElement).toBe(dismiss);
+		await fireEvent.click(dismiss);
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(trigger));
+		expect(api.cancelStart).not.toHaveBeenCalled();
+	});
+
+	it('수업이 끝난 화면과 달리 scheduled면 수업 시작을 취소했다고 알리고 회차 화면 링크를 둔다', async () => {
+		await open(snapshot({ liveSessionId: null, state: { ...STATE, session: { ...STATE.session, status: 'scheduled' } } }));
+		expect(screen.getByText('수업 시작을 취소했습니다.')).toBeTruthy();
+		expect(screen.queryByText('수업이 끝났습니다.')).toBeNull();
+		expect(screen.getByRole('link', { name: '회차 화면으로' }).getAttribute('href')).toBe('/courses/7/sessions/5');
+	});
+
+	describe('슬라이드 키', () => {
+		async function ready() {
+			live.goto.mockResolvedValue(4);
+			await open();
+		}
+		it('더보기 버튼에서 Space·화살표는 슬라이드를 넘기지 않는다', async () => {
+			await ready();
+			const trigger = screen.getByRole('button', { name: '더보기' });
+			trigger.focus();
+			for (const key of [' ', 'ArrowRight', 'ArrowLeft']) await fireEvent.keyDown(trigger, { key });
+			expect(live.goto).not.toHaveBeenCalled();
+		});
+		it('메뉴가 열려 있거나 메뉴 항목에 초점이 있으면 Space·화살표·Enter·Esc가 슬라이드를 넘기지 않는다', async () => {
+			await ready();
+			await openMore();
+			const item = await screen.findByRole('menuitem', { name: '수업 시작 취소' });
+			for (const target of [item, document.body, window]) {
+				for (const key of [' ', 'ArrowRight', 'ArrowLeft', 'Enter']) await fireEvent.keyDown(target, { key });
+			}
+			expect(live.goto).not.toHaveBeenCalled();
+		});
+		it('취소 확인 창이 열린 동안에도 넘기지 않는다', async () => {
+			await ready();
+			await openMore();
+			await choose();
+			for (const key of [' ', 'ArrowRight', 'ArrowLeft']) await fireEvent.keyDown(window, { key });
+			expect(live.goto).not.toHaveBeenCalled();
+		});
 	});
 });
 

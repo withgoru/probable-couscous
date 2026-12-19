@@ -1,9 +1,11 @@
 <script lang="ts">
-	import { goto, invalidate } from '$app/navigation';
+	import { onMount, untrack } from 'svelte';
+	import { goto, invalidate, replaceState } from '$app/navigation';
 	import { SESSION_NOT_FOUND_MESSAGE } from '#lib/courseNotice.js';
 	import type { ClassSession } from '#lib/api.js';
 	import ClassStart from '#lib/components/ClassStart.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import PrepSummary from '#lib/components/PrepSummary.svelte';
 	import SessionActions from '#lib/components/SessionActions.svelte';
 	import AttendanceZone from './AttendanceZone.svelte';
@@ -23,6 +25,19 @@
 	const sessions = $derived<ClassSession[]>(data.sessions ?? []);
 	const session = $derived(sessions.find((s) => s.id === data.sessionId) ?? null);
 	const reload = () => invalidate('app:sessions');
+	// 수업 시작을 취소하고 오면 주소에 `?cancelled=1`이 붙는다(002 T046). 한 번 알리고 주소에서 지운다.
+	// 알린 회차를 기억해 두고, 다른 회차로 옮기거나 다시 시작해 '수업 전'이 아니게 되면 보이지 않는다
+	let cancelledFor = $state<number | null>(
+		typeof location !== 'undefined' && new URLSearchParams(location.search).get('cancelled') === '1' ? untrack(() => data.sessionId) : null
+	);
+	const showCancelled = $derived(cancelledFor !== null && cancelledFor === session?.id && session.status === 'scheduled');
+	$effect(() => {
+		// 다시 시작했거나 다른 회차로 옮겼으면 알림을 거둔다. 나중에 '수업 전'이 되어도 다시 보이지 않는다
+		if (cancelledFor !== null && session && (session.id !== cancelledFor || session.status !== 'scheduled')) cancelledFor = null;
+	});
+	onMount(() => {
+		if (cancelledFor !== null) replaceState(location.pathname, {});
+	});
 	const listHref = $derived(classroom ? `/courses/${classroom.id}/sessions` : '/courses');
 </script>
 
@@ -54,6 +69,12 @@
 					/>
 				{/key}
 			</header>
+			{#if showCancelled}
+				<div role="status" class="alert alert-info">
+					<Icon name="check" />
+					<div class="alert-title">수업 시작을 취소했습니다.</div>
+				</div>
+			{/if}
 			<!-- 수업 전 회차의 준비 요약(002 AC51) -->
 			{#if session.status === 'scheduled'}
 				<div class="flex flex-col gap-2"><PrepSummary {session} /></div>
