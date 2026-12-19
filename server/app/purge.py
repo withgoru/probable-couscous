@@ -52,8 +52,18 @@ def months_before(when: datetime, months: int) -> datetime:
     return when.replace(year=year, month=month + 1, day=day)
 
 
+def retention_cutoff(now: datetime) -> str:
+    """이 시각 이전(같은 시각 포함)에 보관한 강좌가 정리 대상이다. 정리 작업과 다시 열기가 같은 경계를 쓴다."""
+    return months_before(now, RETENTION_MONTHS).isoformat()
+
+
+def is_due(archived_at: str, now: datetime) -> bool:
+    """보관 시각이 정리 대상인가. 경계 시각 정각도 대상이다(문자열 비교는 SQL과 같다)."""
+    return archived_at <= retention_cutoff(now)
+
+
 def _due_classrooms(db: sqlite3.Connection, now: datetime) -> list[int]:
-    cutoff = months_before(now, RETENTION_MONTHS).isoformat()
+    cutoff = retention_cutoff(now)
     rows = db.execute(
         "SELECT id FROM classrooms WHERE status = 'archived' AND archived_at IS NOT NULL AND archived_at <= ? ORDER BY id",
         (cutoff,),

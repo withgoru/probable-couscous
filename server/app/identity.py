@@ -130,6 +130,16 @@ def cut_login(db: sqlite3.Connection, classroom_id: int, roster_entry_id: int, n
     return row["membership_id"]
 
 
+def cut_all_logins(db: sqlite3.Connection, classroom_id: int, now: datetime) -> int:
+    """이 강좌의 모든 멤버십을 로그아웃시킨다(강좌를 다시 열 때, AC52). 지금 전에 인증한 기기는 이메일 인증부터 다시 한다.
+
+    다른 강좌의 멤버십과 닉네임은 그대로다. 호출하는 쪽이 연 쓰기 트랜잭션 안에서 부른다. 바꾼 줄 수를 돌려준다.
+    """
+    return db.execute(
+        "UPDATE memberships SET reverify_after = ? WHERE classroom_id = ?", (now.isoformat(), classroom_id)
+    ).rowcount
+
+
 def forget_classroom_people(db: sqlite3.Connection, classroom_id: int) -> dict[str, int]:
     """보관 6개월 뒤 정리(C11, T031)의 사람 쪽. 이 강좌의 멤버십과 사람의 연결, 기기 인증 기록을 지우고,
     그 결과 어느 강좌에도 이어지지 않게 된 계정과 그 계정의 기기 로그인을 지운다. 멤버십(가명)은 남긴다.
