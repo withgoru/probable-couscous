@@ -67,6 +67,44 @@ describe('회차 탭 목록', () => {
 		expect(text.parentElement).toBe(button.parentElement);
 		expect(screen.queryByRole('button', { name: '새 회차' })).toBeNull();
 	});
+	it('회차가 없으면 순서 안내가 번호 목록으로 네 단계를 차례로 읽힌다 (AC54)', () => {
+		render_({ sessions: [] });
+		const list = screen.getByRole('list', { name: '순서:' });
+		const items = within(list).getAllByRole('listitem');
+		const read = (li: Element) => {
+			const c = li.cloneNode(true) as Element;
+			c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+			return c.textContent?.trim();
+		};
+		expect(items.map(read)).toEqual(['1. 회차 만들기', '2. 자료 올리기', '3. 퀴즈 만들기', '4. 수업 시작']);
+		expect(list.tagName).toBe('OL');
+		// 보이는 글이 스펙 문구와 같다(번호는 글자, 화살표는 장식)
+		const wrap = list.parentElement as HTMLElement;
+		expect(wrap.textContent?.replace(/\s+/g, ' ').trim()).toBe('순서: 1. 회차 만들기 → 2. 자료 올리기 → 3. 퀴즈 만들기 → 4. 수업 시작');
+		// 장식인 화살표 셋만 숨긴다(번호는 낭독기가 읽는다)
+		expect(list.querySelectorAll('[aria-hidden="true"]')).toHaveLength(3);
+	});
+	it('순서 안내는 빈 상태 글 뒤, 첫 회차 만들기 앞에 있고 폼이 열려도 남는다', async () => {
+		render_({ sessions: [] });
+		const text = screen.getByText('아직 회차가 없습니다. 첫 회차를 만들어 수업을 준비하세요.');
+		const list = screen.getByRole('list', { name: '순서:' });
+		const button = screen.getByRole('button', { name: '첫 회차 만들기' });
+		expect(text.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(list.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await fireEvent.click(button);
+		expect(screen.getByRole('textbox', { name: '회차 이름' })).toBeTruthy();
+		expect(screen.getByRole('list', { name: '순서:' })).toBeTruthy();
+	});
+	it('회차가 있으면 순서 안내가 없다 (AC54)', () => {
+		render_({ sessions: [s(1, '1주차', 'ended')] });
+		expect(screen.queryByRole('list', { name: '순서:' })).toBeNull();
+		expect(screen.queryByText(/순서:/)).toBeNull();
+	});
+	it('회차 목록을 못 불러왔으면 순서 안내도 없다', () => {
+		render_({ sessions: null, sessionsFailed: true });
+		expect(screen.queryByRole('list', { name: '순서:' })).toBeNull();
+		expect(screen.queryByText(/순서:/)).toBeNull();
+	});
 	it('회차 목록을 못 불러왔으면(레이아웃이 안내함) 빈 상태 글을 보이지 않는다', () => {
 		render_({ sessions: null, sessionsFailed: true });
 		expect(screen.queryByText(/아직 회차가 없습니다/)).toBeNull();

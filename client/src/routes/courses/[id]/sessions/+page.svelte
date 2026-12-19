@@ -13,6 +13,8 @@
 
 	const sessions = $derived(data.sessions ?? []);
 
+	const steps = ['회차 만들기', '자료 올리기', '퀴즈 만들기', '수업 시작'];
+
 	let creating = $state(false);
 	let createdTitle = $state<string | null>(null);
 	let newButton = $state<HTMLButtonElement | null>(null);
@@ -56,6 +58,15 @@
 		{#if data.sessions && sessions.length === 0}
 			<div class="flex flex-col items-start gap-3">
 				<p class="text-muted-foreground">아직 회차가 없습니다. 첫 회차를 만들어 수업을 준비하세요.</p>
+				<!-- 순서 안내(AC54): 목록 표시가 없으니 번호는 글자로 읽히게 두고, 장식인 화살표만 숨긴다 -->
+				<div class="flex flex-wrap gap-x-1 text-sm text-muted-foreground">
+					<span id="session-steps-label">{'순서: '}</span>
+					<ol role="list" aria-labelledby="session-steps-label" class="flex flex-wrap gap-x-1">
+						{#each steps as step, i (step)}
+							<li>{`${i + 1}. `}{step}{#if i < steps.length - 1}<span aria-hidden="true">{' → '}</span>{/if}</li>
+						{/each}
+					</ol>
+				</div>
 				{#if !creating}
 					<button type="button" class="btn btn-default" onclick={open}><Icon name="plus" />첫 회차 만들기</button>
 				{/if}
