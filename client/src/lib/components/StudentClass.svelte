@@ -521,7 +521,14 @@
 		sessionId = id;
 		untrack(() => {
 			// 보던 수업이 끝났다: 같은 회차를 보던 곳에서 이어 본다(AC38). 새 수업이 시작되면 그쪽이 먼저다
-			replay = id === null && ended !== null ? { id: ended, start: 'last', ended: true, takeFocus: focusInLive } : null;
+			// 끝난 회차 목록에 없으면 시작이 취소된 것이다(AC56). 다시 볼 회차가 없으니 대기 화면으로 간다
+			const known = snapshot?.endedSessionIds;
+			const cancelled = id === null && ended !== null && !!known && !known.includes(ended);
+			replay = id === null && ended !== null && !cancelled ? { id: ended, start: 'last', ended: true, takeFocus: focusInLive } : null;
+			if (cancelled) {
+				announce('지금 진행 중인 수업이 없습니다.');
+				if (focusInLive) void tick().then(() => waitingHeading?.focus()); // 화면이 사라진다. 대기 화면 제목으로 옮긴다
+			}
 			focusInLive = false;
 			if (replay) announce('수업이 끝났습니다.'); // 늘 있는 알림 자리라 화면 낭독기가 읽는다
 			if (mode === 'browse') backToProfessor();
