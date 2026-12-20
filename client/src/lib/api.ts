@@ -562,10 +562,16 @@ export async function controlAttendance(
 	classroomId: number,
 	sessionId: number,
 	action: AttendanceAction,
-	fetchFn: FetchFn = fetch
+	fetchFn: FetchFn = fetch,
+	expectedClosesAt?: string
 ): Promise<AttendanceControlResult> {
 	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/${action}`;
-	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	const init: RequestInit = { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } };
+	if (action === 'extend' && expectedClosesAt !== undefined) {
+		init.headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+		init.body = JSON.stringify({ expected_closes_at: expectedClosesAt });
+	}
+	const res = await fetchFn(url, init);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as AttendanceControlResult;
 }
