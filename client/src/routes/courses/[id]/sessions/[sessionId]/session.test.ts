@@ -34,6 +34,7 @@ const session = (id: number, title: string, status: 'scheduled' | 'live' | 'ende
 	id, title, status, sort_order: id, created_at: '', can_delete: status === 'scheduled', deck
 });
 const DECK = { id: 1, slide_count: 3, available: true, public: false, uploaded_at: '2026-01-01T00:00:00Z', size_bytes: 10, filename: 'a.zip' };
+type ClassStatus = 'scheduled' | 'live' | 'ended';
 const SESSIONS = [session(1, '1주차', 'ended'), session(2, '2주차', 'live'), session(3, '3주차', 'scheduled')];
 const show = (props: { data: never }) => render(SessionPage, { ...props, params: { id: '7', sessionId: '0' } } as never);
 const data = (sessionId: number | null, sessions: unknown = SESSIONS, over = {}) =>
@@ -74,6 +75,29 @@ describe('회차 화면 틀(AC24, AC25, AC28)', () => {
 		show({ data: data(1, [session(1, '1주차', 'ended')]) });
 		expect(screen.getByRole('button', { name: '이어서 수업하기' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: '수업 시작' })).toBeNull();
+	});
+
+	it('상태마다 주 버튼은 정확히 하나이고 다른 상태의 주 버튼은 없다 (AC24)', () => {
+		const main = () =>
+			['수업 시작', '이어서 수업하기', '수업 화면으로'].flatMap((name) =>
+				screen.queryAllByRole(name === '수업 화면으로' ? 'link' : 'button', { name }).map(() => name)
+			);
+		const cases: [ClassStatus, string][] = [['scheduled', '수업 시작'], ['live', '수업 화면으로'], ['ended', '이어서 수업하기']];
+		for (const [status, name] of cases) {
+			cleanup();
+			show({ data: data(3, [session(3, '3주차', status)]) });
+			expect(main()).toEqual([name]);
+		}
+	});
+
+	it('준비 요약은 이름·상태 배지·주 버튼 뒤, 첫 구역 앞에 있다 (AC24, 002 AC51)', () => {
+		show({ data: data(3, [session(3, '3주차', 'scheduled')]) });
+		const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+		const summary = screen.getByRole('list', { name: '준비 요약' });
+		expect(after(screen.getByRole('heading', { level: 1 }), summary)).toBe(true);
+		expect(after(screen.getByText('수업 전'), summary)).toBe(true);
+		expect(after(screen.getByRole('button', { name: '수업 시작' }), summary)).toBe(true);
+		expect(after(summary, screen.getByRole('region', { name: '자료' }))).toBe(true);
 	});
 
 	it('수업 시작은 슬라이드가 있어도 확인을 거쳐 시작한다 (002 AC53)', async () => {
