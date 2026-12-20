@@ -60,3 +60,40 @@ GitHub Flow를 씁니다. 스펙·계획·작업 문서와 구현 작업마다 �
 - 승인 관문은 CI(`sdd-check`)가 일부 강제하지만, GitHub 브랜치 규칙을 설정하지 않으면 CI를 우회해 머지할 수 있습니다. 규칙 설정은 직접 해야 합니다.
 - `sdd-check`는 status와 순서, 승인 커밋의 Claude 공동 작성자 표시만 봅니다. 스펙의 내용이 좋은지는 판단하지 못합니다.
 - 스킬의 정확한 인식 방식은 Claude Code 버전에 따라 다를 수 있습니다. 동작하지 않으면 현재 버전의 스킬 문서를 확인하세요.
+
+## 수업 후 공개
+
+수업이 끝난 뒤 회차 자료를 연결한 GitHub 저장소의 `published/` 아래에 올리는 기능입니다.
+
+### GitHub 앱 설치와 서버 `.env` 설정
+
+1. GitHub에서 GitHub 앱을 만들고 아래 권한과 인증 설정을 맞춥니다.
+   - 저장소 권한: **Contents** 읽기/쓰기(`Read and write`), **Metadata** 읽기(`Read-only`), **Pages** 읽기(`Read-only`, Pages 상태·주소 확인용). 이벤트 구독은 필요하지 않습니다. (이미 만든 앱에 권한을 더했다면 설치한 쪽에서 새 권한을 승인해야 합니다.)
+   - **설치할 때 사용자 인증(OAuth) 요청**을 켭니다. Setup URL은 비워 두고, Callback URL을 `{BASE_URL}/api/publish/github/setup`으로 지정합니다.
+2. 저장소 루트 `.env`에 아래 5개 값을 모두 채운 뒤 서버를 다시 시작합니다(`.env.example` 참고).
+
+   | 변수명 | 값 |
+   | --- | --- |
+   | `GITHUB_APP_ID` | 앱 설정 화면의 App ID(숫자) |
+   | `GITHUB_APP_SLUG` | 앱 주소(`github.com/apps/<이름>`)의 `<이름>` |
+   | `GITHUB_APP_CLIENT_ID` | 앱의 Client ID(로그인용 OAuth 앱과 다른 값) |
+   | `GITHUB_APP_CLIENT_SECRET` | 앱의 Client secret(로그인용 OAuth 앱과 다른 값) |
+   | `GITHUB_APP_PRIVATE_KEY` | 앱의 비밀키(PEM 파일 내용) |
+
+   - 다섯 값 중 하나라도 비어 있으면 공개 기능만 꺼지고, 공개 카드에 `"공개 기능이 설정되지 않았습니다. 서버 설정을 확인해 주세요."`가 표시됩니다. 수업 기능에는 영향이 없습니다.
+   - **`GITHUB_APP_PRIVATE_KEY`는 PEM 내용의 줄바꿈을 `\n`으로 바꾼 한 줄 형식이어야 합니다.** 줄바꿈이 빠진 한 줄 등 잘못된 형식으로 넣으면 개인 키를 읽지 못해 연결·공개가 막힙니다. 현재 버전에서는 `"서버의 GitHub 앱 개인 키를 읽을 수 없습니다. 서버 .env의 GITHUB_APP_PRIVATE_KEY가 PEM 형식인지 (한 줄로 쓸 때는 줄바꿈을 \n으로) 확인하고 서버를 다시 시작해 주세요."` 오류가 표시됩니다(이전 버전에서는 `"저장소에 접근할 수 없습니다..."` 오류로 표시됐습니다).
+   - 비밀키는 저장소에 커밋하지 마세요. 유출이 의심되면 GitHub 앱 설정에서 기존 키를 삭제하고 새로 발급합니다.
+
+### GitHub Pages 켜기와 배포 확인
+
+1. 공개할 저장소에서 **Settings → Pages → Build and deployment**로 이동합니다.
+2. Source는 **Deploy from a branch**, Branch는 **기본 브랜치**, Folder는 **`/ (root)`**로 선택하고 저장합니다(`published/`는 고를 수 없습니다).
+3. **Actions** 탭의 `pages build and deployment`가 끝난 뒤 `https://<계정>.github.io/<저장소>/published/...` 주소에서 공개된 자료(슬라이드 묶음 포함)를 확인합니다.
+
+### `.nojekyll` 안내
+
+이 도구는 `published/` 밖을 건드리지 않으므로 저장소 루트에 `.nojekyll` 파일을 자동으로 만들지 않습니다. GitHub Pages(Jekyll)는 기본으로 `_`로 시작하는 파일·폴더를 서비스하지 않으므로, 슬라이드 묶음에 `_`로 시작하는 파일이 있어 Pages에서 열리지 않는다면 저장소 루트에 빈 `.nojekyll` 파일을 직접 추가하세요.
+
+### 이력 잔존 안내
+
+공개 취소(내리기)는 저장소의 현재 파일만 지우며, 이전 커밋 이력에는 이미 올린 자료가 그대로 남습니다. 민감한 자료를 잘못 올렸다면 GitHub 저장소 이력에서 직접 제거해야 합니다.
