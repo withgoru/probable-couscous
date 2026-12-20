@@ -50,7 +50,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 from websockets.asyncio.client import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -75,7 +75,7 @@ CLOSE_JITTER = 0.15  # 마감 앞뒤 몇 초에 보내는가
 TALLY_WAIT = 10.0
 
 
-def setup_class(prof: httpx.Client, n: int) -> dict:
+def setup_class(prof: httpx2.Client, n: int) -> dict:
     """강좌·명단·회차·퀴즈를 만들고 수업을 시작한다."""
     cid = prof.post("/api/classrooms", json={"name": "퀴즈 측정"}).json()["id"]
     emails = [f"quiz{i:03d}@load.test" for i in range(n)]
@@ -114,19 +114,19 @@ def plan_roles(n: int, close_group: int, rng: random.Random) -> tuple[list[str],
     return roles, closers
 
 
-async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, profile: str, seed: int, close_group: int,
+async def run(base: str, setup: dict, prof: httpx2.Client, seconds: float, profile: str, seed: int, close_group: int,
               break_one: bool) -> dict:
     gate = asyncio.Semaphore(50)  # 입장은 측정 전 단계라 동시 수를 조금 줄인다
 
-    async def guarded(email: str) -> httpx.AsyncClient:
+    async def guarded(email: str) -> httpx2.AsyncClient:
         async with gate:
             return await enter(base, setup["token"], email)
 
     entered = await asyncio.gather(*(guarded(e) for e in setup["emails"]))
     # 답은 새 연결로 보낸다(입장 때 열어 둔 연결은 서버의 keep-alive가 지나 닫혔을 수 있다). 쿠키만 옮긴다
-    limits = httpx.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+    limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
     students = [
-        httpx.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
+        httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
         for e in entered
     ]
     await asyncio.gather(*(e.aclose() for e in entered))
@@ -145,7 +145,7 @@ def final_counts(accepted: list[list[tuple[str, int]]], choice_ids: list[int]) -
     return counts
 
 
-async def measure(base: str, setup: dict, prof: httpx.Client, students: list[httpx.AsyncClient], seconds: float,
+async def measure(base: str, setup: dict, prof: httpx2.Client, students: list[httpx2.AsyncClient], seconds: float,
                   profile: str, seed: int, close_group: int, break_one: bool) -> dict:
     rng = random.Random(seed)
     n = len(students)
@@ -165,11 +165,11 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
     problems: list[str] = []
     last_201 = [0.0]
 
-    async def post(i: int, choice: int, key: str, kind: str) -> httpx.Response | None:
+    async def post(i: int, choice: int, key: str, kind: str) -> httpx2.Response | None:
         t0 = time.perf_counter()
         try:
             r = await students[i].post(answer_url, json={"choice_id": choice, "client_key": key})
-        except httpx.HTTPError as err:
+        except httpx2.HTTPError as err:
             requests.append({"kind": kind, "student": i, "failure": type(err).__name__})
             return None
         done = time.perf_counter()
@@ -212,7 +212,7 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
             await asyncio.sleep(rng.uniform(0, 0.5))
             await answer(i, "change")
 
-    async with httpx.AsyncClient(base_url=base, cookies=prof.cookies, headers={"Origin": base}, timeout=60) as pro:
+    async with httpx2.AsyncClient(base_url=base, cookies=prof.cookies, headers={"Origin": base}, timeout=60) as pro:
         teacher = await connect(ws_url(base, cid), additional_headers={"Origin": base, "Cookie": cookie_header(prof)},
                                 open_timeout=30)
         await until(teacher, "ready")
@@ -270,7 +270,7 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
             t0 = time.perf_counter()
             try:
                 r = await students[i].get(live_url)
-            except httpx.HTTPError as err:
+            except httpx2.HTTPError as err:
                 live_failures[type(err).__name__] = live_failures.get(type(err).__name__, 0) + 1
                 return
             if r.status_code != 200:

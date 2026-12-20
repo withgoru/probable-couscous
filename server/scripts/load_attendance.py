@@ -43,7 +43,7 @@ import time
 import uuid
 from pathlib import Path
 
-import httpx
+import httpx2
 from websockets.asyncio.client import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,7 +64,7 @@ RUSH_SHARE, RUSH_SECONDS = 0.8, 5.0  # rush: 80%가 처음 5초 안에
 BROWSER_CONNECTIONS = 6
 
 
-def setup_class(prof: httpx.Client, n: int) -> dict:
+def setup_class(prof: httpx2.Client, n: int) -> dict:
     """강좌·명단·회차를 만들고 수업을 시작한다(출석이 저절로 열린다, AC2)."""
     cid = prof.post("/api/classrooms", json={"name": "출석 측정"}).json()["id"]
     emails = [f"att{i:03d}@load.test" for i in range(n)]
@@ -101,19 +101,19 @@ def roles_for(n: int, rng: random.Random) -> list[str]:
     return roles
 
 
-async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, profile: str, seed: int,
+async def run(base: str, setup: dict, prof: httpx2.Client, seconds: float, profile: str, seed: int,
               break_one: bool) -> dict:
     gate = asyncio.Semaphore(50)  # 입장은 측정 전 단계라 동시 수를 조금 줄인다
 
-    async def guarded(email: str) -> httpx.AsyncClient:
+    async def guarded(email: str) -> httpx2.AsyncClient:
         async with gate:
             return await enter(base, setup["token"], email)
 
     entered = await asyncio.gather(*(guarded(e) for e in setup["emails"]))
     # 출석은 새 연결로 보낸다(입장 때 열어 둔 연결은 서버의 keep-alive가 지나 닫혔을 수 있다). 쿠키만 옮긴다
-    limits = httpx.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+    limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
     students = [
-        httpx.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
+        httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
         for e in entered
     ]
     await asyncio.gather(*(e.aclose() for e in entered))
@@ -123,13 +123,13 @@ async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, profil
         await asyncio.gather(*(s.aclose() for s in students))
 
 
-async def measure(base: str, setup: dict, prof: httpx.Client, students: list[httpx.AsyncClient], seconds: float,
+async def measure(base: str, setup: dict, prof: httpx2.Client, students: list[httpx2.AsyncClient], seconds: float,
                   profile: str, seed: int, break_one: bool) -> dict:
     rng = random.Random(seed)
     cid, sid = setup["cid"], setup["sid"]
     attend_url = f"/api/class/{cid}/sessions/{sid}/attendance"
     code_url = f"/api/classrooms/{cid}/sessions/{sid}/attendance/code"
-    async with httpx.AsyncClient(base_url=base, cookies=prof.cookies, timeout=30) as projector:
+    async with httpx2.AsyncClient(base_url=base, cookies=prof.cookies, timeout=30) as projector:
         # 교수 수업 화면: 출석 수 알림을 받는다
         teacher = await connect(ws_url(base, cid), additional_headers={"Origin": base, "Cookie": cookie_header(prof)},
                                 open_timeout=30)
@@ -164,7 +164,7 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
                         seen.add(shown["code"])
                     else:
                         refresh_errors[0] += 1
-                except httpx.HTTPError:
+                except httpx2.HTTPError:
                     refresh_errors[0] += 1  # 멈추지 않는다(멈추면 코드가 낡아 학생이 422를 받는다)
                 try:
                     await asyncio.wait_for(stop.wait(), CODE_REFRESH_SECONDS)
@@ -182,11 +182,11 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
         requests: list[dict] = []  # 모든 출석 요청
         students_result: list[dict] = [{} for _ in students]
 
-        async def post(i: int, code: str, key: str, kind: str) -> httpx.Response | None:
+        async def post(i: int, code: str, key: str, kind: str) -> httpx2.Response | None:
             t0 = time.perf_counter()
             try:
                 r = await students[i].post(attend_url, json={"code": code, "client_key": key})
-            except httpx.HTTPError as err:
+            except httpx2.HTTPError as err:
                 requests.append({"kind": kind, "ms": (time.perf_counter() - t0) * 1000, "failure": type(err).__name__})
                 return None
             requests.append({"kind": kind, "ms": (time.perf_counter() - t0) * 1000, "status": r.status_code,

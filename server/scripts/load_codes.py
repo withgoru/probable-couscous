@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import httpx
+import httpx2
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 E2E_SERVER = SERVER_DIR.parent / "client" / "e2e" / "server.py"
@@ -51,9 +51,9 @@ def start_server(port: int, db: Path) -> subprocess.Popen:
         if proc.poll() is not None:
             raise RuntimeError(f"서버가 뜨지 못했습니다: {proc.stderr.read().decode()[-2000:]}")
         try:
-            if httpx.get(f"http://127.0.0.1:{port}/api/health", timeout=0.5).status_code == 200:
+            if httpx2.get(f"http://127.0.0.1:{port}/api/health", timeout=0.5).status_code == 200:
                 return proc
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             time.sleep(0.1)
     proc.kill()
     raise RuntimeError("서버가 30초 안에 뜨지 않았습니다.")
@@ -70,7 +70,7 @@ def percentile(values: list[float], p: float) -> float:
 
 def setup_classroom(base: str, n: int) -> tuple[str, list[str]]:
     """교수로 로그인해 강좌를 만들고 학생 n명을 CSV로 올린다. 초대 토큰과 학생 이메일을 돌려준다."""
-    prof = httpx.Client(base_url=base, headers={"Origin": base}, follow_redirects=False)
+    prof = httpx2.Client(base_url=base, headers={"Origin": base}, follow_redirects=False)
     state = parse_qs(urlparse(prof.get("/api/auth/github/login").headers["location"]).query)["state"][0]
     prof.get(f"/api/auth/github/callback?code=kim&state={state}")
     cid = prof.post("/api/classrooms", json={"name": "부하 측정"}).json()["id"]
@@ -85,13 +85,13 @@ def setup_classroom(base: str, n: int) -> tuple[str, list[str]]:
 
 async def fire(base: str, token: str, emails: list[str], broken: int) -> list[dict]:
     """학생마다 기기를 하나씩 준비하고(링크 열기), 모두 같은 순간에 코드를 요청한다."""
-    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
-    clients = [httpx.AsyncClient(base_url=base, headers={"Origin": base}, timeout=60, limits=limits) for _ in emails]
+    limits = httpx2.Limits(max_connections=None, max_keepalive_connections=None)
+    clients = [httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=60, limits=limits) for _ in emails]
     try:
         await asyncio.gather(*(c.get(f"/api/join/{token}") for c in clients))  # 기기 쿠키(측정 전)
         start = asyncio.Event()
 
-        async def one(client: httpx.AsyncClient, email: str, i: int) -> dict:
+        async def one(client: httpx2.AsyncClient, email: str, i: int) -> dict:
             await start.wait()
             body = {"email": "not-an-email" if i < broken else email}
             t0 = time.perf_counter()
@@ -100,7 +100,7 @@ async def fire(base: str, token: str, emails: list[str], broken: int) -> list[di
                 ms = (time.perf_counter() - t0) * 1000
                 ok = r.status_code == 200 and r.json().get("next") == "code"
                 return {"ms": ms, "ok": ok, "failure": None if ok else f"HTTP {r.status_code}"}
-            except httpx.HTTPError as err:
+            except httpx2.HTTPError as err:
                 return {"ms": (time.perf_counter() - t0) * 1000, "ok": False, "failure": type(err).__name__}
 
         tasks = [asyncio.create_task(one(c, e, i)) for i, (c, e) in enumerate(zip(clients, emails, strict=True))]
@@ -114,7 +114,7 @@ async def fire(base: str, token: str, emails: list[str], broken: int) -> list[di
 def wait_for_mails(base: str, emails: list[str], started: float, timeout: float) -> tuple[int, float]:
     """모든 학생에게 코드 메일이 나갈 때까지 기다린다. 나간 수와 처음 요청부터 걸린 시간(초)."""
     pending = set(emails)
-    with httpx.Client(base_url=base) as c:
+    with httpx2.Client(base_url=base) as c:
         while pending and time.perf_counter() - started < timeout:
             for e in list(pending):
                 if c.get("/api/test/last-code", params={"to": e}).status_code == 200:

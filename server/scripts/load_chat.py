@@ -46,7 +46,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 from websockets.asyncio.client import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -69,7 +69,7 @@ RECENT = 30  # 다시 받는 목록의 길이(서버 `chat_messages.RECENT_LIMIT
 MAX_OLDER_PAGES = 500  # 더 보기를 끝까지 따라갈 때 쪽 수 상한((나) 약 4,000개 ÷ 30 ≈ 134쪽의 여러 배)
 
 
-def setup_class(prof: httpx.Client, n: int) -> dict:
+def setup_class(prof: httpx2.Client, n: int) -> dict:
     """강좌·명단·회차를 만들고 수업을 시작한다."""
     cid = prof.post("/api/classrooms", json={"name": "채팅 측정"}).json()["id"]
     emails = [f"chat{i:03d}@load.test" for i in range(n)]
@@ -121,19 +121,19 @@ def epoch(iso: str) -> float:
     return datetime.fromisoformat(iso).timestamp()
 
 
-async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, scenario: str, per_student: int, seed: int,
+async def run(base: str, setup: dict, prof: httpx2.Client, seconds: float, scenario: str, per_student: int, seed: int,
               drop_one: bool, reconnect: int, stuck_older: bool = False) -> dict:
     gate = asyncio.Semaphore(50)  # 입장은 측정 전 단계라 동시 수를 조금 줄인다
 
-    async def guarded(email: str) -> httpx.AsyncClient:
+    async def guarded(email: str) -> httpx2.AsyncClient:
         async with gate:
             return await enter(base, setup["token"], email)
 
     entered = await asyncio.gather(*(guarded(e) for e in setup["emails"]))
     # 쓰기는 새 연결로 보낸다(입장 때 열어 둔 연결은 서버의 keep-alive가 지나 닫혔을 수 있다). 쿠키만 옮긴다
-    limits = httpx.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+    limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
     students = [
-        httpx.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
+        httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
         for e in entered
     ]
     await asyncio.gather(*(e.aclose() for e in entered))
@@ -144,7 +144,7 @@ async def run(base: str, setup: dict, prof: httpx.Client, seconds: float, scenar
         await asyncio.gather(*(s.aclose() for s in students))
 
 
-async def measure(base: str, setup: dict, prof: httpx.Client, students: list[httpx.AsyncClient], seconds: float,
+async def measure(base: str, setup: dict, prof: httpx2.Client, students: list[httpx2.AsyncClient], seconds: float,
                   scenario: str, per_student: int, seed: int, drop_one: bool, reconnect: int,
                   stuck_older: bool = False) -> dict:
     rng = random.Random(seed)
@@ -158,7 +158,7 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
     older_alone_ms: list[float] = []  # 다 쓴 뒤 한 학생이 혼자 끝까지 따라간 요청마다
     older_page_problems: list[str] = []  # 쪽의 정합성 문제(경계 위 번호, 겹침, 더 있는데 30개 미만, 내려가지 않는 경계)
 
-    async def follow_older(s: httpx.AsyncClient, chat: dict, timings: list[float]) -> tuple[set[int], int]:
+    async def follow_older(s: httpx2.AsyncClient, chat: dict, timings: list[float]) -> tuple[set[int], int]:
         """화면의 '이전 글 더 보기'를 끝까지 누른다. 받은 글 번호와 요청 수를 돌려준다(T034).
 
         쪽마다 번호가 모두 경계보다 작고, 앞 쪽과 겹치지 않고, 더 있다면 30개인지 본다. 경계가 내려가지 않거나 쪽 수가
@@ -237,7 +237,7 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
         """학생 모두가 한꺼번에 live를 다시 받는다(다시 연결된 것처럼)."""
         start = asyncio.Event()
 
-        async def one(s: httpx.AsyncClient) -> dict:
+        async def one(s: httpx2.AsyncClient) -> dict:
             await start.wait()
             t0 = time.perf_counter()
             r = await s.get(live_url)
@@ -312,7 +312,7 @@ async def measure(base: str, setup: dict, prof: httpx.Client, students: list[htt
                 sent = time.time()  # 교수 화면 지연은 저장된 시도부터 잰다(제한에 걸려 기다린 시간은 뺀다, 리뷰)
                 try:
                     r = await students[i].post(chat_url, json={"body": body, "client_key": key})
-                except httpx.HTTPError as err:
+                except httpx2.HTTPError as err:
                     problems.append(f"학생{i}: {type(err).__name__}")
                     break
                 if r.status_code == 429:
