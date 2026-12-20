@@ -72,6 +72,62 @@ def test_extend_needs_an_open_window(world):
     assert (res.status_code, res.json()["detail"]) == (409, NOT_OPEN)
 
 
+def extend_with(client, cid, sid, expected_closes_at):
+    return client.post(
+        f"/api/classrooms/{cid}/sessions/{sid}/attendance/extend",
+        json={"expected_closes_at": expected_closes_at},
+        headers=ORIGIN,
+    )
+
+
+def test_extend_with_matching_expected_closes_at_extends_five_minutes(world):
+    prof, cid, sid = started(world)
+    [before] = windows(world, sid)
+    v = version(prof, cid, sid)
+    res = extend_with(prof, cid, sid, before["closes_at"])
+    assert res.status_code == 200, res.text
+    expected = iso(world.clock.now() + timedelta(minutes=15))
+    assert res.json()["window"]["closes_at"] == expected
+    assert res.json()["version"] == v + 1
+    assert [e[0] for e in attendance_events(world, cid)].count("attendance_extended") == 1
+
+
+def test_extend_retry_with_stale_expected_closes_at_is_idempotent(world):
+    prof, cid, sid = started(world)
+    [before] = windows(world, sid)
+    v = version(prof, cid, sid)
+    first = extend_with(prof, cid, sid, before["closes_at"])
+    assert first.status_code == 200, first.text
+    extended_closes = first.json()["window"]["closes_at"]
+    extended_version = first.json()["version"]
+    assert extended_version == v + 1
+
+    # 응답만 유실돼 교수가 같은 옛 closes_at으로 다시 보낸다 → 이중 연장 없이 200과 현재 상태 반환
+    recording = bus(world)
+    retry = extend_with(prof, cid, sid, before["closes_at"])
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["window"]["closes_at"] == extended_closes
+    assert retry.json()["version"] == extended_version
+    assert recording.published == []  # 바뀌지 않았으므로 다시 발행하지 않는다
+    assert windows(world, sid)[0]["closes_at"] == extended_closes
+    assert version(prof, cid, sid) == extended_version
+    assert [e[0] for e in attendance_events(world, cid)].count("attendance_extended") == 1
+
+
+def test_extend_with_expected_closes_at_still_rejects_closed_window(world):
+    prof, cid, sid = started(world)
+    [before] = windows(world, sid)
+    control(prof, cid, sid, "close")
+    res = extend_with(prof, cid, sid, before["closes_at"])
+    assert (res.status_code, res.json()["detail"]) == (409, NOT_OPEN)
+
+
+def test_extend_with_invalid_expected_closes_at_returns_422(world):
+    prof, cid, sid = started(world)
+    assert extend_with(prof, cid, sid, "not-a-date").status_code == 422
+    assert extend_with(prof, cid, sid, "2026-03-04T05:10:00").status_code == 422  # 시간대 없음
+
+
 # --- 마감 -------------------------------------------------------------------------------
 
 

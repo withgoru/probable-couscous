@@ -58,7 +58,11 @@
 	/** 보내고, 성공하거나 서버가 거절하면(상태가 달랐다) 수업 상태를 다시 받는다. 연결 실패면 그대로 둔다. */
 	async function send(action: AttendanceAction): Promise<{ title: string; hint?: string } | null> {
 		try {
-			await controlAttendance(classroomId, sessionId, action);
+			if (action === 'extend' && attendance?.window?.closes_at) {
+				await controlAttendance(classroomId, sessionId, action, fetch, attendance.window.closes_at);
+			} else {
+				await controlAttendance(classroomId, sessionId, action);
+			}
 			onStale();
 			return null;
 		} catch (e) {
@@ -68,7 +72,7 @@
 	}
 
 	async function run(action: AttendanceAction) {
-		if (busy) return;
+		if (busy || offline) return;
 		busy = action;
 		problem = null;
 		try {
@@ -79,7 +83,7 @@
 	}
 
 	function openConfirm() {
-		if (busy) return;
+		if (busy || offline) return;
 		problem = null;
 		confirming = true;
 		onDialogChange?.(true);
@@ -92,6 +96,7 @@
 	}
 
 	async function confirmClose() {
+		if (offline) return { title: FAILED.close, hint: NETWORK_HINT };
 		busy = 'close';
 		try {
 			return await send('close');
@@ -143,6 +148,7 @@
 				<button
 					type="button"
 					class="btn btn-outline aria-disabled:opacity-50"
+					disabled={offline}
 					aria-disabled={busy !== null}
 					onclick={() => run('extend')}
 				>
@@ -151,6 +157,7 @@
 				<button
 					type="button"
 					class="btn btn-outline text-destructive-strong aria-disabled:opacity-50"
+					disabled={offline}
 					aria-disabled={busy !== null}
 					bind:this={closeButton}
 					onclick={openConfirm}
@@ -162,6 +169,7 @@
 				<button
 					type="button"
 					class="btn btn-outline aria-disabled:opacity-50"
+					disabled={offline}
 					aria-disabled={busy !== null}
 					bind:this={reopenButton}
 					onclick={() => run('reopen')}
