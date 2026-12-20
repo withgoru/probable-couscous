@@ -87,6 +87,8 @@ type Options = {
 	onEvent?: (event: Record<string, unknown> & { type: string }) => void;
 	/** 넘기기 응답 제한 시간(ms). 기본 `GOTO_TIMEOUT_MS`. */
 	gotoTimeoutMs?: number;
+	/** heartbeat watchdog 제한 시간(ms). 기본 `HEARTBEAT_TIMEOUT_MS`. */
+	heartbeatTimeoutMs?: number;
 };
 type Incoming = Record<string, unknown> & { type: string };
 /** 보내기 응답을 미뤄 둔 것. 서버가 보낸 JSON과 섞이지 않게 클래스로 가린다. */
@@ -111,6 +113,8 @@ export const MINE_JITTER_MS = 600;
 /** 이전 글 더 보기의 결과. none: 더 볼 글이 없음, stale: 그사이 다시 받아 응답을 버림. */
 export type OlderResult = 'loaded' | 'stale' | 'none';
 export const GOODBYE_CODE = 4403;
+/** 서버 heartbeat(20초)의 2배 + 여유(5초). 이 시간 동안 아무 유효 메시지도 오지 않으면 half-open으로 보고 재연결한다(이슈 #11). */
+export const HEARTBEAT_TIMEOUT_MS = 45_000;
 /** 넘기기의 `ack`를 기다리는 시간(ms). 연결이 닫히지 않은 채 멈추면 응답도 `close`도 오지 않는다. */
 export const GOTO_TIMEOUT_MS = 10_000;
 const SLOW: GotoFailure = { reason: 'timeout', message: '서버 응답이 늦습니다. 다시 눌러 주세요.' };
@@ -153,7 +157,7 @@ async function getJson<T>(fetchFn: typeof fetch, url: string): Promise<T> {
 
 /** 연결을 연다. 화면을 떠날 때 `stop()`을 부른다. */
 export function connectClass(classroomId: number, options: Options) {
-	const { role, gotoTimeoutMs = GOTO_TIMEOUT_MS } = options;
+	const { role, gotoTimeoutMs = GOTO_TIMEOUT_MS, heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS } = options;
 	const fetchFn = options.fetchFn ?? fetch;
 	const where = options.location ?? window.location;
 	const Socket = options.Socket ?? WebSocket;
@@ -172,6 +176,8 @@ export function connectClass(classroomId: number, options: Options) {
 	let socket: WebSocket | null = null;
 	let ready = false;
 	let timer: ReturnType<typeof setTimeout> | null = null;
+	let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastReceivedAt = Date.now();
 	let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 	let failures = 0;
 	let loadFailures = 0;
@@ -560,6 +566,7 @@ export function connectClass(classroomId: number, options: Options) {
 				}
 				return;
 			case 'goodbye':
+				clearWatchdog();
 				update({ goodbye: { reason: String(event.reason), message: String(event.message) }, status: 'gone' });
 				return;
 			case 'ack':
@@ -592,12 +599,85 @@ export function connectClass(classroomId: number, options: Options) {
 		pending.clear();
 	}
 
+	function clearWatchdog() {
+		if (watchdogTimer) {
+			clearTimeout(watchdogTimer);
+			watchdogTimer = null;
+		}
+	}
+
+	function resetWatchdog() {
+		clearWatchdog();
+		if (stopped || !socket || snapshot.status === 'gone') return;
+		const current = socket;
+		lastReceivedAt = Date.now();
+		watchdogTimer = setTimeout(() => {
+			if (stopped || socket !== current || snapshot.status === 'gone') return;
+			dropAndReconnect(current);
+		}, heartbeatTimeoutMs);
+	}
+
+	function onDisconnect(wasReady: boolean) {
+		update({ status: 'reconnecting' });
+		// 붙기 전에 닫혔다. 끊긴 동안 명단에서 빠졌거나 로그인이 끊긴 학생은 서버가 연결을 받지 않아(코드 없이 닫힘)
+		// goodbye를 받지 못한다. HTTP로 물어 거절(401·403)이면 내보낸 것으로 본다(AC44)
+		if (!wasReady && role === 'student') {
+			void refused().then((no) => {
+				if (stopped || socket) return;
+				if (no) update({ status: 'gone' });
+				else retryLater();
+			});
+			return;
+		}
+		retryLater();
+	}
+
+	function dropAndReconnect(s: WebSocket) {
+		clearWatchdog();
+		if (stopped || socket !== s || snapshot.status === 'gone') return;
+		const wasReady = ready;
+		socket = null;
+		ready = false;
+		failPending();
+		try {
+			s.close();
+		} catch {
+			/* 이미 닫힌 소켓이어도 재연결은 이어 간다 */
+		}
+		onDisconnect(wasReady);
+	}
+
+	function reconnectNow() {
+		const s = socket;
+		if (!s || stopped || snapshot.status === 'gone') return;
+		clearWatchdog();
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		socket = null;
+		ready = false;
+		failPending();
+		try {
+			s.close();
+		} catch {
+			/* 이미 닫힌 소켓이어도 새 연결을 연다 */
+		}
+		update({ status: 'reconnecting' });
+		open();
+	}
+
 	function open() {
 		if (stopped) return;
-		timer = null;
+		clearWatchdog();
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
 		const s = new Socket(classSocketUrl(classroomId, role, where));
 		socket = s;
 		ready = false;
+		resetWatchdog();
 		s.onmessage = (message) => {
 			let event: unknown;
 			try {
@@ -605,10 +685,15 @@ export function connectClass(classroomId: number, options: Options) {
 			} catch {
 				return;
 			}
-			if (event && typeof event === 'object' && typeof (event as Incoming).type === 'string') onEvent(event as Incoming);
+			if (event && typeof event === 'object' && typeof (event as Incoming).type === 'string') {
+				resetWatchdog();
+				if ((event as Incoming).type === 'heartbeat') return;
+				onEvent(event as Incoming);
+			}
 		};
 		s.onclose = (closing) => {
 			if (stopped || socket !== s) return;
+			clearWatchdog();
 			const wasReady = ready;
 			socket = null;
 			ready = false;
@@ -617,22 +702,12 @@ export function connectClass(classroomId: number, options: Options) {
 				update({ status: 'gone' });
 				return; // 내보냈다: 다시 붙지 않는다
 			}
-			update({ status: 'reconnecting' });
-			// 붙기 전에 닫혔다. 끊긴 동안 명단에서 빠졌거나 로그인이 끊긴 학생은 서버가 연결을 받지 않아(코드 없이 닫힘)
-			// goodbye를 받지 못한다. HTTP로 물어 거절(401·403)이면 내보낸 것으로 본다(AC44)
-			if (!wasReady && role === 'student') {
-				void refused().then((no) => {
-					if (stopped || socket) return;
-					if (no) update({ status: 'gone' });
-					else retryLater();
-				});
-				return;
-			}
-			retryLater();
+			onDisconnect(wasReady);
 		};
 	}
 
 	function retryLater() {
+		if (timer) clearTimeout(timer);
 		const wait = RETRY_DELAYS[Math.min(failures, RETRY_DELAYS.length - 1)];
 		failures += 1;
 		timer = setTimeout(open, wait);
@@ -653,8 +728,17 @@ export function connectClass(classroomId: number, options: Options) {
 
 	function onVisible() {
 		if (stopped || doc.visibilityState !== 'visible' || snapshot.status === 'gone') return;
-		if (socket) return reload();
-		if (timer) clearTimeout(timer);
+		if (socket) {
+			if (Date.now() - lastReceivedAt >= heartbeatTimeoutMs) {
+				reconnectNow();
+				return;
+			}
+			return reload();
+		}
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
 		open(); // 끊긴 채였다면 기다리지 않고 바로 붙는다(붙으면 ready에서 다시 받는다)
 	}
 
@@ -720,9 +804,19 @@ export function connectClass(classroomId: number, options: Options) {
 		stop() {
 			stopped = true;
 			doc.removeEventListener('visibilitychange', onVisible);
-			if (timer) clearTimeout(timer);
-			if (reloadTimer) clearTimeout(reloadTimer);
-			if (mineTimer) clearTimeout(mineTimer);
+			clearWatchdog();
+			if (timer) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			if (reloadTimer) {
+				clearTimeout(reloadTimer);
+				reloadTimer = null;
+			}
+			if (mineTimer) {
+				clearTimeout(mineTimer);
+				mineTimer = null;
+			}
 			failPending();
 			const s = socket;
 			socket = null;

@@ -418,7 +418,7 @@ PR은 plan의 흐름에 맞춰 묶을 수 있다. 권장 묶음: (T040, T041) �
   - 완료 기준: 기본 간격 20초(테스트 주입 가능)로 두 WebSocket 경로 모두 송신 잠금을 거쳐 `heartbeat`를 발행하고, 종료/취소 시 태스크 누수가 없다. 서버 린트·테스트·`constitution-tests` 통과
   - 관련 원칙: C12, C15
 
-- [ ] **T054. 클라이언트: `classLive.ts` 및 `adminLive.ts` watchdog·`visibilitychange` half-open 복구**
+- [x] **T054. 클라이언트: `classLive.ts` 및 `adminLive.ts` watchdog·`visibilitychange` half-open 복구**
   - 대응 AC: 없음 (기반·검증, plan 위험 8·18, C12·C15)
   - 의존: T053
   - 먼저 쓸 테스트: `client/src/lib/classLive.test.ts`의 기존 `half-open 연결(현재 한계)` 테스트를 감지·재접속 통과 테스트로 교체한다(임의 메시지 수신 시 리셋, 제한 기본 45초 경과 시 소켓 종료·`reconnecting`·재연결·HTTP 재동기화, `visibilitychange`에서 45초 이상 경과 시 즉시 새 소켓 재연결 / 미만 시 기존 `reload()` 유지, `goodbye`/`4403`/`stop()` 시 타이머 정리). `client/src/lib/adminLive.test.ts`를 추가해 `heartbeat`가 `onEvent`를 호출하지 않으면서 watchdog을 리셋하는지, 재접속·`visibilitychange`·정리를 검증한다

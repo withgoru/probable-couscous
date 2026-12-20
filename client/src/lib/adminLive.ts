@@ -14,8 +14,11 @@ export type AdminHandlers = {
 	onStatus: (status: LiveStatus) => void;
 };
 type Where = { protocol: string; host: string };
+type Doc = Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { visibilityState: string };
 
 export const RETRY_DELAYS = [1_000, 2_000, 5_000, 10_000];
+/** 서버 heartbeat(20초)의 2배 + 여유(5초). 이 시간 동안 아무 유효 메시지도 오지 않으면 half-open으로 보고 재연결한다(이슈 #11). */
+export const HEARTBEAT_TIMEOUT_MS = 45_000;
 
 export function adminSocketUrl(classroomId: number, where: Where): string {
 	return `${where.protocol === 'https:' ? 'wss' : 'ws'}://${where.host}/ws/admin/${classroomId}`;
@@ -25,20 +28,78 @@ export function adminSocketUrl(classroomId: number, where: Where): string {
 export function connectAdmin(
 	classroomId: number,
 	handlers: AdminHandlers,
-	options: { location?: Where; Socket?: typeof WebSocket } = {}
+	options: {
+		location?: Where;
+		Socket?: typeof WebSocket;
+		document?: Doc;
+		heartbeatTimeoutMs?: number;
+	} = {}
 ): () => void {
 	const where = options.location ?? window.location;
 	const Socket = options.Socket ?? WebSocket;
+	const doc = options.document ?? (typeof document !== 'undefined' ? document : undefined);
+	const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? HEARTBEAT_TIMEOUT_MS;
 	let socket: WebSocket | null = null;
+	let ready = false;
 	let timer: ReturnType<typeof setTimeout> | null = null;
+	let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastReceivedAt = Date.now();
 	let failures = 0;
 	let everReady = false;
 	let stopped = false;
 
+	function clearWatchdog() {
+		if (watchdogTimer) {
+			clearTimeout(watchdogTimer);
+			watchdogTimer = null;
+		}
+	}
+
+	function scheduleReconnect(wasReady: boolean) {
+		if (!wasReady && !everReady && failures === 0) handlers.onStatus('never-connected');
+		handlers.onStatus('reconnecting');
+		if (timer) clearTimeout(timer);
+		const wait = RETRY_DELAYS[Math.min(failures, RETRY_DELAYS.length - 1)];
+		failures += 1;
+		timer = setTimeout(open, wait);
+	}
+
+	function dropAndReconnect(s: WebSocket) {
+		clearWatchdog();
+		if (stopped || socket !== s) return;
+		const wasReady = ready;
+		socket = null;
+		ready = false;
+		try {
+			s.close();
+		} catch {
+			/* 이미 닫힌 소켓이어도 재연결은 이어 간다 */
+		}
+		scheduleReconnect(wasReady);
+	}
+
+	function resetWatchdog() {
+		clearWatchdog();
+		if (stopped || !socket) return;
+		const current = socket;
+		lastReceivedAt = Date.now();
+		watchdogTimer = setTimeout(() => {
+			if (stopped || socket !== current) return;
+			dropAndReconnect(current);
+		}, heartbeatTimeoutMs);
+	}
+
 	function open() {
+		if (stopped) return;
+		clearWatchdog();
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
 		const s = new Socket(adminSocketUrl(classroomId, where));
 		socket = s;
-		let ready = false;
+		ready = false;
+		resetWatchdog();
 		s.onmessage = (message) => {
 			let event: AdminEvent;
 			try {
@@ -47,6 +108,8 @@ export function connectAdmin(
 				return;
 			}
 			if (!event || typeof event.type !== 'string') return;
+			resetWatchdog();
+			if (event.type === 'heartbeat') return;
 			if (event.type === 'ready') {
 				ready = true;
 				everReady = true;
@@ -59,20 +122,55 @@ export function connectAdmin(
 		};
 		s.onclose = () => {
 			if (stopped || socket !== s) return;
+			clearWatchdog();
+			const wasReady = ready;
 			socket = null;
-			if (!ready && !everReady && failures === 0) handlers.onStatus('never-connected');
-			handlers.onStatus('reconnecting');
-			const wait = RETRY_DELAYS[Math.min(failures, RETRY_DELAYS.length - 1)];
-			failures += 1;
-			timer = setTimeout(open, wait);
+			ready = false;
+			scheduleReconnect(wasReady);
 		};
 	}
 
+	function onVisible() {
+		if (stopped || doc?.visibilityState !== 'visible') return;
+		if (socket) {
+			if (Date.now() - lastReceivedAt >= heartbeatTimeoutMs) {
+				const s = socket;
+				clearWatchdog();
+				if (timer) {
+					clearTimeout(timer);
+					timer = null;
+				}
+				socket = null;
+				ready = false;
+				try {
+					s.close();
+				} catch {
+					/* 이미 닫힌 소켓이어도 새 연결을 연다 */
+				}
+				handlers.onStatus('reconnecting');
+				open();
+			}
+			return;
+		}
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		open();
+	}
+
+	doc?.addEventListener('visibilitychange', onVisible);
 	open();
 	return () => {
 		stopped = true;
-		if (timer) clearTimeout(timer);
-		socket?.close();
+		doc?.removeEventListener('visibilitychange', onVisible);
+		clearWatchdog();
+		if (timer) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		const s = socket;
 		socket = null;
+		s?.close();
 	};
 }

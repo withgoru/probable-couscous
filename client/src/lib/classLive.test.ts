@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from './chat';
-import { classSocketUrl, connectClass, MINE_JITTER_MS, RETRY_DELAYS, type ClassSnapshot, type LiveState } from './classLive';
+import {
+	classSocketUrl,
+	connectClass,
+	HEARTBEAT_TIMEOUT_MS,
+	MINE_JITTER_MS,
+	RETRY_DELAYS,
+	type ClassSnapshot,
+	type LiveState
+} from './classLive';
 
 /** 브라우저 WebSocket을 흉내 낸다. 테스트가 서버 쪽 동작(메시지, 닫힘)을 직접 일으킨다. */
 class FakeSocket {
@@ -67,7 +75,7 @@ class FakeDocument extends EventTarget {
 	}
 }
 
-function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionId?: number | null; server?: Partial<Server>; onEvent?: (e: Record<string, unknown>) => void; gotoTimeoutMs?: number } = {}) {
+function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionId?: number | null; server?: Partial<Server>; onEvent?: (e: Record<string, unknown>) => void; gotoTimeoutMs?: number; heartbeatTimeoutMs?: number } = {}) {
 	const server: Server = { sessions: { live_session_id: 5 }, live: structuredClone(LIVE), ...options.server };
 	const fetchFn = fakeFetch(server);
 	const doc = new FakeDocument();
@@ -80,17 +88,23 @@ function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionI
 		Socket: FakeSocket as unknown as typeof WebSocket,
 		document: doc,
 		onEvent: options.onEvent,
-		gotoTimeoutMs: options.gotoTimeoutMs
+		gotoTimeoutMs: options.gotoTimeoutMs,
+		heartbeatTimeoutMs: options.heartbeatTimeoutMs
 	});
 	const unsubscribe = live.subscribe((s) => snapshots.push(s));
 	const now = () => snapshots[snapshots.length - 1];
 	return { server, fetchFn, doc, live, now, snapshots, unsubscribe };
 }
 
+/** fetch 마이크로태스크만 비운다. 45초 watchdog 타이머를 건드리지 않는다. */
+async function flush() {
+	await vi.advanceTimersByTimeAsync(0);
+}
+
 /** 연결이 열리고 `ready`를 받은 뒤 상태를 다 받을 때까지. */
 async function ready(socket = last()) {
 	socket.push({ type: 'ready', role: 'student' });
-	await vi.runAllTimersAsync();
+	await flush();
 }
 
 beforeEach(() => {
@@ -196,7 +210,7 @@ describe('받은 version보다 큰 발행만 적용한다', () => {
 		await ready();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'deck.updated', session_id: 5, deck: { id: 9 }, version: 4 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -220,7 +234,7 @@ describe('받은 version보다 큰 발행만 적용한다', () => {
 		await ready();
 		server.live = { ...structuredClone(LIVE), current: { slide: 4, click: 0 }, session: { ...LIVE.session, version: 6 } };
 		last().push({ type: 'position', session_id: 5, current: { slide: 4, click: 0 }, version: 6 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn).toHaveBeenCalledTimes(4);
 		expect(now().state?.session.version).toBe(6);
 	});
@@ -240,7 +254,7 @@ describe('받은 version보다 큰 발행만 적용한다', () => {
 		const { fetchFn } = setup({ role: 'professor' });
 		await ready();
 		last().push({ type: 'item.retracted', session_id: 5, item_id: 1, version: 4 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn).toHaveBeenCalledTimes(4);
 	});
 
@@ -249,7 +263,7 @@ describe('받은 version보다 큰 발행만 적용한다', () => {
 		await ready();
 		server.sessions = { live_session_id: 5 };
 		last().push({ type: 'session.updated', session_id: 5, status: 'live', version: 1 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn).toHaveBeenCalledTimes(3);
 		expect(now().state?.session.status).toBe('live');
 	});
@@ -258,7 +272,7 @@ describe('받은 version보다 큰 발행만 적용한다', () => {
 		const { now } = setup();
 		last().push({ type: 'ready', role: 'student' });
 		last().push({ type: 'position', session_id: 5, current: { slide: 3, click: 0 }, version: 4 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state?.current).toEqual({ slide: 3, click: 0 });
 	});
 
@@ -275,7 +289,7 @@ describe('다시 받는 때', () => {
 		const { fetchFn } = setup();
 		await ready();
 		last().push({ type: 'resync' });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn).toHaveBeenCalledTimes(4);
 	});
 
@@ -283,7 +297,7 @@ describe('다시 받는 때', () => {
 		const { fetchFn, doc } = setup();
 		await ready();
 		doc.show();
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn).toHaveBeenCalledTimes(4);
 	});
 
@@ -436,14 +450,14 @@ describe('넘기기 응답 시간 제한', () => {
 		await ready();
 		const done = live.goto({ slide: 3, click: 0 }).catch(() => {});
 		const sent = last().sent[0] as { req: string };
-		expect(vi.getTimerCount()).toBe(1);
+		expect(vi.getTimerCount()).toBe(2); // goto + heartbeat watchdog
 		if (how === 'ack') last().push({ type: 'ack', req: sent.req, version: 4 });
 		if (how === 'error') last().push({ type: 'error', req: sent.req, reason: 'not_live', message: 'x' });
 		if (how === 'close') last().drop();
 		if (how === 'stop') live.stop();
 		await done;
-		// 끊긴 경우에 남는 하나는 다시 붙기 타이머다
-		expect(vi.getTimerCount()).toBe(how === 'close' ? 1 : 0);
+		// ack·error는 watchdog 하나, close는 다시 붙기 타이머 하나가 남고 stop은 모두 정리한다
+		expect(vi.getTimerCount()).toBe(how === 'stop' ? 0 : 1);
 	});
 });
 
@@ -455,7 +469,7 @@ describe('정리', () => {
 		expect(last().readyState).toBe(3);
 		await vi.advanceTimersByTimeAsync(60_000);
 		doc.show();
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(FakeSocket.all).toHaveLength(1);
 		expect(fetchFn).toHaveBeenCalledTimes(2);
 	});
@@ -567,7 +581,7 @@ describe('출석 창 알림 (003 T016)', () => {
 		// 그다음 넘기기(version 5)가 빠진 것으로 보이지 않는다
 		last().push({ type: 'position', session_id: 5, current: { slide: 3, click: 0 }, version: 5 });
 		expect(now().state?.current).toEqual({ slide: 3, click: 0 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBe(calls);
 	});
 
@@ -592,7 +606,7 @@ describe('출석 창 알림 (003 T016)', () => {
 		await ready();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'attendance.updated', session_id: 5, window, version: 4 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -626,7 +640,7 @@ describe('출석 수 알림 (003 AC6, T017)', () => {
 		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: 3 });
 		expect(now().state?.attendance).toEqual({ window: WINDOW, present: 2, roster: 40, pending: 3 });
 		expect(now().state?.session.version).toBe(3); // version과 상관없다
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBe(calls);
 	});
 
@@ -651,7 +665,7 @@ describe('출석 수 알림 (003 AC6, T017)', () => {
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: 0 });
 		expect(now().state?.attendance).toBeUndefined();
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -664,7 +678,7 @@ describe('출석 수 알림 (003 AC6, T017)', () => {
 		await ready();
 		last().push({ type: 'session.updated', session_id: 5 }); // 다시 받기 시작(받는 상태는 아직 1명)
 		last().push({ type: 'attendance.tally', session_id: 5, present: 2, roster: 40, pending: 0 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(server.live.attendance?.present).toBe(1);
 		expect(now().state?.attendance?.present).toBe(2);
 	});
@@ -684,7 +698,7 @@ describe('학생 자기 출석 알림 (003 T020)', () => {
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'attendance.mine', session_id: 5, status: 'manual', request: 'approved' });
 		expect(now().state?.attendance).toEqual({ window: WINDOW, status: 'manual', request: 'approved' });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBe(calls);
 	});
 
@@ -703,7 +717,7 @@ describe('학생 자기 출석 알림 (003 T020)', () => {
 		await ready();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'attendance.mine', session_id: 5, status: 'present', request: 'none' });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -712,7 +726,7 @@ describe('학생 자기 출석 알림 (003 T020)', () => {
 		await ready();
 		last().push({ type: 'session.updated', session_id: 5 });
 		last().push({ type: 'attendance.mine', session_id: 5, status: 'present', request: 'none' });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state?.attendance?.status).toBe('present');
 	});
 });
@@ -745,7 +759,7 @@ describe('채팅 (004 T014)', () => {
 		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
 		expect(ids(now())).toEqual([1, 2, 3]);
 		expect(now().state?.session.version).toBe(3);
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBe(calls);
 	});
 
@@ -782,7 +796,7 @@ describe('채팅 (004 T014)', () => {
 		expect(now().state?.chat?.messages[0].hidden).toBe(true);
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'chat.hidden', session_id: 5, message_id: 99 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -825,7 +839,7 @@ describe('채팅 (004 T014)', () => {
 		await ready();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'chat.settings', session_id: 5, read_only: true, on_projector: false, version: 6 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -835,7 +849,7 @@ describe('채팅 (004 T014)', () => {
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'chat.settings', session_id: 5, read_only: 'yes', on_projector: false, version: 4 });
 		expect(now().state?.chat?.read_only).toBe(false);
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -863,7 +877,7 @@ describe('채팅 (004 T014)', () => {
 		const calls = fetchFn.mock.calls.length;
 		last().push(event);
 		expect(now().state).toBe(before);
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -872,7 +886,7 @@ describe('채팅 (004 T014)', () => {
 		await ready();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -882,7 +896,7 @@ describe('채팅 (004 T014)', () => {
 		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
 		(server.live as LiveState).chat = { read_only: true, on_projector: false, messages: [msg(3)] };
 		last().push({ type: 'resync' });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state?.chat).toEqual({ read_only: true, on_projector: false, messages: [msg(3)] });
 	});
 
@@ -902,7 +916,7 @@ describe('채팅 (004 T014)', () => {
 		last().push({ type: 'session.updated', session_id: 5 });
 		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
 		last().push({ type: 'chat.hidden', session_id: 5, message_id: 1 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(ids(now())).toEqual([2, 3]);
 	});
 
@@ -928,7 +942,7 @@ describe('채팅 (004 T014)', () => {
 		await ready();
 		last().push({ type: 'session.updated', session_id: 5 }); // 다시 받기 시작. 받은 목록에는 새 글이 없다
 		live.putChat(5, msg(4, { mine: true, pending_until: at(9) }));
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state?.chat?.messages).toEqual([msg(4, { mine: true, pending_until: at(9) })]);
 		last().push({ type: 'chat.message', session_id: 5, message: msg(4) });
 		expect(now().state?.chat?.messages).toEqual([msg(4, { mine: true })]); // 공개된 뒤에도 내 글
@@ -1020,7 +1034,7 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		expect(now().state?.chat?.messages).toHaveLength(70);
 		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
 		last().push({ type: 'resync' });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(ids(now())).toEqual(range(51, 80));
 		expect(now().state?.chat?.has_more).toBe(true);
 	});
@@ -1105,7 +1119,7 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		const stale = live.loadOlder(beforeMerge);
 		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
 		last().push({ type: 'resync' });
-		await vi.runAllTimersAsync();
+		await flush();
 		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
 		await expect(stale).resolves.toBe('stale');
 		expect(beforeMerge).not.toHaveBeenCalled();
@@ -1135,7 +1149,7 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		const loading = live.loadOlder();
 		server.live = { ...structuredClone(LIVE), chat: chatOf(range(51, 80), true) } as LiveState;
 		last().push({ type: 'resync' });
-		await vi.runAllTimersAsync();
+		await flush();
 		remote.answer({ messages: range(11, 40).map((id) => msg(id)), has_more: true });
 		await expect(loading).resolves.toBe('stale');
 		expect(ids(now())).toEqual(range(51, 80));
@@ -1248,7 +1262,7 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		await expect(loading).resolves.toBe('stale');
 		expect(ids(now())).toEqual(range(41, 70));
 		release();
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(ids(now())).toEqual(range(51, 80));
 	});
 
@@ -1304,7 +1318,7 @@ describe('퀴즈 (005 T014)', () => {
 		expect(now().state!.quiz).toEqual({ shown: { ...open(), mine: null } });
 		server.live = studentLive(null);
 		live.reload();
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state!.quiz).toEqual({ shown: null });
 	});
 
@@ -1318,7 +1332,7 @@ describe('퀴즈 (005 T014)', () => {
 		expect(now().state!.quiz!.shown).not.toBeNull();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 22, version: 6, shown: null }); // 하나를 놓쳤다
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -1340,7 +1354,7 @@ describe('퀴즈 (005 T014)', () => {
 		expect(now().state!.quiz!.shown).toMatchObject({ id: 2, mine: null });
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 22, version: 6, shown: { ...open(3), state: 'closed', result_shown: true } });
-		await vi.runAllTimersAsync();
+		await vi.advanceTimersByTimeAsync(MINE_JITTER_MS);
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls); // 기억에 없는 퀴즈 3
 	});
 
@@ -1409,7 +1423,7 @@ describe('퀴즈 (005 T014)', () => {
 		last().push({ type: 'quiz.count', session_id: 5, quiz_id: 1, n: 9 });
 		last().push({ type: 'quiz.tally', session_id: 5, quiz_id: 1, tally: { total: 9 } });
 		last().push({ type: 'quiz.list', session_id: 5, seq: 50, quizzes: [] });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state!.quiz).toEqual(before);
 		expect(fetchFn).toHaveBeenCalledTimes(calls);
 	});
@@ -1419,7 +1433,7 @@ describe('퀴즈 (005 T014)', () => {
 		await ready();
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: open() });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
 
@@ -1435,7 +1449,7 @@ describe('퀴즈 (005 T014)', () => {
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: open(2) });
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 22, version: 6, shown: { ...open(2), state: 'closed' } });
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 23, version: 7, shown: { ...open(1), state: 'closed', result_shown: true } });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state!.quiz!.shown).toMatchObject({ id: 1, result_shown: true, mine });
 		expect(fetchFn).toHaveBeenCalledTimes(calls);
 	});
@@ -1452,7 +1466,7 @@ describe('퀴즈 (005 T014)', () => {
 		expect(now().state!.quiz!.shown).not.toHaveProperty('mine');
 		expect(fetchFn).toHaveBeenCalledTimes(calls); // 바로 다시 받지 않는다
 		await vi.advanceTimersByTimeAsync(MINE_JITTER_MS);
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(fetchFn.mock.calls.length).toBe(calls + 2); // sessions + live 한 번
 		expect(now().state!.quiz!.shown).toMatchObject({ mine: { choice_id: 11, text: null } });
 	});
@@ -1468,7 +1482,7 @@ describe('퀴즈 (005 T014)', () => {
 		const calls = fetchFn.mock.calls.length;
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: null });
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 21, version: 5, shown: { ...open(), state: 'closed', result_shown: true } });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state!.quiz!.shown).toMatchObject({ mine });
 		expect(fetchFn).toHaveBeenCalledTimes(calls);
 	});
@@ -1488,7 +1502,7 @@ describe('퀴즈 (005 T014)', () => {
 		live.setMine(1, mine);
 		expect(now().state!.quiz!.shown).toMatchObject({ mine });
 		release();
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now().state!.quiz!.shown).toMatchObject({ mine });
 		// 기억한 답도 낡은 값으로 바뀌지 않는다
 		last().push({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: null });
@@ -1525,7 +1539,7 @@ describe('퀴즈 (005 T014)', () => {
 		await ready();
 		last().push({ type: 'quiz.list', to: 'professor', session_id: 5, seq: 30, quizzes: QUIZZES });
 		live.reload();
-		await vi.runAllTimersAsync();
+		await flush();
 		last().push({ type: 'quiz.list', to: 'professor', session_id: 5, seq: 29, quizzes: [] });
 		expect((now().state!.quiz as { quizzes: unknown[] }).quizzes).toHaveLength(2);
 	});
@@ -1536,7 +1550,7 @@ describe('퀴즈 (005 T014)', () => {
 		const tally = { total: 1, choices: [{ choice_id: 11, count: 1, percent: 100 }], correct_percent: 100 };
 		last().push({ type: 'session.updated', session_id: 5 }); // 다시 받기 시작
 		last().push({ type: 'quiz.tally', to: 'professor', session_id: 5, quiz_id: 1, tally });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect((now().state!.quiz as { quizzes: { result: unknown }[] }).quizzes[0].result).toEqual(tally);
 	});
 
@@ -1554,7 +1568,7 @@ describe('퀴즈 (005 T014)', () => {
 			await ready();
 			const calls = fetchFn.mock.calls.length;
 			last().push(event);
-			await vi.runAllTimersAsync();
+			await flush();
 			return fetchFn.mock.calls.length > calls;
 		};
 		const shown = (s: unknown) => ({ type: 'quiz.shown', session_id: 5, seq: 20, version: 4, shown: s });
@@ -1594,7 +1608,7 @@ describe('끝난 회차 번호 (T047, AC56)', () => {
 		expect(now()).toMatchObject({ liveSessionId: 5, endedSessionIds: [4] });
 		server.sessions = { live_session_id: null, items: [{ id: 5, status: 'ended' }, { id: 4, status: 'ended' }] };
 		last().push({ type: 'session.updated', session_id: 5, status: 'ended', version: 4 });
-		await vi.runAllTimersAsync();
+		await flush();
 		expect(now()).toMatchObject({ liveSessionId: null, state: null, endedSessionIds: [5, 4] });
 		// 상태와 번호는 한 번의 갱신으로 함께 바뀐다(중간 모습이 없다)
 		expect(snapshots.some((s) => s.state === null && s.loaded && s.endedSessionIds?.join() === '4')).toBe(false);
@@ -1620,17 +1634,175 @@ describe('끝난 회차 번호 (T047, AC56)', () => {
 	});
 });
 
-// 이슈 #11: 반쯤 끊긴 연결에서는 `close`가 오지 않는다. 지금 화면은 스스로 알아채는 장치(하트비트)가 없다.
-// 감지를 넣으면 이 시험을 바꾼다(docs/specs/002-slide-sync/notes.md 이슈 #11, 서버 쪽은 test_half_open_reconnect.py).
-describe('half-open 연결(현재 한계)', () => {
-	it('닫힘이 오지 않으면 연결됨으로 남고, 화면이 다시 보여도 같은 소켓을 쓴다', async () => {
+// 이슈 #11 (T054): 서버 주기 heartbeat(20초) + 클라이언트 watchdog(기본 45초)으로 half-open 연결을 감지해 재연결한다.
+describe('half-open 연결 감지와 heartbeat watchdog (T054, 이슈 #11)', () => {
+	it('기본 watchdog 제한 시간은 45초이고 heartbeatTimeoutMs로 바꿀 수 있다', async () => {
+		expect(HEARTBEAT_TIMEOUT_MS).toBe(45_000);
+		const t = setup({ heartbeatTimeoutMs: 5_000 });
+		await ready();
+		await vi.advanceTimersByTimeAsync(4_999);
+		expect(t.now().status).toBe('live');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(t.now().status).toBe('reconnecting');
+		t.live.stop();
+	});
+
+	it('45초 동안 아무 메시지도 오지 않으면 소켓을 닫고 재연결·HTTP 재동기화한다', async () => {
 		const t = setup();
 		await ready();
-		await vi.advanceTimersByTimeAsync(10 * 60_000);
+		const calls = t.fetchFn.mock.calls.length;
+		const first = last();
+		await vi.advanceTimersByTimeAsync(HEARTBEAT_TIMEOUT_MS - 1);
+		expect(t.now().status).toBe('live');
+		expect(first.readyState).toBe(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(first.readyState).toBe(3);
+		expect(t.now().status).toBe('reconnecting');
+		expect(FakeSocket.all).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
+		expect(FakeSocket.all).toHaveLength(2);
+		await ready(last());
+		expect(t.now().status).toBe('live');
+		expect(t.fetchFn.mock.calls.length).toBeGreaterThan(calls);
+		t.live.stop();
+	});
+
+	it('heartbeat는 상태·version·onEvent·HTTP 요청 없이 watchdog과 마지막 수신 시각만 갱신한다', async () => {
+		const onEvent = vi.fn();
+		const t = setup({ onEvent });
+		await ready();
+		const snapshotBefore = t.now();
+		const stateBefore = snapshotBefore.state;
+		const calls = t.fetchFn.mock.calls.length;
+		onEvent.mockClear();
+		const snapCount = t.snapshots.length;
+
+		await vi.advanceTimersByTimeAsync(20_000);
+		last().push({ type: 'heartbeat' });
+		await vi.advanceTimersByTimeAsync(44_999);
+		expect(t.now().status).toBe('live');
+		expect(t.now().state).toBe(stateBefore);
+		expect(t.snapshots).toHaveLength(snapCount);
+		expect(onEvent).not.toHaveBeenCalled();
+		expect(t.fetchFn.mock.calls.length).toBe(calls);
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(t.now().status).toBe('reconnecting');
+		t.live.stop();
+	});
+
+	it('임의의 유효 JSON 메시지 수신마다 watchdog이 리셋된다', async () => {
+		const t = setup();
+		await ready();
+		await vi.advanceTimersByTimeAsync(30_000);
+		last().push({ type: 'position', session_id: 5, current: { slide: 3, click: 0 }, version: 4 });
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(t.now().status).toBe('live');
+		last().push({ type: 'presence', follow: 1, browse: 0 });
+		await vi.advanceTimersByTimeAsync(44_999);
+		expect(t.now().status).toBe('live');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(t.now().status).toBe('reconnecting');
+		t.live.stop();
+	});
+
+	it('잘못된 JSON이나 type 없는 메시지는 watchdog을 리셋하지 않는다', async () => {
+		const t = setup();
+		await ready();
+		await vi.advanceTimersByTimeAsync(30_000);
+		last().onmessage?.({ data: 'not json' });
+		last().push({ nope: 1 });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(t.now().status).toBe('reconnecting');
+		t.live.stop();
+	});
+
+	it('close() 직후 onclose가 즉시 오지 않거나 늦게 와도 중복 재연결·이중 타이머가 생기지 않는다', async () => {
+		const t = setup({ role: 'professor' });
+		await ready();
+		const first = last();
+		first.close = () => {
+			first.readyState = 3;
+			// onclose를 바로 호출하지 않는다
+		};
+		await vi.advanceTimersByTimeAsync(HEARTBEAT_TIMEOUT_MS);
+		expect(t.now().status).toBe('reconnecting');
+		expect(vi.getTimerCount()).toBe(1); // retry 타이머 하나뿐
+		first.drop(1006); // 늦게 도착한 onclose
+		expect(vi.getTimerCount()).toBe(1);
+		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
+		expect(FakeSocket.all).toHaveLength(2);
+		t.live.stop();
+	});
+
+	it('watchdog 발화 시 대기 중이던 goto는 offline으로 실패한다', async () => {
+		const t = setup({ role: 'professor', gotoTimeoutMs: 60_000 });
+		await ready();
+		const pending = t.live.goto({ slide: 3, click: 0 });
+		const rejected = expect(pending).rejects.toMatchObject({ reason: 'offline' });
+		await vi.advanceTimersByTimeAsync(HEARTBEAT_TIMEOUT_MS);
+		await rejected;
+		t.live.stop();
+	});
+
+	it('visibilitychange: 45초 이상 무수신이면 타이머 발화를 기다리지 않고 즉시 새 소켓으로 재연결한다', async () => {
+		vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+		const t = setup();
+		await ready();
+		const first = last();
+		// 브라우저 타이머 스로틀링: setTimeout은 아직 안 터졌지만 Date.now()는 45초 경과
+		vi.setSystemTime(new Date('2026-12-20T10:00:45Z'));
+		t.doc.show();
+		expect(first.readyState).toBe(3);
+		expect(FakeSocket.all).toHaveLength(2);
+		expect(t.now().status).toBe('reconnecting');
+		await ready(last());
+		expect(t.now().status).toBe('live');
+		t.live.stop();
+	});
+
+	it('visibilitychange: 45초 미만 무수신이면 같은 소켓을 유지하고 기존 reload()를 수행한다', async () => {
+		vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+		const t = setup();
+		await ready();
+		const calls = t.fetchFn.mock.calls.length;
+		vi.setSystemTime(new Date('2026-12-20T10:00:44.999Z'));
 		t.doc.show();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(t.now().status).toBe('live');
 		expect(FakeSocket.all).toHaveLength(1);
+		expect(t.now().status).toBe('live');
+		expect(t.fetchFn.mock.calls.length).toBeGreaterThan(calls);
 		t.live.stop();
+	});
+
+	it('goodbye(닫힘 프레임 없음 포함)·4403·stop() 시 watchdog 타이머를 정리하고 재접속하지 않는다', async () => {
+		// 1) goodbye만 수신(close 프레임 미도착)
+		const t1 = setup();
+		await ready();
+		last().push({ type: 'goodbye', reason: 'removed', message: '명단에서 빠졌습니다.' });
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(FakeSocket.all).toHaveLength(1);
+		expect(t1.now().status).toBe('gone');
+
+		// 2) 4403으로 닫힘
+		FakeSocket.all = [];
+		const t2 = setup();
+		await ready();
+		last().drop(4403);
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(FakeSocket.all).toHaveLength(1);
+		expect(t2.now().status).toBe('gone');
+
+		// 3) stop()
+		FakeSocket.all = [];
+		const t3 = setup();
+		await ready();
+		expect(vi.getTimerCount()).toBe(1);
+		t3.live.stop();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(FakeSocket.all).toHaveLength(1);
 	});
 });
