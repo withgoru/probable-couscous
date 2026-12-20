@@ -58,6 +58,8 @@ async function liveRoom(title: string) {
 
 /** 슬라이드 iframe이 다시 불러와지지 않았음을 보이려고 요소와 문서에 표시를 붙이고, 나중에 같은 표시를 읽는다. */
 async function markSlide(page: Page) {
+	// iframe은 슬라이드가 뜨기 전에도 보인다. Slidev 라우터가 첫 위치를 주소에 쓴 뒤에 표시해야 나중에 읽은 값과 비교할 수 있다
+	await expect.poll(async () => (await slideMark(page)).hash).toBe('#/1');
 	await page.locator('iframe[title="슬라이드"]').evaluate((el) => {
 		(el as HTMLIFrameElement & { __e2e?: number }).__e2e = 1;
 		(el.contentWindow as Window & { __e2e?: number }).__e2e = 1;
