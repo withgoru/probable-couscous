@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import httpx
+import httpx2
 import pytest
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
@@ -81,15 +81,15 @@ class Process:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"서버가 뜨지 못했습니다: {self.proc.stderr.read().decode()[-2000:]}")
             try:
-                if httpx.get(f"{self.base}/api/health", timeout=0.5).status_code == 200:
+                if httpx2.get(f"{self.base}/api/health", timeout=0.5).status_code == 200:
                     return
-            except httpx.HTTPError:
+            except httpx2.HTTPError:
                 time.sleep(0.1)
         self.kill()
         raise RuntimeError("서버가 20초 안에 뜨지 않았습니다.")
 
-    def client(self, cookies: httpx.Cookies | None = None) -> httpx.Client:
-        return httpx.Client(base_url=self.base, headers={"Origin": self.base}, cookies=cookies, follow_redirects=False)
+    def client(self, cookies: httpx2.Cookies | None = None) -> httpx2.Client:
+        return httpx2.Client(base_url=self.base, headers={"Origin": self.base}, cookies=cookies, follow_redirects=False)
 
     def kill(self) -> None:
         if self.proc.poll() is None:

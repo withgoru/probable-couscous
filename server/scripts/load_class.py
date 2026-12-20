@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import httpx
+import httpx2
 from websockets.asyncio.client import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,14 +44,14 @@ GAP_SECONDS = 0.3  # 넘기기 사이(교수가 빠르게 넘기는 정도)
 BROWSER_CONNECTIONS = 6  # 휴대폰 브라우저가 한 서버에 동시에 여는 연결 수(HTTP/1.1)
 
 
-def professor(base: str) -> httpx.Client:
-    prof = httpx.Client(base_url=base, headers={"Origin": base}, follow_redirects=False, timeout=60)
+def professor(base: str) -> httpx2.Client:
+    prof = httpx2.Client(base_url=base, headers={"Origin": base}, follow_redirects=False, timeout=60)
     state = parse_qs(urlparse(prof.get("/api/auth/github/login").headers["location"]).query)["state"][0]
     prof.get(f"/api/auth/github/callback?code=kim&state={state}")
     return prof
 
 
-def setup_class(prof: httpx.Client, n: int, deck: Path, preload: bool = False) -> dict:
+def setup_class(prof: httpx2.Client, n: int, deck: Path, preload: bool = False) -> dict:
     """강좌·명단·회차·묶음을 만들고 수업을 시작한다. 미리 받기면 묶음을 공개하고 시작은 학생이 미리 받은 뒤로 미룬다."""
     cid = prof.post("/api/classrooms", json={"name": "동기화 측정"}).json()["id"]
     emails = [f"sync{i:03d}@load.test" for i in range(n)]
@@ -75,11 +75,11 @@ def setup_class(prof: httpx.Client, n: int, deck: Path, preload: bool = False) -
     return {"cid": cid, "sid": sid, "deck_id": deck_id, "token": token, "emails": emails}
 
 
-async def enter(base: str, token: str, email: str) -> httpx.AsyncClient:
+async def enter(base: str, token: str, email: str) -> httpx2.AsyncClient:
     """학생 한 명이 자기 기기로 입장한다(이메일 → 코드 → 입장). 쿠키가 든 클라이언트를 돌려준다."""
     # 브라우저처럼 한 서버에 연결을 6개까지만 연다(HTTP/1.1). 학생마다 연결을 더 열면 측정 컴퓨터가 몰림을 만든다
-    limits = httpx.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
-    c = httpx.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits)
+    limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+    c = httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits)
     await c.get(f"/api/join/{token}")
     r = await c.post(f"/api/join/{token}/email", json={"email": email})
     if r.json().get("next") != "code":
@@ -107,7 +107,7 @@ def deck_files(index_html: str, deck_id: int) -> list[str]:
     return sorted(set(found))
 
 
-async def first_load(client: httpx.AsyncClient, deck_id: int, start: asyncio.Event, cached: bool = False) -> dict:
+async def first_load(client: httpx2.AsyncClient, deck_id: int, start: asyncio.Event, cached: bool = False) -> dict:
     """{ms, bytes, files, failure}. 모두 같은 순간에 시작한다(수업 시작에 학생들이 한꺼번에 받는다).
     받지 못하면(연결 끊김, 오류 응답) 멈추지 않고 실패로 센다. 그 학생은 슬라이드를 볼 수 없다."""
     await start.wait()
@@ -120,7 +120,7 @@ async def first_load(client: httpx.AsyncClient, deck_id: int, start: asyncio.Eve
         responses = await asyncio.gather(*(client.get(f) for f in files))
         for r in responses:
             r.raise_for_status()
-    except httpx.HTTPError as err:
+    except httpx2.HTTPError as err:
         return {"ms": (time.perf_counter() - t0) * 1000, "bytes": 0, "files": 0, "failure": type(err).__name__}
     size = len(index.content) + sum(len(r.content) for r in responses)
     return {"ms": (time.perf_counter() - t0) * 1000, "bytes": size, "files": 1 + len(files), "failure": None}
@@ -130,7 +130,7 @@ def ws_url(base: str, cid: int) -> str:
     return base.replace("http://", "ws://") + f"/ws/class/{cid}"
 
 
-def cookie_header(client: httpx.Client | httpx.AsyncClient) -> str:
+def cookie_header(client: httpx2.Client | httpx2.AsyncClient) -> str:
     return "; ".join(f"{k}={v}" for k, v in client.cookies.items())
 
 
@@ -143,7 +143,7 @@ async def until(ws, type_: str, timeout: float = 30) -> dict:
             raise RuntimeError(f"서버가 거절했습니다: {message.get('reason')} {message.get('message')}")
 
 
-async def measure_sync(base: str, setup: dict, students: list[httpx.AsyncClient], prof: httpx.Client, moves: int,
+async def measure_sync(base: str, setup: dict, students: list[httpx2.AsyncClient], prof: httpx2.Client, moves: int,
                        drop_one: bool) -> tuple[list[float], int, int]:
     """(지연 ms 목록, 받은 수, 유실 수). 학생마다 연결을 열고, 교수 연결로 moves번 넘긴다."""
     url = ws_url(base, setup["cid"])
@@ -199,11 +199,11 @@ async def measure_sync(base: str, setup: dict, students: list[httpx.AsyncClient]
     return latencies, got, lost
 
 
-async def preload_all(base: str, students: list[httpx.AsyncClient], deck_id: int) -> None:
+async def preload_all(base: str, students: list[httpx2.AsyncClient], deck_id: int) -> None:
     """기다리는 동안 학생들이 공개 묶음을 미리 받는다(T038). 입장 시각이 서로 달라 몰리지 않으므로 동시 수를 줄인다."""
     gate = asyncio.Semaphore(20)
 
-    async def one(client: httpx.AsyncClient) -> None:
+    async def one(client: httpx2.AsyncClient) -> None:
         async with gate:
             index = await client.get(f"/decks/{deck_id}/index.html")
             index.raise_for_status()
@@ -213,10 +213,10 @@ async def preload_all(base: str, students: list[httpx.AsyncClient], deck_id: int
     await asyncio.gather(*(one(s) for s in students))
 
 
-async def run(base: str, setup: dict, prof: httpx.Client, moves: int, drop_one: bool, preload: bool = False) -> dict:
+async def run(base: str, setup: dict, prof: httpx2.Client, moves: int, drop_one: bool, preload: bool = False) -> dict:
     limits = asyncio.Semaphore(50)  # 입장은 측정 전 단계라 동시 수를 조금 줄인다
 
-    async def guarded(email: str) -> httpx.AsyncClient:
+    async def guarded(email: str) -> httpx2.AsyncClient:
         async with limits:
             return await enter(base, setup["token"], email)
 
@@ -227,9 +227,9 @@ async def run(base: str, setup: dict, prof: httpx.Client, moves: int, drop_one: 
             if prof.post(f"/api/classrooms/{setup['cid']}/sessions/{setup['sid']}/start").status_code != 200:
                 raise RuntimeError("수업을 시작하지 못했습니다.")
         # 첫 로딩은 새 연결로 잰다(입장 때 열어 둔 연결을 다시 쓰다 서버가 닫은 연결에 걸리지 않게). 쿠키만 옮긴다
-        limits = httpx.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+        limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
         fresh = [
-            httpx.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=s.cookies)
+            httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=s.cookies)
             for s in students
         ]
         try:

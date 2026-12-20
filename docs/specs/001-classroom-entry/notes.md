@@ -145,3 +145,19 @@ plan의 '위험과 검증' 중 구현 뒤에 확인하기로 한 항목의 결�
 
 - 같은 내용은 자동 테스트로도 고정돼 있다(`test_roster_import.py`의 BOM·CRLF·따옴표와 CP949 테스트).
 - **남은 것**: 실제 엑셀(Windows·Mac)에서 두 방식으로 저장한 파일로 한 번 올려 보기. 샘플 파일을 주면 자동 테스트에 넣을 수 있다.
+
+---
+
+## 의존성 변경: `httpx` → `httpx2` (이슈 #35, 2026-12-20)
+
+승인된 `plan.md`는 수정하지 않고(수정 시 `tasks.md`가 stale 됨) 여기에 기록한다.
+
+- **이유**: `starlette.testclient.TestClient`가 `httpx` 사용 시 `StarletteDeprecationWarning`을 내며 `httpx2`로 전환을 권장한다. 기존 `server/pyproject.toml`의 `[project.optional-dependencies].dev`에 있던 `httpx==0.29.0`을 `httpx2==2.18.1`로 교체했다(런타임 의존성 아님).
+- **C17 확인 (2026-12-20 조회)**:
+
+| 패키지 | 용도 | 버전(공개일) | 다운로드 / 관리 주체 | 판단 |
+|---|---|---|---|---|
+| `httpx2` | 서버 테스트 클라이언트(`starlette.testclient`), 프로세스 재시작 테스트, 부하 측정 스크립트 | `2.18.1` (2026-12-07, PyPI JSON 확인) | 월 약 5.3억(pypistats 기준), `pydantic/httpx2` 관리 | **개발용으로만** 정확한 버전 고정(`==2.18.1`), `server/constraints.txt` 재생성 |
+
+- **전이 의존성 변화 (`constraints.txt`)**: `httpx==0.29.0`, `httpcore==1.0.9`, `certifi==2026.11.20` 제거 → `httpx2==2.18.1`, `httpcore2==2.18.1`, `httpx2-jsfetch==1.0`(emscripten 전용), `truststore==0.10.5`(OS 기본 신뢰 저장소 사용) 추가.
+- **코드 변경**: `httpx` import 및 참조를 `httpx2`로 교체(`server/tests/test_restart_process.py`, `server/scripts/load_codes.py`, `load_class.py`, `load_attendance.py`, `load_chat.py`, `load_quiz.py`).
