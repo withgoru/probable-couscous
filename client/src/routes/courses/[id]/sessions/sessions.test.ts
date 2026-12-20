@@ -84,13 +84,13 @@ describe('회차 탭 목록', () => {
 		// 장식인 화살표 셋만 숨긴다(번호는 낭독기가 읽는다)
 		expect(list.querySelectorAll('[aria-hidden="true"]')).toHaveLength(3);
 	});
-	it('순서 안내는 빈 상태 글 뒤, 첫 회차 만들기 앞에 있고 폼이 열려도 남는다', async () => {
+	it('순서 안내는 빈 상태 글과 첫 회차 만들기 버튼 아래에 있고 폼이 열려도 남는다 (AC22)', async () => {
 		render_({ sessions: [] });
 		const text = screen.getByText('아직 회차가 없습니다. 첫 회차를 만들어 수업을 준비하세요.');
 		const list = screen.getByRole('list', { name: '순서:' });
 		const button = screen.getByRole('button', { name: '첫 회차 만들기' });
-		expect(text.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(list.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(text.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(button.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		await fireEvent.click(button);
 		expect(screen.getByRole('textbox', { name: '회차 이름' })).toBeTruthy();
 		expect(screen.getByRole('list', { name: '순서:' })).toBeTruthy();
