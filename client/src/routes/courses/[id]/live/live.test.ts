@@ -576,9 +576,14 @@ describe('메시지·자료 보내기 탭 (AC31, C12)', () => {
 });
 
 describe('수업 화면에서 나가기 (009 AC29)', () => {
-	it('이동 경로와 메뉴바 없이 관리 화면으로 링크와 수업 종료만 있고, 링크는 그 회차의 회차 화면으로 간다', async () => {
+	it('이동 경로와 메뉴바 없이 관리 화면으로 링크, 수업 종료, 초대 링크 복사, 더보기가 있고, 링크는 그 회차의 회차 화면으로 간다', async () => {
+		api.fetchInvite.mockResolvedValue({ token: 't', url: 'http://x/join/t' });
 		await open();
 		expect(screen.queryByRole('navigation', { name: '이동 경로' })).toBeNull();
+		expect(screen.queryByRole('menubar')).toBeNull();
+		const top = within(screen.getByRole('banner'));
+		expect(top.getByRole('button', { name: '초대 링크 복사' })).toBeTruthy();
+		expect(top.getByRole('button', { name: '더보기' })).toBeTruthy();
 		const link = screen.getByRole('link', { name: '관리 화면으로' });
 		expect(link.getAttribute('href')).toBe('/courses/7/sessions/5');
 		expect(screen.getByRole('button', { name: '수업 종료' })).toBeTruthy();
