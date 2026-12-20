@@ -294,6 +294,17 @@ def test_a_revoked_or_made_up_link_gets_the_same_404(world):
             assert res.status_code == 404 and "더 이상 사용할 수 없습니다" in res.json()["detail"]
 
 
+def test_a_student_who_already_entered_stays_in_after_the_link_is_regenerated(world):
+    prof, cid, token, student, nickname = verified_student(world)
+    enter(student, token)
+    before = (rows(world, "memberships"), rows(world, "classroom_verifications"))
+    new = prof.post(f"/api/classrooms/{cid}/invite/regenerate", headers=ORIGIN).json()["token"]  # 002 AC59
+    assert (rows(world, "memberships"), rows(world, "classroom_verifications")) == before  # 입장 기록은 그대로다
+    assert me(student, new).json() == {"state": "entered", "nickname": nickname, "classroom": "웹", "classroom_id": cid}
+    back = reopen(world, student)  # 로그인 유지 중이면 새 링크로 다시 열어도 코드 없이 입장 상태다
+    assert me(back, new).json()["state"] == "entered"
+
+
 def test_entering_needs_the_service_origin(world):
     _, _cid, token, student, _ = verified_student(world)
     res = student.post(f"/api/join/{token}/enter", headers={"Origin": "https://evil.example"})
