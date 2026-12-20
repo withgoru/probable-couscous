@@ -58,6 +58,9 @@
 		{#if data.sessions && sessions.length === 0}
 			<div class="flex flex-col items-start gap-3">
 				<p class="text-muted-foreground">아직 회차가 없습니다. 첫 회차를 만들어 수업을 준비하세요.</p>
+				{#if !creating}
+					<button type="button" class="btn btn-default" onclick={open}><Icon name="plus" />첫 회차 만들기</button>
+				{/if}
 				<!-- 순서 안내(AC54): 목록 표시가 없으니 번호는 글자로 읽히게 두고, 장식인 화살표만 숨긴다 -->
 				<div class="flex flex-wrap gap-x-1 text-sm text-muted-foreground">
 					<span id="session-steps-label">{'순서: '}</span>
@@ -67,9 +70,6 @@
 						{/each}
 					</ol>
 				</div>
-				{#if !creating}
-					<button type="button" class="btn btn-default" onclick={open}><Icon name="plus" />첫 회차 만들기</button>
-				{/if}
 			</div>
 		{:else if sessions.length > 0}
 			<ul aria-label="회차 목록" class="flex flex-col border-b">
