@@ -165,7 +165,7 @@ describe('강좌 삭제 (설정 탭, AC58·AC60·AC61·AC62)', () => {
 		expect(screen.queryByText(/일치하지 않습니다/)).toBeNull(); // 아직 아무것도 입력하지 않았다
 		await fireEvent.input(input, { target: { value: '자료구' } });
 		expect(del().disabled).toBe(true);
-		expect(screen.getByText('입력한 이름이 강좌 이름과 다릅니다. 강좌 이름 "자료구조"를 그대로 입력해 주세요.')).toBeTruthy();
+		expect(screen.getByText('입력한 이름이 강좌 이름과 다릅니다. 강좌 이름을 그대로 입력해 주세요: 자료구조')).toBeTruthy();
 		expect(input.getAttribute('aria-invalid')).toBe('true');
 		await fireEvent.input(input, { target: { value: '자료구조' } });
 		expect(del().disabled).toBe(false);

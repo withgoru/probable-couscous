@@ -50,7 +50,7 @@ test('시작하지 않은 강좌는 이름을 입력해 삭제하고, 삭제된 
 	const remove = dialog.getByRole('button', { name: '삭제', exact: true });
 	await expect(remove).toBeDisabled();
 	await dialog.getByLabel('강좌 이름').fill(`${room.name} 아님`);
-	await expect(dialog.getByText(`입력한 이름이 강좌 이름과 다릅니다. 강좌 이름 "${room.name}"를 그대로 입력해 주세요.`)).toBeVisible();
+	await expect(dialog.getByText(`입력한 이름이 강좌 이름과 다릅니다. 강좌 이름을 그대로 입력해 주세요: ${room.name}`)).toBeVisible();
 	await expect(remove).toBeDisabled();
 	await dialog.getByLabel('강좌 이름').fill(room.name);
 	await expect(remove).toBeEnabled();

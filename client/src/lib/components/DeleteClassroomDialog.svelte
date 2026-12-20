@@ -84,8 +84,8 @@
 					}}
 				/>
 				{#if mismatch}
-					<p id="delete-name-help" class="text-sm text-destructive-strong">
-						입력한 이름이 강좌 이름과 다릅니다. 강좌 이름 "{classroom.name}"를 그대로 입력해 주세요.
+					<p id="delete-name-help" class="text-sm text-destructive-strong [overflow-wrap:anywhere]">
+						입력한 이름이 강좌 이름과 다릅니다. 강좌 이름을 그대로 입력해 주세요: {classroom.name}
 					</p>
 				{/if}
 			</div>

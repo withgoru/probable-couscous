@@ -17,7 +17,7 @@ const SIZES = [
 	['노트북', { width: 1280, height: 800 }],
 	['390px', { width: 390, height: 844 }]
 ] as const;
-const MISMATCH = (name: string) => `입력한 이름이 강좌 이름과 다릅니다. 강좌 이름 "${name}"를 그대로 입력해 주세요.`;
+const MISMATCH = (name: string) => `입력한 이름이 강좌 이름과 다릅니다. 강좌 이름을 그대로 입력해 주세요: ${name}`;
 const BLOCKED = '수업을 시작한 강좌는 먼저 보관해야 삭제할 수 있습니다.';
 const WRONG_CODE = /코드가 맞지 않습니다\. \d번 더 입력할 수 있습니다\.$/;
 const OTHER_DEVICE = '이 코드는 요청한 기기에서만 쓸 수 있습니다. 코드를 받은 기기에서 입력하거나, 이 기기에서 코드를 다시 받아 주세요.';
