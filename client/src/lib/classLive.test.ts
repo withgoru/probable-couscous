@@ -1577,3 +1577,18 @@ describe('끝난 회차 번호 (T047, AC56)', () => {
 		expect(now().endedSessionIds).toBeUndefined();
 	});
 });
+
+// 이슈 #11: 반쯤 끊긴 연결에서는 `close`가 오지 않는다. 지금 화면은 스스로 알아채는 장치(하트비트)가 없다.
+// 감지를 넣으면 이 시험을 바꾼다(docs/specs/002-slide-sync/notes.md 이슈 #11, 서버 쪽은 test_half_open_reconnect.py).
+describe('half-open 연결(현재 한계)', () => {
+	it('닫힘이 오지 않으면 연결됨으로 남고, 화면이 다시 보여도 같은 소켓을 쓴다', async () => {
+		const t = setup();
+		await ready();
+		await vi.advanceTimersByTimeAsync(10 * 60_000);
+		t.doc.show();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(t.now().status).toBe('live');
+		expect(FakeSocket.all).toHaveLength(1);
+		t.live.stop();
+	});
+});
