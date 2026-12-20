@@ -87,10 +87,10 @@ describe('연장·마감 (AC4)', () => {
 		expect(screen.queryByRole('button', { name: '출석 다시 받기' })).toBeNull();
 	});
 
-	it('5분 연장을 누르면 연장을 보낸다', async () => {
+	it('5분 연장을 누르면 현재 closes_at과 함께 연장을 보낸다', async () => {
 		setup();
 		await fireEvent.click(button('5분 연장'));
-		expect(api.controlAttendance).toHaveBeenCalledWith(7, 5, 'extend');
+		expect(api.controlAttendance).toHaveBeenCalledWith(7, 5, 'extend', fetch, OPEN.closes_at);
 	});
 
 	it('보내는 동안에는 다시 보내지 않는다', async () => {
@@ -342,5 +342,39 @@ describe('검증에서 더한 경우', () => {
 		await screen.findByRole('alertdialog');
 		view.unmount();
 		expect(onDialogChange).toHaveBeenLastCalledWith(false);
+	});
+});
+
+describe('오프라인 차단 (C12)', () => {
+	it('offline일 때 5분 연장과 출석 마감이 비활성화되고 눌러도 요청하지 않는다', async () => {
+		render(AttendancePanel, {
+			classroomId: 7,
+			sessionId: 5,
+			attendance: tally(OPEN),
+			offline: true,
+			onStale: vi.fn()
+		});
+		const extend = button('5분 연장');
+		const close = button('출석 마감');
+		expect(extend.disabled).toBe(true);
+		expect(close.disabled).toBe(true);
+		await fireEvent.click(extend);
+		await fireEvent.click(close);
+		expect(api.controlAttendance).not.toHaveBeenCalled();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
+	it('offline일 때 출석 다시 받기가 비활성화되고 눌러도 요청하지 않는다', async () => {
+		render(AttendancePanel, {
+			classroomId: 7,
+			sessionId: 5,
+			attendance: tally(CLOSED),
+			offline: true,
+			onStale: vi.fn()
+		});
+		const reopen = button('출석 다시 받기');
+		expect(reopen.disabled).toBe(true);
+		await fireEvent.click(reopen);
+		expect(api.controlAttendance).not.toHaveBeenCalled();
 	});
 });

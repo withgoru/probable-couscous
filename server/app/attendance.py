@@ -84,48 +84,81 @@ NOT_LIVE = "진행 중인 수업에서만 출석을 받을 수 있습니다."
 NOT_OPEN = "출석 시간이 이미 끝났습니다. 다시 받으려면 '출석 다시 받기'를 눌러 주세요."
 ALREADY_OPEN = "이미 출석을 받고 있습니다. 마감한 뒤 다시 받아 주세요."
 EXTEND_BY = timedelta(minutes=5)
+BAD_EXPECTED_CLOSES_AT = "요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도해 주세요."
 
 _CONTROL = "/api/classrooms/{classroom_id}/sessions/{session_id}/attendance/"
+
+
+class ExtendAttendance(BaseModel):
+    expected_closes_at: object = None
+
+
+def _parse_expected_closes_at(value: object) -> datetime | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=422, detail=BAD_EXPECTED_CLOSES_AT)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=BAD_EXPECTED_CLOSES_AT) from None
+    if parsed.tzinfo is None:
+        raise HTTPException(status_code=422, detail=BAD_EXPECTED_CLOSES_AT)
+    return parsed
 
 
 def _control(request: Request, db: sqlite3.Connection, granted: Granted, session_id: int, apply) -> dict:
     """진행 중인 회차에서 `apply(window, now)`로 창을 바꾸고, `version`을 올려 기록과 함께 커밋한 뒤 알린다.
 
     `apply`는 바꿀 수 없으면 409를 낸다. 그러면 아무것도 쓰지 않고 발행하지 않는다.
+    `apply`가 False를 돌려주면 이미 반영된 재시도이므로 DB·version·발행을 건드리지 않고 현재 상태를 반환한다.
     """
     classroom_id = granted.resource.id
     with transaction(db):
         now = request.app.state.clock.now()  # 쓰기 잠금을 잡은 뒤의 시각(기다린 요청이 지난 시각으로 쓰지 않게)
         if load_session(db, classroom_id, session_id)["status"] != "live":
             raise HTTPException(status_code=409, detail=NOT_LIVE)
-        apply(attendance_state.unclosed_window(db, classroom_id, session_id), now)
-        db.execute(
-            "UPDATE class_sessions SET version = version + 1 WHERE id = ? AND classroom_id = ?",
-            (session_id, classroom_id),
-        )
+        changed = apply(attendance_state.unclosed_window(db, classroom_id, session_id), now) is not False
+        if changed:
+            db.execute(
+                "UPDATE class_sessions SET version = version + 1 WHERE id = ? AND classroom_id = ?",
+                (session_id, classroom_id),
+            )
         (version,) = db.execute(
             "SELECT version FROM class_sessions WHERE id = ? AND classroom_id = ?", (session_id, classroom_id)
         ).fetchone()
         window = attendance_state.window_summary(db, classroom_id, session_id, now)
-    # 기록이 끝난 뒤에 알린다(C13). 학생 화면은 이것으로 출석코드 단계를 열고 닫는다(AC11, AC14)
-    publish_class(request, classroom_id, "attendance.updated", session_id=session_id, window=window, version=version)
+    if changed:
+        # 기록이 끝난 뒤에 알린다(C13). 학생 화면은 이것으로 출석코드 단계를 열고 닫는다(AC11, AC14)
+        publish_class(request, classroom_id, "attendance.updated", session_id=session_id, window=window, version=version)
     # 화면은 server_now로 남은 시간을 다시 맞춘다(연장 뒤 카운트다운)
     return {"window": window, "version": version, "server_now": now.isoformat()}
 
 
 @router.post(_CONTROL + "extend")
-def extend_attendance(session_id: int, granted: PresentGuard, db: Db, request: Request):
-    """마감 시각을 5분 늦춘다(AC4). 누를 때마다 5분이다."""
+def extend_attendance(
+    session_id: int,
+    granted: PresentGuard,
+    db: Db,
+    request: Request,
+    body: ExtendAttendance | None = None,
+):
+    """마감 시각을 5분 늦춘다(AC4). `expected_closes_at`이 이미 지나갔으면 중복 연장 없이 현재 상태를 반환한다."""
+    expected = _parse_expected_closes_at(body.expected_closes_at if body is not None else None)
 
     def apply(window, now):
         if not attendance_state.is_open(window, now):
             raise HTTPException(status_code=409, detail=NOT_OPEN)
-        closes_at = (datetime.fromisoformat(window["closes_at"]) + EXTEND_BY).isoformat()
+        current_closes = datetime.fromisoformat(window["closes_at"])
+        if expected is not None and current_closes > expected:
+            return False  # 앞선 연장이 이미 반영된 재시도: 이중 연장하지 않고 200 반환
+        closes_at = (current_closes + EXTEND_BY).isoformat()
         db.execute("UPDATE attendance_windows SET closes_at = ? WHERE id = ?", (closes_at, window["id"]))
         events.record_event(
             db, granted.resource.id, "attendance_extended", "professor", granted.actor.github_id, None,
             {"session_id": session_id, "window_id": window["id"], "closes_at": closes_at}, now,
         )
+        return True
 
     return _control(request, db, granted, session_id, apply)
 

@@ -533,6 +533,17 @@ describe('출석 조작 API (003 AC4, AC5)', () => {
 			message: '이미 출석을 받고 있습니다. 마감한 뒤 다시 받아 주세요.'
 		});
 	});
+
+	it('extend에 expectedClosesAt를 주면 JSON 본문으로 보낸다', async () => {
+		const window = { open: true, opened_at: 'a', closes_at: '2026-03-04T05:15:00+00:00', closed_at: null };
+		const fetch = vi.fn(() => json(200, { window, version: 9, server_now: 'c' }));
+		await controlAttendance(7, 3, 'extend', fetch, '2026-03-04T05:10:00+00:00');
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/classrooms/7/sessions/3/attendance/extend');
+		expect(init.method).toBe('POST');
+		expect(init.headers).toMatchObject({ 'Content-Type': 'application/json', Accept: 'application/json' });
+		expect(JSON.parse(String(init.body))).toEqual({ expected_closes_at: '2026-03-04T05:10:00+00:00' });
+	});
 });
 
 describe('수기 출석 요청 API (003 AC18, AC19)', () => {
