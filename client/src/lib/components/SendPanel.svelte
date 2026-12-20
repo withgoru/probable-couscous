@@ -92,6 +92,11 @@
 			announcement = '학생에게 보냈습니다.';
 			onChanged();
 		} catch (e) {
+			// 서버가 거절했으면(4xx) 저장되지 않았으니 다음은 새 번호다. 연결 실패·시간 초과·5xx는 저장됐는지 몰라 그대로 둔다
+			if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+				clientKey = newKey();
+				attempted = null;
+			}
 			if (e instanceof ApiError && (e.field === 'body' || e.field === 'url')) {
 				sending = false;
 				await showFieldError({ field: e.field, message: e.message });

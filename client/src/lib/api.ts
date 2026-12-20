@@ -7,9 +7,53 @@ export type Me = { github_id: number; login: string };
 
 type FetchFn = typeof fetch;
 
+/** 일반 요청의 시간 제한(ms). */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * 시간 제한을 두지 않는 요청. 파일 올리기·받기와 복제·삭제, GitHub를 거치는 공개(006)는 15초를 넘을 수 있고,
+ * 출석 창 제어(연장은 누를 때마다 늘어난다)와 작성자 확인(부를 때마다 기록한다)은 결과를 모른 채 다시 누르게 하면 안 된다.
+ */
+const NO_LIMIT = null;
+
+/** 서버가 제한 시간 안에 답하지 않았다. 처리됐는지는 알 수 없으므로 `ApiError`(서버의 거절)가 아니다. */
+export class RequestTimeoutError extends Error {
+	constructor() {
+		super('서버 응답이 늦습니다. 연결을 확인하고 다시 시도해 주세요.');
+		this.name = 'RequestTimeoutError';
+	}
+}
+
+/**
+ * `fetch`에 시간 제한을 건다. 본문까지 다 받아야 끝난 것으로 본다(머리말만 오고 멈추는 것도 막는다).
+ * `headersOnly`는 본문을 받지 않고 버리는 호출이다(PDF 정보). 머리말까지만 기다린다.
+ */
+async function request(
+	fetchFn: FetchFn,
+	url: string,
+	init: RequestInit,
+	timeoutMs: number | null = REQUEST_TIMEOUT_MS,
+	headersOnly = false
+): Promise<Response> {
+	if (timeoutMs === null) return fetchFn(url, init);
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		const res = await fetchFn(url, { ...init, signal: controller.signal });
+		if (!res.body || (headersOnly && res.ok)) return res;
+		const received = await res.arrayBuffer();
+		// Chrome은 204에도 빈 본문 흐름을 준다. 204·304 응답은 본문(빈 것도)을 넣어 만들 수 없다
+		return new Response(received.byteLength ? received : null, { status: res.status, statusText: res.statusText, headers: res.headers });
+	} catch (e) {
+		throw controller.signal.aborted ? new RequestTimeoutError() : e;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** 로그인한 교수의 정보. 로그인하지 않았으면(401) null. 서버 오류와 연결 실패는 오류로 올린다. */
 export async function fetchMe(fetchFn: FetchFn): Promise<Me | null> {
-	const res = await fetchFn('/api/me', {
+	const res = await request(fetchFn, '/api/me', {
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
 	});
@@ -20,7 +64,7 @@ export async function fetchMe(fetchFn: FetchFn): Promise<Me | null> {
 
 /** 서버의 로그인 상태를 지운다. 브라우저가 같은 출처의 POST에 Origin 헤더를 붙인다. */
 export async function logout(fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+	const res = await request(fetchFn, '/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
 	if (!res.ok) throw new Error(`로그아웃하지 못했습니다 (${res.status})`);
 }
 
@@ -81,8 +125,8 @@ async function failure(res: Response): Promise<ApiError> {
 	return new ApiError(res.status, `요청을 처리하지 못했습니다 (${res.status})`);
 }
 
-async function getJson<T>(fetchFn: FetchFn, url: string): Promise<T> {
-	const res = await fetchFn(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+async function getJson<T>(fetchFn: FetchFn, url: string, timeoutMs?: number | null): Promise<T> {
+	const res = await request(fetchFn, url, { credentials: 'same-origin', headers: { Accept: 'application/json' } }, timeoutMs);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as T;
 }
@@ -97,13 +141,13 @@ export function fetchClassroom(id: number, fetchFn: FetchFn): Promise<Classroom>
 
 type ClassroomInput = { name: string; section_name?: string | null };
 
-async function postClassroom(fetchFn: FetchFn, url: string, input: ClassroomInput): Promise<Classroom> {
-	const res = await fetchFn(url, {
+async function postClassroom(fetchFn: FetchFn, url: string, input: ClassroomInput, timeoutMs?: number | null): Promise<Classroom> {
+	const res = await request(fetchFn, url, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
 		body: JSON.stringify(input)
-	});
+	}, timeoutMs);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as Classroom;
 }
@@ -118,12 +162,12 @@ export function cloneClassroom(
 	input: ClassroomInput,
 	fetchFn: FetchFn = fetch
 ): Promise<Classroom> {
-	return postClassroom(fetchFn, `/api/classrooms/${sourceId}/clone`, input);
+	return postClassroom(fetchFn, `/api/classrooms/${sourceId}/clone`, input, NO_LIMIT);
 }
 
 /** 강좌 보관(AC9). 학생 입장을 닫는다. 수업 중이면 409(data.live_session_id, 002 AC46). */
 export async function archiveClassroom(id: number, fetchFn: FetchFn = fetch): Promise<Classroom> {
-	const res = await fetchFn(`/api/classrooms/${id}/archive`, {
+	const res = await request(fetchFn, `/api/classrooms/${id}/archive`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -134,18 +178,18 @@ export async function archiveClassroom(id: number, fetchFn: FetchFn = fetch): Pr
 
 /** 강좌 삭제(001 AC59~AC62). 입력한 강좌 이름을 함께 보낸다. 거절 문구는 서버가 정해 ApiError.message로 온다. */
 export async function deleteClassroom(id: number, name: string, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/classrooms/${id}/delete`, {
+	const res = await request(fetchFn, `/api/classrooms/${id}/delete`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
 		body: JSON.stringify({ name })
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 }
 
 /** 보관된 강좌 다시 열기(001 AC52). 보관 후 6개월이 지났거나 진행 중이면 409. */
 export async function unarchiveClassroom(id: number, fetchFn: FetchFn = fetch): Promise<Classroom> {
-	const res = await fetchFn(`/api/classrooms/${id}/unarchive`, {
+	const res = await request(fetchFn, `/api/classrooms/${id}/unarchive`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -181,7 +225,7 @@ export async function addStudent(
 	input: NewStudent,
 	fetchFn: FetchFn = fetch
 ): Promise<Omit<RosterEntry, 'entered'>> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/roster`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/roster`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -193,12 +237,12 @@ export async function addStudent(
 
 /** CSV 올리기. 파일 내용을 그대로 본문으로 보낸다(서버가 1MB까지 받는다). */
 export async function importRoster(classroomId: number, file: File, fetchFn: FetchFn = fetch): Promise<ImportResult> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/roster/import`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/roster/import`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'text/csv', Accept: 'application/json' },
 		body: file
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as ImportResult;
 }
@@ -211,7 +255,7 @@ export function fetchInvite(classroomId: number, fetchFn: FetchFn): Promise<Invi
 
 /** 링크를 새로 만든다. 이전 링크는 바로 쓸 수 없게 된다. */
 export async function regenerateInvite(classroomId: number, fetchFn: FetchFn = fetch): Promise<Invite> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/invite/regenerate`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/invite/regenerate`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -237,7 +281,7 @@ export function openInvite(token: string, fetchFn: FetchFn = fetch): Promise<Inv
 }
 
 async function postJoin<T = JoinAnswer>(fetchFn: FetchFn, url: string, body: unknown): Promise<T> {
-	const res = await fetchFn(url, {
+	const res = await request(fetchFn, url, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -311,7 +355,7 @@ export async function fetchJoinRequests(classroomId: number, fetchFn: FetchFn = 
 }
 
 async function decide(fetchFn: FetchFn, classroomId: number, requestId: number, action: 'approve' | 'reject') {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/join-requests/${requestId}/${action}`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/join-requests/${requestId}/${action}`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -356,7 +400,7 @@ export async function fetchWaiting(classroomId: number, fetchFn: FetchFn = fetch
 
 /** 명단에서 뺀다. 그 학생은 이 강좌에 입장할 수 없고 이 강좌의 로그인 유지도 끝난다(AC19). */
 export async function removeStudent(classroomId: number, entryId: number, fetchFn: FetchFn = fetch) {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/roster/${entryId}`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/roster/${entryId}`, {
 		method: 'DELETE',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -367,7 +411,7 @@ export async function removeStudent(classroomId: number, entryId: number, fetchF
 
 /** 로그인 끊기. 그 학생의 모든 기기가 이 강좌에서 로그아웃된다(AC20). 입장한 적 없으면 ApiError(409). */
 export async function revokeStudentLogin(classroomId: number, entryId: number, fetchFn: FetchFn = fetch) {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/roster/${entryId}/revoke-login`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/roster/${entryId}/revoke-login`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -403,7 +447,7 @@ export type ClassSession = {
 };
 
 async function sendSession(fetchFn: FetchFn, url: string, method: string, title: string): Promise<ClassSession> {
-	const res = await fetchFn(url, {
+	const res = await request(fetchFn, url, {
 		method,
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -435,7 +479,7 @@ export function renameSession(
 
 /** 회차 삭제(AC4). 한 번이라도 시작한 회차면 ApiError(409). */
 export async function deleteSession(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}`, {
 		method: 'DELETE',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -451,19 +495,19 @@ export async function uploadDeck(
 	fetchFn: FetchFn = fetch
 ): Promise<SessionDeck> {
 	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/deck?filename=${encodeURIComponent(file.name)}`;
-	const res = await fetchFn(url, {
+	const res = await request(fetchFn, url, {
 		method: 'PUT',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/zip', Accept: 'application/json' },
 		body: file
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 	return ((await res.json()) as { deck: SessionDeck }).deck;
 }
 
 /** 슬라이드 묶음 지우기(AC7). 수업 중이면 ApiError(409). */
 export async function removeDeck(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/deck`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/deck`, {
 		method: 'DELETE',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -478,7 +522,7 @@ export async function setDeckVisibility(
 	isPublic: boolean,
 	fetchFn: FetchFn = fetch
 ): Promise<SessionDeck> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/deck/visibility`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/deck/visibility`, {
 		method: 'PUT',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -491,7 +535,7 @@ export async function setDeckVisibility(
 export type StartedSession = ClassSession & { version: number };
 
 async function postSession(fetchFn: FetchFn, url: string): Promise<StartedSession> {
-	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	const res = await request(fetchFn, url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as StartedSession;
 }
@@ -525,7 +569,7 @@ export async function sendItem(
 	input: NewItem,
 	fetchFn: FetchFn = fetch
 ): Promise<SentItem> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/items`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/items`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -542,7 +586,7 @@ export async function retractItem(
 	itemId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<SentItem> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/items/${itemId}/retract`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/items/${itemId}/retract`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -571,7 +615,7 @@ export async function controlAttendance(
 		init.headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
 		init.body = JSON.stringify({ expected_closes_at: expectedClosesAt });
 	}
-	const res = await fetchFn(url, init);
+	const res = await request(fetchFn, url, init, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as AttendanceControlResult;
 }
@@ -616,7 +660,7 @@ export async function fetchAttendanceTable(
 	sessionId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<AttendanceTable> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/attendance`, {
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
 	});
@@ -645,7 +689,7 @@ export async function changeAttendance(
 	status: 'present' | 'absent',
 	fetchFn: FetchFn = fetch
 ): Promise<Pick<AttendanceRow, 'roster_entry_id' | 'status' | 'at' | 'source'>> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/${rosterEntryId}`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/attendance/${rosterEntryId}`, {
 		method: 'PUT',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -663,7 +707,7 @@ export async function decideAttendanceRequest(
 	fetchFn: FetchFn = fetch
 ): Promise<{ id: number; decision: 'approved' | 'rejected'; status: string }> {
 	const url = `/api/classrooms/${classroomId}/attendance-requests/${requestId}/${decision}`;
-	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	const res = await request(fetchFn, url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as { id: number; decision: 'approved' | 'rejected'; status: string };
 }
@@ -679,7 +723,7 @@ export async function checkInAttendance(
 	clientKey: string,
 	fetchFn: FetchFn = fetch
 ): Promise<{ status: string; already: boolean }> {
-	const res = await fetchFn(`/api/class/${classroomId}/sessions/${sessionId}/attendance`, {
+	const res = await request(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/attendance`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -699,7 +743,7 @@ export async function requestAttendance(
 	reason: string,
 	fetchFn: FetchFn = fetch
 ): Promise<{ id: number; request: 'pending' }> {
-	const res = await fetchFn(`/api/class/${classroomId}/sessions/${sessionId}/attendance-requests`, {
+	const res = await request(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/attendance-requests`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -711,7 +755,7 @@ export async function requestAttendance(
 
 /** 강좌의 출석 받는 시간(003 AC1). 5·10·15분만 된다(아니면 422). 저장된 분을 돌려준다. */
 export async function saveAttendanceMinutes(classroomId: number, minutes: number, fetchFn: FetchFn = fetch): Promise<number> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/attendance-settings`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/attendance-settings`, {
 		method: 'PUT',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -743,10 +787,10 @@ export async function downloadAttendanceCsv(
 	classroomId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<{ blob: Blob; fileName: string }> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/attendance.csv`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/attendance.csv`, {
 		credentials: 'same-origin',
 		headers: { Accept: 'text/csv' }
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 	return { blob: await res.blob(), fileName: fileNameOf(res, 'attendance.csv') };
 }
@@ -798,13 +842,13 @@ export function fetchClassLive(
 
 // --- 004 채팅과 작성자 확인 -----------------------------------------------------------------------
 
-async function sendJson<T>(fetchFn: FetchFn, url: string, method: string, body: unknown): Promise<T> {
-	const res = await fetchFn(url, {
+async function sendJson<T>(fetchFn: FetchFn, url: string, method: string, body: unknown, timeoutMs?: number | null): Promise<T> {
+	const res = await request(fetchFn, url, {
 		method,
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
 		body: JSON.stringify(body)
-	});
+	}, timeoutMs);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as T;
 }
@@ -833,7 +877,7 @@ async function moderateChat(
 	fetchFn: FetchFn
 ): Promise<ChatMessage> {
 	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/chat/${messageId}/${action}`;
-	const res = await fetchFn(url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
+	const res = await request(fetchFn, url, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
 	if (!res.ok) throw await failure(res);
 	return ((await res.json()) as { message: ChatMessage }).message;
 }
@@ -918,7 +962,7 @@ export function lookupAuthor(
 	input: { message_id: number; reason: LookupReason },
 	fetchFn: FetchFn = fetch
 ): Promise<LookupResult> {
-	return sendJson<LookupResult>(fetchFn, `/api/classrooms/${classroomId}/identity-lookups`, 'POST', input);
+	return sendJson<LookupResult>(fetchFn, `/api/classrooms/${classroomId}/identity-lookups`, 'POST', input, NO_LIMIT);
 }
 
 /** 조회 기록 한 줄(AC28). 학번·이름은 없다. `excerpt`는 내용 앞부분. */
@@ -972,7 +1016,7 @@ export async function editQuiz(
 
 /** 준비됨 퀴즈 지우기(204). 이미 연 퀴즈는 409. */
 export async function deleteQuiz(classroomId: number, sessionId: number, quizId: number, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`${quizBase(classroomId, sessionId)}/${quizId}`, {
+	const res = await request(fetchFn, `${quizBase(classroomId, sessionId)}/${quizId}`, {
 		method: 'DELETE',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -992,7 +1036,7 @@ export async function runQuiz(
 	action: QuizAction,
 	fetchFn: FetchFn = fetch
 ): Promise<QuizRunResult> {
-	const res = await fetchFn(`${quizBase(classroomId, sessionId)}/${quizId}/${action}`, {
+	const res = await request(fetchFn, `${quizBase(classroomId, sessionId)}/${quizId}/${action}`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -1052,7 +1096,7 @@ export type PublishLinked = {
 
 /** 수업 후 공개 카드: 연결, 연결 상태, 회차별 공개 상태(AC1~AC4). 서버가 GitHub를 두 번 부르므로 느릴 수 있다. */
 export function fetchPublishCard(classroomId: number, fetchFn: FetchFn = fetch): Promise<PublishCard> {
-	return getJson<PublishCard>(fetchFn, `/api/classrooms/${classroomId}/publish`);
+	return getJson<PublishCard>(fetchFn, `/api/classrooms/${classroomId}/publish`, NO_LIMIT);
 }
 
 /** GitHub 인증을 마치고 돌아온 직후 고를 수 있는 저장소. 시간이 지났으면 ApiError(409). */
@@ -1060,7 +1104,7 @@ export function fetchPublishRepos(
 	classroomId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<{ repos: PublishRepo[]; settings_url: string | null }> {
-	return getJson(fetchFn, `/api/classrooms/${classroomId}/publish/repos`);
+	return getJson(fetchFn, `/api/classrooms/${classroomId}/publish/repos`, NO_LIMIT);
 }
 
 /** 저장소 연결(AC2). 빈 저장소면 서버가 안내 파일을 만들고 `message`를 준다. 고를 수 없는 저장소면 ApiError(422). */
@@ -1069,23 +1113,23 @@ export async function linkPublishRepo(
 	repoId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<PublishLinked> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/publish/link`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/publish/link`, {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
 		body: JSON.stringify({ repo_id: repoId })
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 	return (await res.json()) as PublishLinked;
 }
 
 /** 연결 끊기(AC3). 모든 회차가 '공개 안 함'이 된다. */
 export async function disconnectPublishRepo(classroomId: number, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/publish/link`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/publish/link`, {
 		method: 'DELETE',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 }
 
@@ -1105,19 +1149,19 @@ export async function uploadPdf(
 	fetchFn: FetchFn = fetch
 ): Promise<SessionPdf> {
 	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/pdf?filename=${encodeURIComponent(file.name)}`;
-	const res = await fetchFn(url, {
+	const res = await request(fetchFn, url, {
 		method: 'PUT',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/pdf', Accept: 'application/json' },
 		body: file
-	});
+	}, NO_LIMIT);
 	if (!res.ok) throw await failure(res);
 	return ((await res.json()) as { pdf: SessionPdf }).pdf;
 }
 
 /** PDF 지우기(AC7). 이미 없으면 ApiError(404). */
 export async function removePdf(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<void> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
 		method: 'DELETE',
 		credentials: 'same-origin',
 		headers: { Accept: 'application/json' }
@@ -1148,10 +1192,10 @@ export async function fetchPdfInfo(
 	sessionId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<SessionPdf | null> {
-	const res = await fetchFn(`/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
 		credentials: 'same-origin',
 		headers: { Accept: 'application/pdf' }
-	});
+	}, REQUEST_TIMEOUT_MS, true);
 	if (res.status === 404) return null;
 	if (!res.ok) throw await failure(res);
 	void res.body?.cancel().catch(() => {});
@@ -1227,7 +1271,7 @@ export function fetchPublishPreview(
 	sessionId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<PublishPreview> {
-	return getJson<PublishPreview>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/preview`);
+	return getJson<PublishPreview>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/preview`, NO_LIMIT);
 }
 
 /** 공개하기(AC14~AC17). 시도를 만들고 번호를 돌려준다(202). 올리는 일은 서버가 이어서 한다. */
@@ -1237,7 +1281,7 @@ export function startPublish(
 	input: PublishRequest,
 	fetchFn: FetchFn = fetch
 ): Promise<{ attempt_id: number }> {
-	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish`, 'POST', input);
+	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish`, 'POST', input, NO_LIMIT);
 }
 
 /** 공개 시도의 상태(T015·T016). `running`은 올리는 중, `checking`은 올렸는지 확인하는 중이다. 실패 문구는 서버가 준다. */
@@ -1253,7 +1297,7 @@ export function fetchPublishAttempt(
 	attemptId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<PublishAttempt> {
-	return getJson<PublishAttempt>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/attempts/${attemptId}`);
+	return getJson<PublishAttempt>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/publish/attempts/${attemptId}`, NO_LIMIT);
 }
 
 // ---- 수업 후 공개: 내리기와 공개 기록(006 T017·T018) ----
@@ -1270,7 +1314,7 @@ export type UnpublishInfo = {
 };
 
 export function fetchUnpublishInfo(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<UnpublishInfo> {
-	return getJson<UnpublishInfo>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/unpublish`);
+	return getJson<UnpublishInfo>(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/unpublish`, NO_LIMIT);
 }
 
 /** 내리기(AC22). 확인 창에서 확인한 뒤에만 부른다. 시도를 만들고 번호를 돌려준다(202). 상태는 `fetchPublishAttempt`로 묻는다. */
@@ -1279,7 +1323,7 @@ export function startUnpublish(
 	sessionId: number,
 	fetchFn: FetchFn = fetch
 ): Promise<{ attempt_id: number }> {
-	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/unpublish`, 'POST', { confirmed: true });
+	return sendJson(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/unpublish`, 'POST', { confirmed: true }, NO_LIMIT);
 }
 
 export type PublishRecordKind = 'connect' | 'disconnect' | 'change' | 'publish' | 'republish' | 'unpublish';
@@ -1301,5 +1345,5 @@ export type PublishRecord = {
 };
 
 export async function fetchPublishRecords(classroomId: number, fetchFn: FetchFn = fetch): Promise<PublishRecord[]> {
-	return (await getJson<{ records: PublishRecord[] }>(fetchFn, `/api/classrooms/${classroomId}/publish/records`)).records;
+	return (await getJson<{ records: PublishRecord[] }>(fetchFn, `/api/classrooms/${classroomId}/publish/records`, NO_LIMIT)).records;
 }

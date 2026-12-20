@@ -1038,14 +1038,22 @@ describe('연결 끊김 (C12)', () => {
 		expect(screen.getByText('따라가는 중 10명 · 직접 넘겨 보는 중 24명')).toBeTruthy();
 	});
 
-	it('넘기는 중에 끊겨 실패하면 오류를 따로 남기지 않는다(끊김 안내가 대신하고, 다시 붙으면 사라진다)', async () => {
-		live.goto.mockRejectedValue({ reason: 'offline', message: '연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.' });
+	const LOST = '연결이 끊겨 마지막 이동을 확인하지 못했습니다. 연결된 뒤 화면의 위치를 보고 다시 눌러 주세요.';
+	const SLOW = '서버 응답이 늦어 마지막 이동을 확인하지 못했습니다. 화면의 위치를 보고 다시 눌러 주세요.';
+
+	it.each([
+		['offline', LOST],
+		['timeout', SLOW]
+	])('넘기기가 %s로 실패하면 알리고, 다시 붙어도 남아 있다가 다음 이동에서 사라진다', async (reason, text) => {
+		live.goto.mockRejectedValueOnce({ reason, message: 'x' }).mockResolvedValue(4);
 		await open();
 		await fireEvent.click(screen.getByRole('button', { name: '다음' }));
+		expect((await pageAlert()).textContent).toContain(text);
 		await server(snapshot({ status: 'reconnecting' }));
 		await server(snapshot({ status: 'live' }));
-		expect(screen.queryByText('연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.')).toBeNull();
-		expect(pageAlerts()).toEqual([]);
+		expect((await pageAlert()).textContent).toContain(text);
+		await fireEvent.click(screen.getByRole('button', { name: '다음' }));
+		await waitFor(() => expect(pageAlerts()).toEqual([]));
 	});
 
 	it('끊겨도 마지막 슬라이드는 그대로 둔다', async () => {

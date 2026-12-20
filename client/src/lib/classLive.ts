@@ -85,6 +85,8 @@ type Options = {
 	document?: Doc;
 	/** 받은 알림을 그대로 알려 준다. 따라가는 회차가 아닌 회차의 알림도 온다(학생 다시 보기가 쓴다). */
 	onEvent?: (event: Record<string, unknown> & { type: string }) => void;
+	/** 넘기기 응답 제한 시간(ms). 기본 `GOTO_TIMEOUT_MS`. */
+	gotoTimeoutMs?: number;
 };
 type Incoming = Record<string, unknown> & { type: string };
 /** 보내기 응답을 미뤄 둔 것. 서버가 보낸 JSON과 섞이지 않게 클래스로 가린다. */
@@ -109,6 +111,9 @@ export const MINE_JITTER_MS = 600;
 /** 이전 글 더 보기의 결과. none: 더 볼 글이 없음, stale: 그사이 다시 받아 응답을 버림. */
 export type OlderResult = 'loaded' | 'stale' | 'none';
 export const GOODBYE_CODE = 4403;
+/** 넘기기의 `ack`를 기다리는 시간(ms). 연결이 닫히지 않은 채 멈추면 응답도 `close`도 오지 않는다. */
+export const GOTO_TIMEOUT_MS = 10_000;
+const SLOW: GotoFailure = { reason: 'timeout', message: '서버 응답이 늦습니다. 다시 눌러 주세요.' };
 const OFFLINE: GotoFailure = { reason: 'offline', message: '연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.' };
 
 export function classSocketUrl(classroomId: number, role: Role, where: Where): string {
@@ -148,7 +153,7 @@ async function getJson<T>(fetchFn: typeof fetch, url: string): Promise<T> {
 
 /** 연결을 연다. 화면을 떠날 때 `stop()`을 부른다. */
 export function connectClass(classroomId: number, options: Options) {
-	const { role } = options;
+	const { role, gotoTimeoutMs = GOTO_TIMEOUT_MS } = options;
 	const fetchFn = options.fetchFn ?? fetch;
 	const where = options.location ?? window.location;
 	const Socket = options.Socket ?? WebSocket;
@@ -191,7 +196,10 @@ export function connectClass(classroomId: number, options: Options) {
 	let mineTimer: ReturnType<typeof setTimeout> | null = null;
 	let mode: 'follow' | 'browse' = 'follow';
 	let nextReq = 0;
-	const pending = new Map<string, { resolve: (v: number) => void; reject: (f: GotoFailure) => void }>();
+	const pending = new Map<
+		string,
+		{ resolve: (v: number) => void; reject: (f: GotoFailure) => void; timer: ReturnType<typeof setTimeout> }
+	>();
 
 	function update(next: Partial<ClassSnapshot>) {
 		snapshot = { ...snapshot, ...next };
@@ -559,6 +567,7 @@ export function connectClass(classroomId: number, options: Options) {
 				const waiter = typeof event.req === 'string' ? pending.get(event.req) : undefined;
 				if (!waiter) return;
 				pending.delete(event.req as string);
+				clearTimeout(waiter.timer);
 				if (event.type === 'ack') waiter.resolve(Number(event.version));
 				else waiter.reject({ reason: String(event.reason), message: String(event.message) });
 				return;
@@ -576,7 +585,10 @@ export function connectClass(classroomId: number, options: Options) {
 	}
 
 	function failPending() {
-		for (const waiter of pending.values()) waiter.reject(OFFLINE);
+		for (const waiter of pending.values()) {
+			clearTimeout(waiter.timer);
+			waiter.reject(OFFLINE);
+		}
 		pending.clear();
 	}
 
@@ -664,7 +676,11 @@ export function connectClass(classroomId: number, options: Options) {
 			const message = { type: 'goto', session_id: state.session.id, slide: position.slide, click: position.click, req };
 			return new Promise<number>((resolve, reject) => {
 				if (!send(message)) return reject(OFFLINE);
-				pending.set(req, { resolve, reject });
+				const timer = setTimeout(() => {
+					pending.delete(req); // 늦게 온 응답은 버린다. 기록됐다면 발행한 위치가 따로 온다
+					reject(SLOW);
+				}, gotoTimeoutMs);
+				pending.set(req, { resolve, reject, timer });
 			});
 		},
 		/** 학생의 따라가기 상태. 다시 붙으면 다시 알린다(서버는 새 연결을 따라가는 중으로 센다). */

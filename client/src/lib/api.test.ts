@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, deleteClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS } from './api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, archiveClassroom, deleteClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS, RequestTimeoutError, REQUEST_TIMEOUT_MS, uploadPdf, fetchPublishCard, startPublish, startUnpublish, fetchPdfInfo } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -867,5 +867,94 @@ describe('deleteClassroom (001 T044)', () => {
 		const err = await deleteClassroom(7, 'x', () => json(409, { detail: '공개가 끝난 뒤 삭제해 주세요.' })).catch((e) => e);
 		expect(err).toBeInstanceOf(ApiError);
 		expect([err.status, err.message]).toEqual([409, '공개가 끝난 뒤 삭제해 주세요.']);
+	});
+});
+
+describe('요청 시간 제한', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	/** 답하지 않는 서버. 실제 fetch처럼 signal이 끊기면 거절한다. */
+	const hang = () =>
+		vi.fn((_url: string, init?: RequestInit) =>
+			new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+		);
+	const file = new File(['x'], 'a.zip');
+
+	it.each([
+		['sendItem', (f: typeof fetch) => sendItem(7, 3, { body: 'a', url: null, client_key: 'k' }, f)],
+		['retractItem', (f: typeof fetch) => retractItem(7, 3, 1, f)],
+		['postChat', (f: typeof fetch) => postChat(7, 3, { body: 'a', client_key: 'k' }, f)],
+		['fetchClassrooms', (f: typeof fetch) => fetchClassrooms(f)]
+	])('%s: 15초 안에 답이 없으면 RequestTimeoutError', async (_name, call) => {
+		const fetchFn = hang();
+		const settled = vi.fn();
+		const done = call(fetchFn as unknown as typeof fetch);
+		done.then(settled, settled);
+		await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+		expect(settled).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		await expect(done).rejects.toBeInstanceOf(RequestTimeoutError);
+		await expect(done).rejects.toThrow('서버 응답이 늦습니다. 연결을 확인하고 다시 시도해 주세요.');
+		expect(REQUEST_TIMEOUT_MS).toBe(15_000);
+	});
+
+	it('머리말만 오고 본문이 멈춰도 시간 초과다', async () => {
+		const fetchFn = vi.fn((_url: string, init?: RequestInit) => {
+			const body = new ReadableStream({
+				start: (c) => init?.signal?.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')))
+			});
+			return Promise.resolve(new Response(body, { status: 200 }));
+		});
+		const failed = expect(fetchClassrooms(fetchFn as unknown as typeof fetch)).rejects.toBeInstanceOf(RequestTimeoutError);
+		await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+		await failed;
+	});
+
+	it('답이 오면 타이머를 남기지 않고, 연결 실패는 그대로 올린다', async () => {
+		await fetchClassrooms(() => json(200, { classrooms: [], counts: { active: 0, archived: 0 } }));
+		await logout(() => Promise.resolve(new Response(null, { status: 204 })));
+		await expect(logout(() => Promise.reject(new TypeError('network')))).rejects.toBeInstanceOf(TypeError);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it.each([
+		['uploadDeck', (f: typeof fetch) => uploadDeck(7, 3, file, f)],
+		['uploadPdf', (f: typeof fetch) => uploadPdf(7, 3, file, f)],
+		['importRoster', (f: typeof fetch) => importRoster(7, file, f)],
+		['downloadAttendanceCsv', (f: typeof fetch) => downloadAttendanceCsv(7, f)],
+		['cloneClassroom', (f: typeof fetch) => cloneClassroom(7, { name: 'a', section_name: null }, f)],
+		['deleteClassroom', (f: typeof fetch) => deleteClassroom(7, 'a', f)],
+		['controlAttendance', (f: typeof fetch) => controlAttendance(7, 3, 'extend', f)],
+		['lookupAuthor', (f: typeof fetch) => lookupAuthor(7, { message_id: 1, reason: 'x' } as never, f)],
+		['fetchPublishCard', (f: typeof fetch) => fetchPublishCard(7, f)],
+		['startPublish', (f: typeof fetch) => startPublish(7, 3, {} as never, f)],
+		['startUnpublish', (f: typeof fetch) => startUnpublish(7, 3, f)]
+	])('%s: 오래 걸리거나 다시 누르면 안 되는 요청은 시간 제한이 없다', async (_name, call) => {
+		const fetchFn = hang();
+		void call(fetchFn as unknown as typeof fetch);
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(fetchFn).toHaveBeenCalledTimes(1);
+		expect(fetchFn.mock.calls[0][1]?.signal).toBeUndefined();
+	});
+});
+
+describe('PDF 정보의 시간 제한', () => {
+	it('본문(PDF 전체)은 받지 않고 머리말만 보고 끊는다', async () => {
+		const cancel = vi.fn();
+		const body = new ReadableStream({ cancel }); // 끝나지 않는 본문
+		const info = await fetchPdfInfo(7, 3, () =>
+			Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Length': '12' } }))
+		);
+		expect(info).toEqual({ original_name: 'slides.pdf', size_bytes: 12 });
+		expect(cancel).toHaveBeenCalled();
+	}, 1000);
+});
+
+describe('본문 없는 응답(204)', () => {
+	it('브라우저가 빈 본문 흐름을 주어도 성공으로 본다(Chrome의 DELETE·204)', async () => {
+		const res = new Response(null, { status: 204 });
+		Object.defineProperty(res, 'body', { value: new ReadableStream() });
+		await expect(logout(() => Promise.resolve(res))).resolves.toBeUndefined();
 	});
 });

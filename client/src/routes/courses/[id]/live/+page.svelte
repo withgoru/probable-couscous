@@ -99,6 +99,11 @@
 	);
 	const heading = $derived(liveState ? `${liveState.session.title} · 수업 중` : '수업 화면');
 
+	const UNCONFIRMED: Record<string, string> = {
+		offline: '연결이 끊겨 마지막 이동을 확인하지 못했습니다. 연결된 뒤 화면의 위치를 보고 다시 눌러 주세요.',
+		timeout: '서버 응답이 늦어 마지막 이동을 확인하지 못했습니다. 화면의 위치를 보고 다시 눌러 주세요.'
+	};
+
 	async function move(target: Position | null) {
 		if (!target || busy || !classLive) return;
 		moving = true;
@@ -107,8 +112,8 @@
 			await classLive.goto(target); // 서버가 기록한 뒤 발행한 위치로 슬라이드가 움직인다
 		} catch (e) {
 			const failure = e as GotoFailure;
-			// 끊겨서 실패했으면 끊김 안내가 이미 보인다. 다시 붙은 뒤에 남지 않게 따로 적지 않는다
-			if (failure?.reason !== 'offline') moveError = failure?.message ?? '넘기지 못했습니다. 다시 눌러 주세요.';
+			// 끊기거나 늦으면 서버가 기록했는지 알 수 없다. 다시 붙은 뒤에도 남겨 두고 다음 넘기기에서 지운다
+			moveError = UNCONFIRMED[failure?.reason ?? ''] ?? failure?.message ?? '넘기지 못했습니다. 다시 눌러 주세요.';
 		} finally {
 			moving = false;
 		}

@@ -67,7 +67,7 @@ class FakeDocument extends EventTarget {
 	}
 }
 
-function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionId?: number | null; server?: Partial<Server>; onEvent?: (e: Record<string, unknown>) => void } = {}) {
+function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionId?: number | null; server?: Partial<Server>; onEvent?: (e: Record<string, unknown>) => void; gotoTimeoutMs?: number } = {}) {
 	const server: Server = { sessions: { live_session_id: 5 }, live: structuredClone(LIVE), ...options.server };
 	const fetchFn = fakeFetch(server);
 	const doc = new FakeDocument();
@@ -79,7 +79,8 @@ function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionI
 		location: { protocol: 'http:', host: 'localhost:8000' },
 		Socket: FakeSocket as unknown as typeof WebSocket,
 		document: doc,
-		onEvent: options.onEvent
+		onEvent: options.onEvent,
+		gotoTimeoutMs: options.gotoTimeoutMs
 	});
 	const unsubscribe = live.subscribe((s) => snapshots.push(s));
 	const now = () => snapshots[snapshots.length - 1];
@@ -402,6 +403,47 @@ describe('교수 넘기기 (AC13)', () => {
 		const pending = live.goto({ slide: 2, click: 0 });
 		last().drop();
 		await expect(pending).rejects.toMatchObject({ reason: 'offline', message: '연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.' });
+	});
+});
+
+describe('넘기기 응답 시간 제한', () => {
+	it('10초 안에 ack가 없으면 timeout으로 실패하고, 늦은 ack는 무시한다', async () => {
+		const { live } = setup({ role: 'professor' });
+		await ready();
+		const settled = vi.fn();
+		const done = live.goto({ slide: 3, click: 0 });
+		done.then(settled, settled);
+		const sent = last().sent[0] as { req: string };
+		await vi.advanceTimersByTimeAsync(9_999);
+		expect(settled).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		await expect(done).rejects.toMatchObject({ reason: 'timeout' });
+		last().push({ type: 'ack', req: sent.req, version: 4 });
+		expect(settled).toHaveBeenCalledTimes(1);
+	});
+
+	it('제한 시간은 gotoTimeoutMs로 바꾼다', async () => {
+		const { live } = setup({ role: 'professor', gotoTimeoutMs: 500 });
+		await ready();
+		const done = live.goto({ slide: 3, click: 0 });
+		const failed = expect(done).rejects.toMatchObject({ reason: 'timeout' });
+		await vi.advanceTimersByTimeAsync(500);
+		await failed;
+	});
+
+	it.each(['ack', 'error', 'close', 'stop'])('%s로 끝나면 타이머를 남기지 않는다', async (how) => {
+		const { live } = setup({ role: 'professor' });
+		await ready();
+		const done = live.goto({ slide: 3, click: 0 }).catch(() => {});
+		const sent = last().sent[0] as { req: string };
+		expect(vi.getTimerCount()).toBe(1);
+		if (how === 'ack') last().push({ type: 'ack', req: sent.req, version: 4 });
+		if (how === 'error') last().push({ type: 'error', req: sent.req, reason: 'not_live', message: 'x' });
+		if (how === 'close') last().drop();
+		if (how === 'stop') live.stop();
+		await done;
+		// 끊긴 경우에 남는 하나는 다시 붙기 타이머다
+		expect(vi.getTimerCount()).toBe(how === 'close' ? 1 : 0);
 	});
 });
 
