@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ sendItem: vi.fn(), retractItem: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), sendItem: api.sendItem, retractItem: api.retractItem }));
 
-import { ApiError } from '#lib/api.js';
+import { ApiError, RequestTimeoutError } from '#lib/api.js';
 import type { LiveItem } from '#lib/classLive.js';
 import SendPanel from './SendPanel.svelte';
 
@@ -186,6 +186,24 @@ describe('보내기 (AC31)', () => {
 		await fireEvent.click(sendButton());
 		await waitFor(() => expect(api.sendItem).toHaveBeenCalledTimes(2));
 		expect(api.sendItem.mock.calls[1][2].client_key).not.toBe(api.sendItem.mock.calls[0][2].client_key);
+	});
+
+	it.each([
+		[new ApiError(409, '진행 중인 수업에만 보낼 수 있습니다.', null), false],
+		[new ApiError(422, '글은 2000자 이하로 입력해 주세요.', 'body'), false],
+		[new ApiError(500, '서버 오류'), true],
+		[new TypeError('Failed to fetch'), true],
+		[new RequestTimeoutError(), true]
+	])('실패(%s) 뒤 같은 글을 다시 보낼 때 4xx면 새 client_key, 그 밖은 같은 client_key다', async (error, same) => {
+		api.sendItem.mockRejectedValueOnce(error).mockResolvedValueOnce(item(9, '글', null));
+		setup();
+		await fireEvent.input(text(), { target: { value: '글' } });
+		await fireEvent.click(sendButton());
+		await waitFor(() => expect(sendButton().getAttribute('aria-disabled')).toBe('false'));
+		await fireEvent.click(sendButton());
+		await waitFor(() => expect(api.sendItem).toHaveBeenCalledTimes(2));
+		const [first, second] = api.sendItem.mock.calls.map((c) => c[2].client_key);
+		expect(second === first).toBe(same);
 	});
 
 	it('client_key는 보안 연결이 아니어도 만들 수 있는 난수다', async () => {
