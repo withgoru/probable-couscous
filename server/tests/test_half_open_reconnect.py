@@ -5,7 +5,7 @@
 
 확인하는 것
 - 서버는 WebSocket 핑으로 끊긴 학생을 알아채고 현황에서 뺀다. 운영은 uvicorn 기본값(20초·20초)이고 시험만 줄인다.
-- 학생 쪽 소켓에는 닫힘이 닿지 않는다(화면이 스스로 알 방법은 `docs/specs/002-slide-sync/notes.md` 이슈 #11).
+- 학생 쪽 소켓에는 닫힘이 닿지 않고 서버의 주기 `heartbeat`(T053)만 끊긴다. 화면은 이 침묵으로 알아챈다(T054).
 - 다시 붙어 `live`를 받으면 끊긴 동안의 위치·자료·채팅이 빠짐없이 있다(C12, C13).
 
 한계: 프록시의 커널은 계속 ACK하므로 TCP 재전송 시간 초과는 일어나지 않는다. 프로토콜·앱 수준의 감지만 본다.
@@ -24,6 +24,7 @@ from test_restart_process import Process, free_port, servers  # noqa: F401  (ser
 from websockets.sync.client import connect as ws_connect
 
 PING = 0.5  # 시험에서만 쓰는 핑 간격과 응답 제한(초)
+BEAT = 0.2  # 시험에서만 쓰는 heartbeat 간격(초)
 
 
 class BlackholeProxy:
@@ -76,12 +77,14 @@ class BlackholeProxy:
 
 @pytest.fixture
 def short_ping(monkeypatch):
-    """서버 스크립트의 `uvicorn.run`에만 짧은 핑을 넣는다. 앱 코드와 운영 기본값은 그대로다."""
+    """서버 스크립트에만 짧은 핑과 heartbeat 간격을 넣는다. 앱 코드와 운영 기본값은 그대로다."""
     before = 'log_level="warning")'
     assert before in test_restart_process.SCRIPT
     patched = test_restart_process.SCRIPT.replace(
         before, f'log_level="warning", ws_ping_interval={PING}, ws_ping_timeout={PING})'
     )
+    assert "\nuvicorn.run(app," in patched
+    patched = patched.replace("\nuvicorn.run(app,", f"\napp.state.heartbeat_seconds = {BEAT}\nuvicorn.run(app,")
     monkeypatch.setattr(test_restart_process, "SCRIPT", patched)
 
 
@@ -145,6 +148,7 @@ def test_half_open_student_is_dropped_and_recovers_everything(servers, tmp_path,
             # 정상 연결은 핑에 답하므로 여러 번의 핑 주기가 지나도 남아 있다
             with pytest.raises(TimeoutError):
                 presence_until(teacher, 0, PING * 4)
+            until(phone, "heartbeat")
 
             proxy.blackhole()
             started = time.monotonic()
@@ -160,12 +164,14 @@ def test_half_open_student_is_dropped_and_recovers_everything(servers, tmp_path,
             answered = prof.post(f"/api/class/{cid}/sessions/{sid}/chat", json={"body": "답", "client_key": "c2"})
             assert answered.status_code == 201, answered.text
 
-            # 학생 쪽에는 발행도 닫힘도 오지 않는다. 연결이 살아 있는 것처럼 보인다
+            # 학생 쪽에는 발행도 닫힘도 오지 않고 heartbeat만 끊긴다. 화면(T054)이 알아챌 수 있는 것은 이 침묵이다
             with pytest.raises(TimeoutError):
-                phone.recv(timeout=1)
+                while True:  # 끊기 전에 도착해 쌓인 것을 비운다
+                    phone.recv(timeout=BEAT * 5)
 
             with student_socket(proxy, server, student, cid) as again:
                 until(again, "ready")
+                until(again, "heartbeat")  # 새 연결에는 다시 온다
                 state = student.get(live_url).json()
                 assert state["current"] == {"slide": 3, "click": 1}
                 assert state["session"]["version"] > last  # 자료 보내기·거두기도 version을 올린다

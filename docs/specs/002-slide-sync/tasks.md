@@ -411,7 +411,7 @@ PR은 plan의 흐름에 맞춰 묶을 수 있다. 권장 묶음: (T040, T041) �
 
 ### 2026-12-20 설계 변경 (half-open 연결 감지 WebSocket heartbeat, 이슈 #11)
 
-- [ ] **T053. 서버: `/ws/class` 및 `/ws/admin` 주기 `heartbeat` 발행**
+- [x] **T053. 서버: `/ws/class` 및 `/ws/admin` 주기 `heartbeat` 발행**
   - 대응 AC: 없음 (기반·검증, plan 위험 18, C12·C15)
   - 의존: 없음 (`plan.md` 승인 후 시작)
   - 먼저 쓸 테스트: 짧은 간격 주입으로 `/ws/class`·`/ws/admin` 연결이 `{"type": "heartbeat"}`를 주기적으로 보내고(`version`·DB·`RoomBus` 무변경), 연결 종료 시 백그라운드 태스크가 정리되는지 단위 테스트를 작성한다. `server/tests/test_half_open_reconnect.py`를 갱신·통과시킨다
