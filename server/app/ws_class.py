@@ -34,6 +34,7 @@ from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
 from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, SCREENS_ONLY, class_room
+from app.ws_heartbeat import heartbeat, stop
 
 router = APIRouter()
 ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
@@ -244,6 +245,7 @@ async def class_screen(
         announce()
 
     sub = bus.subscribe(room)
+    tasks: set[asyncio.Task] = set()
     try:
         await websocket.accept()
         await screen.send({"type": "ready", "role": screen.role})
@@ -254,12 +256,10 @@ async def class_screen(
         tasks = {
             asyncio.create_task(_pump(screen, sub)),
             asyncio.create_task(_receive(screen, granted, db, on_mode)),
+            asyncio.create_task(heartbeat(screen.send, websocket.app.state.heartbeat_seconds)),
         }
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        await stop(tasks)
         said_goodbye = False
         for task in done:
             # 화면이 끊어서 보내지 못한 것은 정상이다. 그 밖의 오류는 그대로 올린다
@@ -268,6 +268,7 @@ async def class_screen(
         if said_goodbye:
             await websocket.close(code=GOODBYE_CODE)
     finally:
+        await stop(tasks)  # 이 연결이 취소돼도 태스크를 남기지 않는다
         sub.close()
         if screen.role == "student":
             presence.leave(classroom_id, membership_id, conn)
