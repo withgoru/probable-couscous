@@ -33,6 +33,7 @@ test('초대 링크를 복사하고, 새로 만든 링크를 따라가며, 실�
 	await expect(header.getByText(/접속 \d+명/)).toBeVisible();
 	await expect(header.getByText(/경과/)).toBeVisible();
 	await expect(header.getByRole('button', { name: '출석 마감' })).toBeVisible();
+	await expect(header.getByTestId('attendance-code')).toBeVisible();
 	const height = (await header.boundingBox())!.height;
 
 	// 복사: 클립보드에 API의 링크가 들어가고 알림이 보이며 헤더 높이는 그대로다

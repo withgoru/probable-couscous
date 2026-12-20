@@ -53,6 +53,7 @@ async function openLive(page: Page, id: number) {
 	for (const name of ['수업 종료', '더보기', '출석 마감', '초대 링크 복사']) await expect(header.getByRole('button', { name })).toBeVisible();
 	await expect(header.getByText(/접속 \d+명/)).toBeVisible();
 	await expect(header.getByText(/경과/)).toBeVisible();
+	await expect(header.getByTestId('attendance-code')).toBeVisible();
 	return header;
 }
 
