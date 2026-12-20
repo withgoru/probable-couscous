@@ -53,6 +53,7 @@ from app.sessions import router as sessions_router
 from app.ws_admin import router as ws_admin_router
 from app.ws_class import Presence
 from app.ws_class import router as ws_class_router
+from app.ws_heartbeat import HEARTBEAT_SECONDS
 
 log = logging.getLogger(__name__)
 NOT_BUILT = "클라이언트가 아직 빌드되지 않았습니다. client 폴더에서 npm run build를 실행하세요."
@@ -152,6 +153,7 @@ def create_app(
     app.state.chat_limiter = SendLimiter()  # 004 학생 보내기 3초 제한(메모리)
     app.state.chat_releaser = chat_releaser
     app.state.quiz_notifier = quiz_notifier
+    app.state.heartbeat_seconds = HEARTBEAT_SECONDS  # 002 T053. 테스트가 짧게 바꾼다
     app.state.presence = Presence()  # 수업 화면의 따라가기 현황(메모리, DB에 쓰지 않는다)
     app.state.mail_worker = mail_worker
     app.state.purge_job = purge_job
