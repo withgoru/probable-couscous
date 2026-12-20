@@ -26,6 +26,7 @@
 	let closedLater = $state<string | null>(null); // 화면을 연 뒤에 링크가 폐기됐거나 강좌가 보관됐다
 	let email = $state('');
 	let sentTo = $state(''); // 서버에 보낸(정리한) 이메일
+	let maskedEmail = $state<string | undefined>(undefined); // 서버가 가린 주소(AC54)
 	let waitSeconds = $state(60); // 코드 다시 받기까지 남은 초
 	let codeKey = $state(0); // 이메일을 다시 보내면 코드 단계를 새로 시작한다
 	let nickname = $state(startingMe().state === 'login' ? '' : (startingMe() as { nickname: string }).nickname);
@@ -87,6 +88,7 @@
 			sentTo = value;
 			if (res.next === 'code') {
 				waitSeconds = res.wait_seconds;
+				maskedEmail = res.maskedEmail;
 				codeKey += 1;
 				await go('code');
 			} else {
@@ -99,6 +101,7 @@
 				// 방금 이 이메일로 코드를 보냈다. 막지 않고 그 코드를 입력하게 한다(다시 받기는 남은 시간 뒤에)
 				sentTo = value;
 				waitSeconds = e.data.wait_seconds;
+				maskedEmail = typeof e.data.maskedEmail === 'string' ? e.data.maskedEmail : undefined;
 				codeKey += 1;
 				await go('code');
 			} else if (e instanceof ApiError && e.field === 'email') {
@@ -240,6 +243,7 @@
 			<CodeStep
 				token={data.token}
 				email={sentTo}
+				{maskedEmail}
 				{waitSeconds}
 				{onVerified}
 				onBack={backToEmail}

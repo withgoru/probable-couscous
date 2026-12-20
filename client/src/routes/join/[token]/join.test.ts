@@ -126,7 +126,7 @@ describe('이메일 단계 (AC24)', () => {
 	});
 
 	it('앞뒤 공백은 빼고 이 링크로 보낸다', async () => {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail('  kim@x.kr ');
 		expect(api.submitJoinEmail).toHaveBeenCalledWith('tok', 'kim@x.kr');
@@ -141,7 +141,7 @@ describe('이메일 단계 (AC24)', () => {
 		expect(busy.disabled).toBe(true);
 		await fireEvent.submit(busy.closest('form') as HTMLFormElement);
 		expect(api.submitJoinEmail).toHaveBeenCalledTimes(1);
-		finish({ next: 'code', wait_seconds: 60 });
+		finish({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 	});
 
 	it('서버의 칸 오류는 이메일 칸 옆에 보인다', async () => {
@@ -154,13 +154,13 @@ describe('이메일 단계 (AC24)', () => {
 	it('방금 코드를 받은 이메일을 다시 보내면(60초 안) 막히지 않고 코드 단계로 가서 남은 시간을 센다', async () => {
 		// 이메일 단계로 돌아갔다 같은 이메일로 다시 오면, 이미 보낸 코드가 살아 있으니 그 코드를 입력하게 한다(C12)
 		api.submitJoinEmail.mockRejectedValue(
-			new ApiError(429, '코드는 40초 뒤에 다시 받을 수 있습니다.', null, { wait_seconds: 40 })
+			new ApiError(429, '코드는 40초 뒤에 다시 받을 수 있습니다.', null, { wait_seconds: 40, maskedEmail: 'k***@x.kr' })
 		);
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();
 		expect(await screen.findByLabelText('인증 코드 6자리')).toBeTruthy();
 		expect(screen.getByText('40초 뒤에 다시 받을 수 있습니다.')).toBeTruthy();
-		expect(screen.getByRole('main').textContent).toContain('6자리 코드를 보냈습니다: kim@x.kr');
+		expect(screen.getByRole('main').textContent).toContain('6자리 코드를 보냈습니다: k***@x.kr');
 	});
 
 	it('남은 시간이 없는 429는 서버의 안내를 그대로 보인다', async () => {
@@ -186,17 +186,17 @@ describe('이메일 단계 (AC24)', () => {
 
 describe('명단에 있는 이메일 (AC25)', () => {
 	it('코드 단계로 바뀌고 보낸 주소와 이 기기에서 입력해야 한다는 안내가 보인다', async () => {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();
-		const h1 = await screen.findByRole('heading', { level: 1, name: '인증 코드를 입력하세요' });
-		expect(screen.getByRole('main').textContent).toContain('6자리 코드를 보냈습니다: kim@x.kr');
+		const h1 = await screen.findByRole('heading', { level: 1, name: '메일로 받은 코드' });
+		expect(screen.getByRole('main').textContent).toContain('6자리 코드를 보냈습니다: k***@x.kr');
 		expect(screen.getByText('코드는 지금 이 화면을 연 기기에서 입력해야 합니다.')).toBeTruthy();
 		await waitFor(() => expect(document.activeElement).toBe(h1)); // 화면이 바뀐 것을 읽어 주는 도구에도 알린다
 	});
 
 	it('"이메일 다시 입력"으로 돌아가면 입력했던 이메일이 남아 있다', async () => {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();
 		await fireEvent.click(await screen.findByRole('button', { name: '이메일 다시 입력' }));
@@ -204,7 +204,7 @@ describe('명단에 있는 이메일 (AC25)', () => {
 	});
 
 	it('코드가 맞으면 채팅 이용 안내로 넘어가 받은 닉네임이 보인다 (AC27)', async () => {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		api.verifyCode.mockResolvedValue({ next: 'notice', nickname: '느긋한 고래' });
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();
@@ -215,7 +215,7 @@ describe('명단에 있는 이메일 (AC25)', () => {
 	});
 
 	it('코드를 받은 뒤 명단에서 빠졌으면 이메일 단계에서 명단 밖 안내를 보인다', async () => {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		api.verifyCode.mockResolvedValue({ next: 'request_access', message: NOT_IN_ROSTER });
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();
@@ -227,7 +227,7 @@ describe('명단에 있는 이메일 (AC25)', () => {
 	});
 
 	it('코드 단계에서 링크가 닫혔으면 닫힌 화면으로 바뀐다', async () => {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		api.verifyCode.mockRejectedValue(new ApiError(403, ARCHIVED));
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();
@@ -448,7 +448,7 @@ describe('모바일 화면 (C14)', () => {
 
 describe('채팅 이용 안내에서 입장까지 (AC27, AC28)', () => {
 	async function toNotice() {
-		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60 });
+		api.submitJoinEmail.mockResolvedValue({ next: 'code', wait_seconds: 60, maskedEmail: 'k***@x.kr' });
 		api.verifyCode.mockResolvedValue({ next: 'notice', nickname: '느긋한 고래' });
 		render(JoinPage, { params: { token: 'tok' }, data: open() });
 		await submitEmail();

@@ -123,7 +123,7 @@ def _request_code(request: Request, db: sqlite3.Connection, classroom_id: int, e
             )
             enqueue_code_mail(db, classroom_id, challenge_id, entry["email_norm"], now)
     except ResendTooSoon as err:
-        raise _problem(429, None, str(err), wait_seconds=err.seconds) from err
+        raise _problem(429, None, str(err), wait_seconds=err.seconds, maskedEmail=mask_email(email)) from err
     for old_id in superseded:  # 저장이 끝난 뒤에 알린다
         publish_admin(request, classroom_id, "pending_auth.updated", id=old_id)
     response = JSONResponse(

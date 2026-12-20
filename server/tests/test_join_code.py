@@ -418,7 +418,12 @@ def test_resend_within_60_seconds_is_refused_with_the_seconds_left(world):
     world.clock.advance(seconds=15)
     res = resend(student, token)
     assert res.status_code == 429
-    assert res.json()["detail"] == {"field": None, "message": "코드는 45초 뒤에 다시 받을 수 있습니다.", "wait_seconds": 45}
+    assert res.json()["detail"] == {
+        "field": None,
+        "message": "코드는 45초 뒤에 다시 받을 수 있습니다.",
+        "wait_seconds": 45,
+        "maskedEmail": "k***@x.kr",  # 429로 코드 단계에 들어가도 가린 주소를 보인다(AC54)
+    }
     assert len(rows(world, "login_challenges")) == 1 and len(rows(world, "mail_outbox")) == 1
 
 

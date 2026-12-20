@@ -21,6 +21,7 @@ const NOT_IN_ROSTER = '수강생 명단에 없는 이메일입니다. 수강신�
 const props = () => ({
 	token: 'tok',
 	email: 'kim@x.kr',
+	maskedEmail: 'k***@x.kr',
 	waitSeconds: 60,
 	onVerified: vi.fn(),
 	onBack: vi.fn(),
@@ -51,11 +52,98 @@ async function typeCode(value: string) {
 // --- 입력 (AC25, AC26) -----------------------------------------------------------------------------------------------
 
 describe('코드 입력 (AC25, AC26)', () => {
-	it('보낸 주소와 이 기기에서 입력해야 한다는 안내가 보인다', () => {
+	it('제목, 출석코드가 아니라는 안내, 가린 주소, 이 기기에서 입력해야 한다는 안내가 보인다 (AC54)', () => {
 		render(CodeStep, props());
-		expect(screen.getByRole('heading', { level: 1, name: '인증 코드를 입력하세요' })).toBeTruthy();
-		expect(document.body.textContent).toContain('6자리 코드를 보냈습니다: kim@x.kr');
+		const h1 = screen.getByRole('heading', { level: 1, name: '메일로 받은 코드' });
+		expect(h1).toBeTruthy();
+		// 제목 바로 아래에 출석코드가 아니라는 안내가 온다
+		const lead = h1.parentElement?.querySelector('p:nth-of-type(1)');
+		expect(lead?.textContent).toBe(
+			'방금 이 기기에서 요청한 코드 메일의 숫자입니다. 수업 중 교실 화면에 나오는 출석코드가 아닙니다.'
+		);
+		expect(document.body.textContent).toContain('6자리 코드를 보냈습니다: k***@x.kr');
 		expect(screen.getByText('코드는 지금 이 화면을 연 기기에서 입력해야 합니다.')).toBeTruthy();
+	});
+
+	it('전체 주소는 화면에 보이지 않는다. 가린 주소가 없으면 보낸 곳 줄을 뺀다', () => {
+		const { unmount } = render(CodeStep, props());
+		expect(document.body.textContent).not.toContain('kim@x.kr');
+		unmount();
+		render(CodeStep, { ...props(), maskedEmail: undefined });
+		expect(document.body.textContent).not.toContain('kim@x.kr');
+		expect(document.body.textContent).not.toContain('6자리 코드를 보냈습니다');
+	});
+
+	it("로그인 유지 체크 아래에 '공용 기기라면 끄세요.'가 있고 체크 상자와 이어져 있다", () => {
+		render(CodeStep, props());
+		const hint = screen.getByText('공용 기기라면 끄세요.');
+		expect(keep().getAttribute('aria-describedby')).toBe(hint.id);
+		expect(keep().compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	describe('여섯 칸 (입력 칸은 하나)', () => {
+		const boxes = () => Array.from(document.querySelectorAll<HTMLElement>('[data-code-box]'));
+
+		it('보이는 칸은 6개이고 읽어 주는 도구에는 숨기며, 진짜 입력 칸은 하나다', () => {
+			render(CodeStep, props());
+			expect(boxes()).toHaveLength(6);
+			for (const b of boxes()) expect(b.getAttribute('aria-hidden')).toBe('true');
+			expect(document.querySelectorAll('input[type="text"]')).toHaveLength(1);
+		});
+
+		it('입력한 숫자가 칸에 한 번씩만 그려진다', async () => {
+			render(CodeStep, props());
+			await typeCode('123');
+			expect(boxes().map((b) => b.textContent?.trim())).toEqual(['1', '2', '3', '', '', '']);
+			expect(codeBox().className).toContain('text-transparent'); // 입력 칸의 글자는 보이지 않는다
+		});
+
+		it('포커스가 있는 동안 다음에 채울 칸이 표시된다', async () => {
+			render(CodeStep, props());
+			const active = () => boxes().findIndex((b) => b.dataset.active === 'true');
+			expect(active()).toBe(-1);
+			await fireEvent.focus(codeBox());
+			expect(active()).toBe(0);
+			await typeCode('12');
+			expect(active()).toBe(2);
+			await fireEvent.blur(codeBox());
+			expect(active()).toBe(-1);
+		});
+
+		it('오류가 나면 칸 테두리가 오류 색이 된다', async () => {
+			api.verifyCode.mockRejectedValue(codeError('코드가 맞지 않습니다.', 'wrong', null));
+			render(CodeStep, props());
+			await typeCode('123456');
+			await fireEvent.click(confirm());
+			await screen.findByText('코드가 맞지 않습니다.');
+			for (const b of boxes()) expect(b.className).toContain('border-destructive');
+		});
+
+		it('깜빡이는 커서가 안 보이므로 커서가 끝이 아닌 곳에 있으면 끝으로 옮긴다', async () => {
+			render(CodeStep, props());
+			await typeCode('123');
+			codeBox().setSelectionRange(0, 0);
+			await fireEvent.click(codeBox());
+			expect([codeBox().selectionStart, codeBox().selectionEnd]).toEqual([3, 3]);
+			codeBox().setSelectionRange(1, 1);
+			await fireEvent.keyUp(codeBox(), { key: 'ArrowLeft' });
+			expect(codeBox().selectionStart).toBe(3);
+		});
+
+		it('범위를 선택한 상태(전체 선택)는 건드리지 않는다', async () => {
+			render(CodeStep, props());
+			await typeCode('123');
+			codeBox().setSelectionRange(0, 3);
+			await fireEvent.click(codeBox());
+			expect([codeBox().selectionStart, codeBox().selectionEnd]).toEqual([0, 3]);
+		});
+
+		it('입력 칸이 칸들 위를 덮어 어디를 눌러도 입력 칸이 눌린다', () => {
+			render(CodeStep, props());
+			expect(codeBox().className).toContain('absolute');
+			expect(codeBox().className).toContain('inset-0');
+			expect(codeBox().className).toContain('focus-visible:ring-2'); // 포커스 링은 입력 칸이 직접 그린다(C14)
+		});
 	});
 
 	it('6자리 숫자 칸은 72px 크기이고 휴대폰에서 숫자 키패드와 메일 코드 자동 채우기를 쓴다', () => {
@@ -176,12 +264,19 @@ describe('코드 입력 (AC25, AC26)', () => {
 // --- 오류 (AC30, AC31, AC33, AC47) -----------------------------------------------------------------------------------
 
 describe('코드 오류 (AC30, AC31, AC33)', () => {
+	// 서버(challenges.py)가 주는 여섯 가지 거절 문구. 모두 이어서 할 일이 함께 있어야 한다(AC57)
+	const NEXT_STEP = /다시 받아|다시 입력|더 입력할 수|입력해 주세요|입력하거나/;
 	it.each([
 		['코드가 맞지 않습니다. 4번 더 입력할 수 있습니다.', 'wrong', 4],
-		['코드가 맞지 않습니다.', 'wrong', null], // 다른 기기(AC33): 남은 횟수 없이 같은 문구
 		['코드를 다시 받아 주세요.', 'locked', 0],
 		['코드가 만료되었습니다. 코드를 다시 받아 주세요.', 'expired', null],
-		['이미 사용된 코드입니다. 코드를 다시 받아 주세요.', 'used', null]
+		['이미 사용된 코드입니다. 코드를 다시 받아 주세요.', 'used', null],
+		['새 코드를 받아 이전 코드는 쓸 수 없습니다. 가장 최근에 받은 메일의 코드를 입력해 주세요.', 'superseded', null],
+		[
+			'이 코드는 요청한 기기에서만 쓸 수 있습니다. 코드를 받은 기기에서 입력하거나, 이 기기에서 코드를 다시 받아 주세요.',
+			'other_device',
+			null
+		]
 	])('서버의 안내 "%s"를 칸 옆에 그대로 보인다', async (message, outcome, remaining) => {
 		api.verifyCode.mockRejectedValue(codeError(message, outcome, remaining));
 		render(CodeStep, props());
@@ -189,6 +284,7 @@ describe('코드 오류 (AC30, AC31, AC33)', () => {
 		await fireEvent.click(confirm());
 		await waitFor(() => expect(codeBox().getAttribute('aria-invalid')).toBe('true'));
 		expect(screen.getByText(message)).toBeTruthy();
+		expect(message).toMatch(NEXT_STEP);
 		expect(document.activeElement).toBe(codeBox());
 	});
 
@@ -336,7 +432,7 @@ describe('연결이 끊겼을 때', () => {
 		await fireEvent.click(confirm());
 		expect((await screen.findByRole('status')).textContent).toContain(LOST);
 		expect(codeBox().value).toBe('123456');
-		expect(document.body.textContent).toContain('kim@x.kr'); // 입력한 이메일도 유지된다
+		expect(document.body.textContent).toContain('k***@x.kr'); // 가린 주소도 그대로 보인다
 	});
 
 	it('브라우저가 오프라인이 되면 바로 알리고, 다시 연결되면 안내를 거둔다', async () => {
