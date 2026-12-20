@@ -33,19 +33,62 @@ jobs:
           ALLOW_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'true' || 'false' }}
         run: python scripts/sdd-check.py
 
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+      client: ${{ steps.filter.outputs.client }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: 변경 파일 판별
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "non-PR 이벤트($EVENT_NAME): 전체 실행"
+            server=true
+            client=true
+          elif ! files=$(git diff --name-only "origin/${BASE_REF}...HEAD"); then
+            echo "git diff 실패: 안전하게 전체 실행(fail-open)"
+            server=true
+            client=true
+          else
+            echo "변경 파일:"
+            echo "$files"
+            if echo "$files" | grep -qE '^(server/|\.github/workflows/ci\.yml)'; then server=true; else server=false; fi
+            if echo "$files" | grep -qE '^(client/|\.github/workflows/ci\.yml)'; then client=true; else client=false; fi
+          fi
+          if [ "$server" = "true" ] || [ "$client" = "true" ]; then e2e=true; else e2e=false; fi
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "client=$client" >> "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
+          echo "판별 결과: server=$server, client=$client, e2e=$e2e"
+
   server:
     name: server
+    needs: changes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - id: detect
+      - if: needs.changes.outputs.server != 'true'
+        run: 'echo "server/ 및 ci.yml 변경 없음: 건너뜀"'
+      - if: needs.changes.outputs.server == 'true'
+        uses: actions/checkout@v7
+      - if: needs.changes.outputs.server == 'true'
+        id: detect
         run: |
           if [ -f server/pyproject.toml ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; echo "server/ 없음: 건너뜀"; fi
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.server == 'true' && steps.detect.outputs.exists == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.server == 'true' && steps.detect.outputs.exists == 'true'
         working-directory: server
         run: |
           pip install -c constraints.txt -e ".[dev]"
@@ -54,19 +97,24 @@ jobs:
 
   client:
     name: client
+    needs: changes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - id: detect
+      - if: needs.changes.outputs.client != 'true'
+        run: 'echo "client/ 및 ci.yml 변경 없음: 건너뜀"'
+      - if: needs.changes.outputs.client == 'true'
+        uses: actions/checkout@v7
+      - if: needs.changes.outputs.client == 'true'
+        id: detect
         run: |
           if [ -f client/package.json ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; echo "client/ 없음: 건너뜀"; fi
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.exists == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.exists == 'true'
         working-directory: client
         run: |
           npm ci
@@ -81,33 +129,38 @@ jobs:
   # 받은 .deb와 브라우저를 캐시에 두고 다음 실행부터 꺼내 쓴다. 단계를 나눠 어디가 느린지 바로 보이게 한다.
   e2e:
     name: e2e
+    needs: changes
     runs-on: ubuntu-latest
     env:
       APT_ARCHIVES: /home/runner/apt-archives
     steps:
-      - uses: actions/checkout@v7
-      - id: detect
+      - if: needs.changes.outputs.e2e != 'true'
+        run: 'echo "server/, client/, ci.yml 변경 없음: 건너뜀"'
+      - if: needs.changes.outputs.e2e == 'true'
+        uses: actions/checkout@v7
+      - if: needs.changes.outputs.e2e == 'true'
+        id: detect
         run: |
           if [ -f client/playwright.config.ts ] && [ -f server/pyproject.toml ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; echo "E2E 설정 없음: 건너뜀"; fi
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: 서버 의존성 설치
         working-directory: server
         run: pip install -c constraints.txt -e ".[dev]"
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: 클라이언트 의존성 설치
         working-directory: client
         run: npm ci
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         id: playwright
         name: Playwright 버전과 러너 이미지 확인
         working-directory: client
@@ -117,7 +170,7 @@ jobs:
           echo "image-version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       # 캐시 이름: 러너 이미지와 그 버전, Playwright 버전. 이미지가 주마다 바뀌면 지난 캐시를 꺼내(restore-keys)
       # 바뀐 패키지만 받고 새 이름으로 저장한다
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: 시스템 패키지(apt) 캐시
         uses: actions/cache@v6
         with:
@@ -125,7 +178,7 @@ jobs:
           key: apt-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.image-version }}-playwright-${{ steps.playwright.outputs.version }}
           restore-keys: |
             apt-${{ steps.playwright.outputs.image }}-
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: 브라우저 캐시
         uses: actions/cache@v6
         with:
@@ -133,7 +186,7 @@ jobs:
           key: browsers-${{ steps.playwright.outputs.image }}-playwright-${{ steps.playwright.outputs.version }}
       # apt가 캐시 폴더의 .deb를 쓰고(있으면 내려받지 않는다), 새로 받은 것도 그 폴더에 남긴다.
       # 끝나면 캐시가 저장될 수 있게 임시 폴더를 지우고 소유자를 러너로 돌린다(apt는 root로 쓴다)
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: 시스템 패키지 설치
         working-directory: client
         run: |
@@ -144,11 +197,11 @@ jobs:
           sudo apt-get autoclean -qq  # 이미지가 바뀌어 더 쓰지 않는 옛 버전은 캐시에서 뺀다
           sudo rm -rf "$APT_ARCHIVES/partial" "$APT_ARCHIVES/lock"
           sudo chown -R "$(id -u):$(id -g)" "$APT_ARCHIVES"
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: 브라우저 설치
         working-directory: client
         run: npx playwright install chromium
-      - if: steps.detect.outputs.exists == 'true'
+      - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         name: E2E 테스트
         working-directory: client
         env:
@@ -158,29 +211,38 @@ jobs:
   # constitution의 필수 회귀 테스트만 따로 돌린다. 이 작업은 항상 필수 체크로 둔다.
   constitution-tests:
     name: constitution-tests
+    needs: changes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - id: detect
+      - if: needs.changes.outputs.server != 'true' && needs.changes.outputs.client != 'true'
+        run: 'echo "server/, client/, ci.yml 변경 없음: 건너뜀"'
+      - if: needs.changes.outputs.server != 'true' && needs.changes.outputs.client == 'true'
+        run: 'echo "server/ 및 ci.yml 변경 없음: 서버 단계 건너뜀"'
+      - if: needs.changes.outputs.server == 'true' && needs.changes.outputs.client != 'true'
+        run: 'echo "client/ 및 ci.yml 변경 없음: 클라이언트 단계 건너뜀"'
+      - if: needs.changes.outputs.server == 'true' || needs.changes.outputs.client == 'true'
+        uses: actions/checkout@v7
+      - if: needs.changes.outputs.server == 'true' || needs.changes.outputs.client == 'true'
+        id: detect
         run: |
           echo "server=$([ -f server/pyproject.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "client=$([ -f client/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - if: steps.detect.outputs.server == 'true'
+      - if: needs.changes.outputs.server == 'true' && steps.detect.outputs.server == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - if: steps.detect.outputs.server == 'true'
+      - if: needs.changes.outputs.server == 'true' && steps.detect.outputs.server == 'true'
         working-directory: server
         run: |
           pip install -c constraints.txt -e ".[dev]"
           pytest -q -m constitution
-      - if: steps.detect.outputs.client == 'true'
+      - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.client == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: client/package-lock.json
-      - if: steps.detect.outputs.client == 'true'
+      - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.client == 'true'
         working-directory: client
         run: |
           npm ci
