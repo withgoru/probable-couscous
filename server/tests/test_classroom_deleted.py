@@ -69,6 +69,7 @@ def test_the_owner_opening_a_deleted_classroom_is_told_it_was_deleted(world):
         ("post", "/api/classrooms/{id}/invite/regenerate"),
         ("get", "/api/classrooms/{id}/roster"),
         ("post", "/api/classrooms/{id}/archive"),
+        ("post", "/api/classrooms/{id}/unarchive"),
         ("post", "/api/classrooms/{id}/clone"),
         ("get", "/api/classrooms/{id}/join-requests"),
         ("get", "/api/classrooms/{id}/pending-auth"),

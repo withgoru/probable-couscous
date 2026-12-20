@@ -8,13 +8,14 @@ import logging
 import secrets
 import sqlite3
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import events, purge
+from app import events, identity, purge
 from app.attendance_notify import publish_live_tally
 from app.authz import Action, ClassroomRef, Granted, classroom_ref, guard, guard_account
 from app.challenges import supersede_classroom
@@ -54,7 +55,7 @@ def _clock(request: Request) -> Clock:
 ClockDep = Annotated[Clock, Depends(_clock)]
 
 _ITEM_SQL = f"""
-SELECT c.id, c.name, c.section_name, c.status, c.created_at, c.attendance_minutes, c.chat_start_read_only,
+SELECT c.id, c.name, c.section_name, c.status, c.archived_at, c.created_at, c.attendance_minutes, c.chat_start_read_only,
        (SELECT COUNT(*) FROM roster_entries r
          WHERE r.classroom_id = c.id AND r.removed_at IS NULL) AS student_count,
        (SELECT COUNT(*) FROM class_sessions s
@@ -122,9 +123,9 @@ class CloneClassroom(BaseModel):
     section_name: object = None
 
 
-def _item(db: sqlite3.Connection, classroom_id: int) -> dict:
+def _item(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict:
     row = db.execute(_ITEM_SQL + " WHERE c.id = ?", (classroom_id,)).fetchone()
-    return _shape(row)
+    return _shape(row, now)
 
 
 STARTED_CANNOT_DELETE = "수업을 시작한 강좌는 먼저 보관해야 삭제할 수 있습니다."
@@ -141,9 +142,16 @@ def _delete_blocked(status: str, started: bool, publishing: bool) -> str | None:
     return None
 
 
-def _shape(row: sqlite3.Row) -> dict:
-    """강좌 한 줄의 응답. 채팅 시작 모드는 참·거짓으로 보낸다(DB는 0·1). 삭제할 수 없는 이유를 함께 보낸다(화면이 버튼 옆에 보인다)."""
+def _can_unarchive(status: str, archived_at: str | None, now: datetime) -> bool:
+    """보관됐고 정리 작업의 6개월 경계 전이면 다시 열 수 있다. 같은 경계 함수를 쓴다(AC53)."""
+    return status == "archived" and archived_at is not None and not purge.is_due(archived_at, now)
+
+
+def _shape(row: sqlite3.Row, now: datetime) -> dict:
+    """강좌 한 줄의 응답. 채팅 시작 모드는 참·거짓으로 보낸다(DB는 0·1). 삭제할 수 없는 이유와 다시 열 수 있는지를 함께 보낸다.
+    보관 시각은 싣지 않는다."""
     item = dict(row)
+    item["can_unarchive"] = _can_unarchive(item["status"], item.pop("archived_at"), now)
     item["chat_start_read_only"] = bool(item["chat_start_read_only"])
     item["delete_blocked_reason"] = _delete_blocked(
         item["status"], bool(item.pop("started")), bool(item.pop("publishing"))
@@ -180,7 +188,7 @@ def _insert_classroom(
                 )
                 if fill is not None:
                     fill(db, cursor.lastrowid)
-            return _item(db, cursor.lastrowid)
+            return _item(db, cursor.lastrowid, datetime.fromisoformat(now))
         except sqlite3.IntegrityError as err:
             if "invite_token" not in str(err):
                 raise  # 초대 토큰이 겹친 경우만 다시 시도한다
@@ -277,7 +285,38 @@ def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
         )
     if not changed:
         raise HTTPException(status_code=409, detail=ALREADY_ARCHIVED)
-    return _item(db, classroom_id)
+    return _item(db, classroom_id, now)
+
+
+ALREADY_ACTIVE = "이미 진행 중인 강좌입니다."
+TOO_LATE_TO_UNARCHIVE = "보관 후 6개월이 지나 다시 열 수 없습니다."
+DELETED = "삭제된 강좌입니다."
+
+
+@router.post("/api/classrooms/{classroom_id}/unarchive")
+def unarchive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
+    """강좌 다시 열기(AC52, AC53). 보관 6개월 안에서만 되고, 같은 초대 링크로 학생이 다시 입장할 수 있다.
+
+    로그인 유지는 되살리지 않는다: 이 강좌의 모든 멤버십을 지금 끊어 이메일 인증부터 다시 하게 한다(닉네임은 그대로).
+    보관 때 무효가 된 코드와 메일은 되살리지 않는다. 6개월 경계는 정리 작업과 같은 함수라, 지우기 시작한 강좌는 열지 않는다.
+    다시 보관하면 새 보관 시각부터 센다. 다시 읽고 바꾸고 기록하는 일은 한 쓰기 트랜잭션이다.
+    """
+    classroom_id = granted.resource.id
+    now = clock.now()
+    with transaction(db):
+        row = db.execute("SELECT status, archived_at, deleted_at FROM classrooms WHERE id = ?", (classroom_id,)).fetchone()
+        if row["deleted_at"] is not None:
+            raise HTTPException(status_code=404, detail=DELETED)
+        if row["status"] != "archived":
+            raise HTTPException(status_code=409, detail=ALREADY_ACTIVE)
+        if row["archived_at"] is None or purge.is_due(row["archived_at"], now):
+            raise HTTPException(status_code=409, detail=TOO_LATE_TO_UNARCHIVE)
+        db.execute("UPDATE classrooms SET status = 'active', archived_at = NULL WHERE id = ?", (classroom_id,))
+        identity.cut_all_logins(db, classroom_id, now)
+        events.record_event(
+            db, classroom_id, "classroom_unarchived", "professor", granted.actor.github_id, None, {}, now
+        )
+    return _item(db, classroom_id, now)
 
 
 class DeleteClassroom(BaseModel):
@@ -321,12 +360,13 @@ def delete_classroom(body: DeleteClassroom, granted: ManageGuard, db: Db, clock:
 
 
 @router.get("/api/classrooms")
-def list_classrooms(granted: ListGuard, db: Db):
+def list_classrooms(granted: ListGuard, db: Db, clock: ClockDep):
     rows = db.execute(
         _ITEM_SQL + _OWNED,
         (granted.actor.github_id,),
     ).fetchall()
-    classrooms = [_shape(r) for r in rows]
+    now = clock.now()
+    classrooms = [_shape(r, now) for r in rows]
     counts = {"active": 0, "archived": 0}
     for c in classrooms:
         counts[c["status"]] += 1
@@ -334,8 +374,8 @@ def list_classrooms(granted: ListGuard, db: Db):
 
 
 @router.get("/api/classrooms/{classroom_id}")
-def get_classroom(granted: ReadGuard, db: Db):
-    return _item(db, granted.resource.id)
+def get_classroom(granted: ReadGuard, db: Db, clock: ClockDep):
+    return _item(db, granted.resource.id, clock.now())
 
 
 class NewStudent(BaseModel):
@@ -398,14 +438,15 @@ def revoke_student_login(entry_id: int, granted: RosterGuard, db: Db, clock: Clo
 
 
 @router.get("/api/me/summary")
-def me_summary(granted: MeGuard, db: Db):
+def me_summary(granted: MeGuard, db: Db, clock: ClockDep):
     """마이페이지(AC49). 로그인한 교수의 계정, 강좌 수, 진행 중 수강생 합계, 진행 중 강좌 목록."""
     owner = granted.actor.github_id
     professor = db.execute("SELECT github_id, login FROM professors WHERE github_id = ?", (owner,)).fetchone()
     rows = db.execute(
         _ITEM_SQL + _OWNED, (owner,)
     ).fetchall()
-    classrooms = [_shape(r) for r in rows]
+    now = clock.now()
+    classrooms = [_shape(r, now) for r in rows]
     active = [c for c in classrooms if c["status"] == "active"]
     return JSONResponse(
         {

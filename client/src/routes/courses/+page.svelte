@@ -8,6 +8,7 @@
 	import EmptyCourses from '#lib/components/EmptyCourses.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import UnarchiveDialog from '#lib/components/UnarchiveDialog.svelte';
 	import { PROVISIONAL, SPEC } from '#lib/publishText.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import type { PageProps } from './$types';
@@ -35,9 +36,12 @@
 	let formCount = 0;
 	let created = $state<string | null>(null);
 	let archived = $state<string | null>(null);
+	let reopened = $state<string | null>(null);
+	let reopening = $state<{ classroom: Classroom; opener: HTMLElement } | null>(null);
 	let archiving = $state<{ classroom: Classroom; opener: HTMLElement } | null>(null);
 	let createButton: HTMLButtonElement;
 	let archivedTab = $state<HTMLButtonElement | null>(null);
+	let activeTab = $state<HTMLButtonElement | null>(null);
 
 	const byStatus = $derived({
 		active: data.classrooms.filter((c) => c.status === 'active'),
@@ -47,6 +51,7 @@
 	function startCreate(opener: HTMLElement = createButton) {
 		form = { key: ++formCount, source: null, opener };
 		created = null;
+		reopened = null;
 		tab = 'active'; // 새 강좌는 진행 중 목록 맨 앞에 생긴다
 	}
 
@@ -54,6 +59,7 @@
 		// 탭은 그대로 둔다. 눌렀던 카드가 보여야 닫을 때 그 버튼으로 포커스를 돌려줄 수 있다
 		form = { key: ++formCount, source, opener };
 		created = null;
+		reopened = null;
 	}
 
 	async function closeForm(backToOpener = true) {
@@ -68,6 +74,7 @@
 		await invalidate('app:classrooms');
 		created = classroom.name;
 		archived = null;
+		reopened = null;
 		tab = 'active';
 		await closeForm(false);
 	}
@@ -86,11 +93,38 @@
 	async function onArchived(classroom: Classroom) {
 		archiving = null;
 		created = null;
+		reopened = null;
 		archived = classroom.name;
 		await invalidate('app:classrooms');
 		tab = 'archived'; // 확인하면 보관됨 탭으로 옮겨진다(AC9)
 		await tick();
 		archivedTab?.focus(); // 눌렀던 카드는 진행 중 목록에서 사라졌다
+	}
+
+	function startReopen(classroom: Classroom, opener: HTMLElement) {
+		reopening = { classroom, opener };
+	}
+
+	async function cancelReopen(refused: boolean) {
+		const opener = reopening?.opener;
+		reopening = null;
+		// 거절됐다면 다른 창에서 바뀐 것이니 목록을 다시 받는다
+		if (refused) await invalidate('app:classrooms');
+		await tick();
+		// 카드가 사라졌으면 보관됨 탭으로 포커스를 옮긴다
+		(opener && opener.isConnected ? opener : archivedTab)?.focus();
+	}
+
+	async function onReopened() {
+		const name = reopening?.classroom.name ?? null;
+		reopening = null;
+		created = null;
+		archived = null;
+		reopened = name;
+		await invalidate('app:classrooms');
+		tab = 'active'; // 다시 열면 진행 중 탭으로 옮겨진다(AC52)
+		await tick();
+		activeTab?.focus(); // 눌렀던 카드는 보관됨 목록에서 사라졌다
 	}
 
 	const formText = $derived(
@@ -145,6 +179,19 @@
 		</div>
 	{/if}
 
+	{#if reopened}
+		<div role="status" class="alert alert-info">
+			<Icon name="check" />
+			<div class="alert-title">강좌를 다시 열었습니다: {reopened}</div>
+		</div>
+	{/if}
+
+	{#if reopening}
+		{#key reopening.classroom.id}
+			<UnarchiveDialog classroom={reopening.classroom} onDone={onReopened} onCancel={cancelReopen} />
+		{/key}
+	{/if}
+
 	{#if archiving}
 		{#key archiving.classroom.id}
 			<ArchiveDialog
@@ -172,7 +219,7 @@
 
 	<Tabs.Root bind:value={tab}>
 		<Tabs.List>
-			<Tabs.Trigger value="active">
+			<Tabs.Trigger value="active" bind:ref={activeTab}>
 				진행 중 <span class="badge badge-secondary ml-2">{data.counts.active}</span>
 			</Tabs.Trigger>
 			<Tabs.Trigger value="archived" bind:ref={archivedTab}>
@@ -190,7 +237,7 @@
 				{:else}
 					<ul class="grid grid-cols-[repeat(auto-fit,minmax(min(20rem,100%),1fr))] gap-4">
 						{#each byStatus[status] as classroom (classroom.id)}
-							<ClassroomCard {classroom} onClone={startClone} onArchive={startArchive} />
+							<ClassroomCard {classroom} onClone={startClone} onArchive={startArchive} onUnarchive={startReopen} />
 						{/each}
 					</ul>
 				{/if}

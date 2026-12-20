@@ -3,13 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ beforeNavigate: vi.fn(), invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn() }));
-const api = vi.hoisted(() => ({ createClassroom: vi.fn(), cloneClassroom: vi.fn(), archiveClassroom: vi.fn() }));
+const api = vi.hoisted(() => ({ createClassroom: vi.fn(), cloneClassroom: vi.fn(), archiveClassroom: vi.fn(), unarchiveClassroom: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	createClassroom: api.createClassroom,
 	cloneClassroom: api.cloneClassroom,
-	archiveClassroom: api.archiveClassroom
+	archiveClassroom: api.archiveClassroom,
+	unarchiveClassroom: api.unarchiveClassroom
 }));
 
 import { ApiError } from '#lib/api.js';
@@ -34,6 +35,7 @@ beforeEach(() => {
 	api.createClassroom.mockReset();
 	api.cloneClassroom.mockReset();
 	api.archiveClassroom.mockReset();
+	api.unarchiveClassroom.mockReset();
 });
 afterEach(cleanup);
 
@@ -568,6 +570,160 @@ describe('강좌 보관 (AC9)', () => {
 		const alert = await within(dialog).findByRole('alert');
 		expect(alert.textContent).toContain('강좌를 보관하지 못했습니다.');
 		expect(alert.textContent).toContain('네트워크 연결을 확인하고 다시 시도해 주세요.');
+	});
+});
+
+describe('강좌 다시 열기 (AC52, AC53)', () => {
+	const CONFIRM = '다시 열면 학생이 같은 초대 링크로 다시 입장할 수 있습니다. 로그인 유지는 되살아나지 않아 학생은 이메일 인증부터 다시 합니다.';
+	const EXPIRED = '보관 후 6개월이 지나 다시 열 수 없습니다.';
+	const NAME = '다시 열기: 웹 프로그래밍 (월수반)';
+	const withFlag = (flag?: boolean) => ({
+		...DATA,
+		me: null,
+		classrooms: [...DATA.classrooms.slice(0, 2), { ...item(1, '웹 프로그래밍', '월수반', 'archived', 40), ...(flag === undefined ? {} : { can_unarchive: flag }) }]
+	});
+	async function openDialog(flag: boolean | undefined = true) {
+		const view = render(CoursesPage, { params: {}, data: withFlag(flag) });
+		await openTab(/보관됨/);
+		const opener = screen.getByRole('button', { name: NAME });
+		await fireEvent.click(opener);
+		const dialog = await screen.findByRole('alertdialog');
+		return { opener, dialog, ...view };
+	}
+
+	it('can_unarchive가 true인 보관됨 카드에 "다시 열기" 버튼이 있고 이름으로 어느 강좌인지 구분된다', async () => {
+		render(CoursesPage, { params: {}, data: withFlag(true) });
+		await openTab(/보관됨/);
+		const button = screen.getByRole('button', { name: NAME });
+		expect(button.textContent?.trim()).toBe('다시 열기');
+		expect(button.className).toContain('btn btn-outline');
+		expect(screen.queryByText(EXPIRED)).toBeNull();
+	});
+
+	it('can_unarchive가 false면 버튼 대신 안내 문구가 카드에 보인다', async () => {
+		render(CoursesPage, { params: {}, data: withFlag(false) });
+		await openTab(/보관됨/);
+		expect(screen.queryByRole('button', { name: /다시 열기/ })).toBeNull();
+		expect(screen.getByText(EXPIRED)).toBeTruthy();
+	});
+
+	it('can_unarchive가 없으면 버튼도 문구도 없고, 진행 중 카드에도 없다', async () => {
+		render(CoursesPage, { params: {}, data: withFlag(undefined) });
+		expect(screen.queryByRole('button', { name: /다시 열기/ })).toBeNull();
+		expect(screen.queryByText(EXPIRED)).toBeNull();
+		await openTab(/보관됨/);
+		expect(screen.queryByRole('button', { name: /다시 열기/ })).toBeNull();
+		expect(screen.queryByText(EXPIRED)).toBeNull();
+	});
+
+	it('진행 중 카드에는 can_unarchive가 있어도 버튼도 문구도 없다', () => {
+		const data = withFlag(true);
+		data.classrooms[0] = { ...data.classrooms[0], can_unarchive: false } as never;
+		render(CoursesPage, { params: {}, data });
+		expect(screen.queryByRole('button', { name: /다시 열기/ })).toBeNull();
+		expect(screen.queryByText(EXPIRED)).toBeNull();
+	});
+
+	it('누르면 확인 문구가 그대로 나오고 포커스는 취소에 간다', async () => {
+		const { dialog } = await openDialog();
+		expect(within(dialog).getByText(CONFIRM)).toBeTruthy();
+		expect(within(dialog).getByRole('heading', { name: '강좌를 다시 열까요?' })).toBeTruthy();
+		await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '취소' })));
+	});
+
+	it('취소하면 서버를 부르지 않고 닫고 포커스가 카드의 버튼으로 돌아간다', async () => {
+		const { opener, dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(api.unarchiveClassroom).not.toHaveBeenCalled();
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
+	it('Esc로 닫아도 포커스가 카드의 버튼으로 돌아간다', async () => {
+		const { opener, dialog } = await openDialog();
+		await fireEvent.keyDown(dialog, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
+	it('확인하면 다시 열고, 목록을 다시 불러오고, 진행 중 탭으로 옮겨 알리고, 진행 중 탭에 포커스를 둔다', async () => {
+		api.unarchiveClassroom.mockResolvedValue(item(1, '웹 프로그래밍', '월수반', 'active', 40));
+		const { dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(api.unarchiveClassroom).toHaveBeenCalledWith(1);
+		expect(nav.invalidate).toHaveBeenCalledWith('app:classrooms');
+		await waitFor(() => expect(tab(/진행 중/).getAttribute('aria-selected')).toBe('true'));
+		expect(screen.getByRole('status').textContent).toContain('강좌를 다시 열었습니다: 웹 프로그래밍');
+		await waitFor(() => expect(document.activeElement).toBe(tab(/진행 중/)));
+	});
+
+	it('알림은 하나만 보이고 새 강좌를 만들거나 보관하면 사라진다', async () => {
+		api.unarchiveClassroom.mockResolvedValue(item(1, '웹 프로그래밍', '월수반', 'active', 40));
+		api.archiveClassroom.mockResolvedValue(item(3, '데이터베이스', '수요반', 'archived', 55));
+		const { dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		await waitFor(() => expect(screen.getByRole('status').textContent).toContain('강좌를 다시 열었습니다'));
+		expect(screen.getAllByRole('status')).toHaveLength(1);
+		await waitFor(() => expect(tab(/진행 중/).getAttribute('aria-selected')).toBe('true'));
+		await fireEvent.click(screen.getByRole('button', { name: '보관: 데이터베이스 (수요반)' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '보관' }));
+		await waitFor(() => expect(screen.getByRole('status').textContent).toContain('강좌를 보관했습니다'));
+		expect(screen.queryByText(/강좌를 다시 열었습니다/)).toBeNull();
+		expect(screen.getAllByRole('status')).toHaveLength(1);
+	});
+
+	it('다시 열었다는 알림은 새 강좌 만들기를 시작하면 사라진다', async () => {
+		api.unarchiveClassroom.mockResolvedValue(item(1, '웹 프로그래밍', '월수반', 'active', 40));
+		const { dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		await waitFor(() => expect(screen.getByRole('status').textContent).toContain('강좌를 다시 열었습니다'));
+		await fireEvent.click(screen.getByRole('button', { name: '새 강좌 만들기' }));
+		expect(screen.queryByText(/강좌를 다시 열었습니다/)).toBeNull();
+	});
+
+	it('서버가 거절하면 문구를 그대로 창 안에 보이고 창은 열려 있다', async () => {
+		api.unarchiveClassroom.mockRejectedValue(new ApiError(409, '보관 후 6개월이 지나 다시 열 수 없습니다.'));
+		const { dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		const alert = await within(screen.getByRole('alertdialog')).findByRole('alert');
+		expect(alert.textContent).toContain('보관 후 6개월이 지나 다시 열 수 없습니다.');
+		expect(screen.getByRole('alertdialog')).toBeTruthy();
+		expect(screen.queryByText(/강좌를 다시 열었습니다/)).toBeNull();
+	});
+
+	it('거절된 뒤 창을 닫으면 목록을 다시 불러오고, 버튼이 아직 있으면 거기로 포커스가 돌아간다', async () => {
+		api.unarchiveClassroom.mockRejectedValue(new ApiError(409, '이미 진행 중인 강좌입니다.'));
+		const { opener, dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		await within(screen.getByRole('alertdialog')).findByRole('alert');
+		nav.invalidate.mockClear();
+		await fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		expect(nav.invalidate).toHaveBeenCalledWith('app:classrooms');
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
+	it('거절된 뒤 목록이 바뀌어 카드의 버튼이 사라지면 보관됨 탭에 포커스를 둔다', async () => {
+		api.unarchiveClassroom.mockRejectedValue(new ApiError(409, '보관 후 6개월이 지나 다시 열 수 없습니다.'));
+		const { dialog, rerender } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		await within(screen.getByRole('alertdialog')).findByRole('alert');
+		nav.invalidate.mockImplementationOnce(async () => {
+			await rerender({ params: {}, data: withFlag(false) });
+		});
+		await fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '취소' }));
+		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+		await waitFor(() => expect(screen.queryByRole('button', { name: NAME })).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(tab(/보관됨/)));
+	});
+
+	it('네트워크 오류면 안내를 창 안에 보이고 창은 열려 있다', async () => {
+		api.unarchiveClassroom.mockRejectedValue(new TypeError('failed'));
+		const { dialog } = await openDialog();
+		await fireEvent.click(within(dialog).getByRole('button', { name: '다시 열기' }));
+		const alert = await within(screen.getByRole('alertdialog')).findByRole('alert');
+		expect(alert.textContent).toContain('강좌를 다시 열지 못했습니다.');
 	});
 });
 
