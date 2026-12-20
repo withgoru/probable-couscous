@@ -93,6 +93,7 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
         while True:
             event = json.loads(ws.recv(timeout=10))
             if event["type"] == "chat.message" and event["message"]["id"] == waiting["id"]:
+                waiting_left = seconds_left(waiting)  # 도착 즉시 잰다(아래 held 대기가 섞이지 않게)
                 break
         while seconds_left(held) > -0.7:  # 숨긴 대기 글의 공개 시각이 지나도 나가지 않는다
             try:
@@ -100,7 +101,7 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
             except TimeoutError:
                 continue
             assert not (event["type"] == "chat.message" and event["message"]["id"] == held["id"])
-    assert -1 <= seconds_left(waiting) <= 0.1  # 공개 시각이 지나고 1초 안에 나왔다(plan 위험 3)
+    assert -1 <= waiting_left <= 0.1  # 공개 시각이 지나고 1초 안에 나왔다(plan 위험 3)
 
     chat = live(prof, cid, sid)["chat"]
     assert (chat["read_only"], chat["on_projector"]) == (True, True)
