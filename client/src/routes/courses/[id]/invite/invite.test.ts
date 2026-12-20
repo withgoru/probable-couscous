@@ -69,6 +69,18 @@ describe('초대 링크 탭 화면 (AC14)', () => {
 		expect(clipboard.writeText).toHaveBeenCalledWith(INVITE.url);
 	});
 
+	it('복사가 막히면 "복사했습니다" 없이 직접 복사하라는 안내가 보이고 링크가 선택된다 (AC21)', async () => {
+		clipboard.writeText.mockRejectedValue(new Error('denied'));
+		show();
+		await fireEvent.click(screen.getByRole('button', { name: '복사' }));
+		const alert = await screen.findByRole('alert');
+		expect(alert.textContent).toContain('복사하지 못했습니다');
+		expect(alert.textContent).toContain('직접 복사');
+		expect(screen.getByRole('status').textContent).not.toContain('복사했습니다');
+		const field = screen.getByLabelText('초대 링크 주소') as HTMLInputElement;
+		expect([field.selectionStart, field.selectionEnd]).toEqual([0, INVITE.url.length]);
+	});
+
 	it('다시 만들면 app:invite를 다시 불러온다', async () => {
 		api.regenerateInvite.mockResolvedValue({ token: 'new', url: 'x' });
 		show();
