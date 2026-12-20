@@ -204,7 +204,12 @@ def test_asking_again_within_60_seconds_is_refused_with_the_seconds_left(world):
     world.clock.advance(seconds=20)
     res = post_email(student, token, "kim@x.kr")
     assert res.status_code == 429
-    assert res.json()["detail"] == {"field": None, "message": "코드는 40초 뒤에 다시 받을 수 있습니다.", "wait_seconds": 40}
+    assert res.json()["detail"] == {
+        "field": None,
+        "message": "코드는 40초 뒤에 다시 받을 수 있습니다.",
+        "wait_seconds": 40,
+        "maskedEmail": "k***@x.kr",
+    }
     assert len(rows(world, "login_challenges")) == 1 and len(rows(world, "mail_outbox")) == 1
     world.clock.advance(seconds=40)
     assert post_email(student, token, "kim@x.kr").status_code == 200

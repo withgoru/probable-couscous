@@ -68,7 +68,7 @@ export async function requestCode(page: Page, token: string, email: string) {
 	await page.goto(`/join/${token}`);
 	await page.getByLabel('이메일').fill(email);
 	await page.getByLabel('이메일').press('Enter');
-	await expect(page.getByRole('heading', { level: 1, name: '인증 코드를 입력하세요' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: '메일로 받은 코드' })).toBeVisible();
 }
 
 export async function typeCode(page: Page, code: string) {

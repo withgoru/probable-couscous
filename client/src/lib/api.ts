@@ -226,7 +226,7 @@ export type InviteClassroom = { name: string; section_name: string | null };
 
 /** 서버가 알려 주는 다음 단계. code면 코드 입력, 나머지는 안내 문구(message)를 보여 준다. */
 export type JoinAnswer =
-	| { next: 'code'; wait_seconds: number }
+	| { next: 'code'; wait_seconds: number; maskedEmail?: string } // 가린 주소(AC54)
 	| { next: 'request_access' | 'already_requested' | 'rejected' | 'requested' | 'already_on_roster'; message: string };
 
 const joinUrl = (token: string, rest = '') => `/api/join/${encodeURIComponent(token)}${rest}`;

@@ -64,7 +64,7 @@ test('키보드만으로 교수 로그인 → 강좌 만들기 → 명단 올리
 	await tabTo(phone, phone.getByLabel('이메일'), issues);
 	await phone.keyboard.type(email);
 	await phone.keyboard.press('Enter');
-	await expect(phone.getByRole('heading', { level: 1, name: '인증 코드를 입력하세요' })).toBeVisible();
+	await expect(phone.getByRole('heading', { level: 1, name: '메일로 받은 코드' })).toBeVisible();
 	await tabTo(phone, phone.getByLabel('인증 코드 6자리'), issues);
 	await phone.keyboard.type(await lastCode(email));
 	await phone.keyboard.press('Enter');

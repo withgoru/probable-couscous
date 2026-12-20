@@ -8,6 +8,7 @@
 	let {
 		token,
 		email,
+		maskedEmail,
 		waitSeconds,
 		onVerified,
 		onBack,
@@ -15,7 +16,8 @@
 		onNotOnRoster
 	}: {
 		token: string;
-		email: string;
+		email: string; // 서버 요청에만 쓴다. 화면에는 maskedEmail을 보인다
+		maskedEmail?: string; // 서버가 가린 주소(AC54). 없으면 보낸 곳 줄을 뺀다
 		waitSeconds: number; // 다시 받기까지 남은 초(서버가 알려 준 값)
 		onVerified: (nickname: string) => void;
 		onBack: () => void;
@@ -35,6 +37,9 @@
 	let lost = $state(false);
 	let busy = $state<'verify' | 'resend' | 'notify' | null>(null);
 	let codeInput = $state<HTMLInputElement | null>(null);
+	let focused = $state(false);
+	// 포커스가 있을 때 다음에 채울 칸(6자리를 다 채웠으면 마지막 칸)
+	const activeBox = $derived(focused ? Math.min(code.length, 5) : -1);
 
 	// 다시 받기 카운트다운. 남은 초는 마감 시각에서 계산해 탭이 잠시 멈춰도 어긋나지 않는다
 	let deadline = 0;
@@ -91,6 +96,14 @@
 		code = found[1] + found[2];
 		(event.currentTarget as HTMLInputElement).value = code;
 		codeError = null;
+	}
+
+	// 커서가 보이지 않으므로 칸을 누르거나 방향키로 끝이 아닌 곳에 두면 끝으로 옮긴다(지우기·입력이 강조된 칸과 어긋나지 않게).
+	// 범위를 선택한 상태(전체 선택)는 그대로 둬서 덮어쓰기와 붙여 넣기가 된다
+	function caretToEnd(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const end = input.value.length;
+		if (input.selectionStart === input.selectionEnd && input.selectionStart !== end) input.setSelectionRange(end, end);
 	}
 
 	async function submit(event: SubmitEvent) {
@@ -171,9 +184,13 @@
 </script>
 
 <div class="flex flex-col gap-2">
-	<h1 tabindex="-1" class="text-2xl leading-tight font-bold outline-none">인증 코드를 입력하세요</h1>
-	<!-- '으로/로'는 주소 끝 글자에 따라 달라져 틀리기 쉬워서 조사 없이 쓴다 -->
-	<p class="text-sm text-muted-foreground">6자리 코드를 보냈습니다: <span class="break-all">{email}</span></p>
+	<h1 tabindex="-1" class="text-2xl leading-tight font-bold outline-none">메일로 받은 코드</h1>
+	<p class="text-sm text-muted-foreground">
+		방금 이 기기에서 요청한 코드 메일의 숫자입니다. 수업 중 교실 화면에 나오는 출석코드가 아닙니다.
+	</p>
+	{#if maskedEmail}
+		<p class="text-sm text-muted-foreground">6자리 코드를 보냈습니다: <span class="break-all">{maskedEmail}</span></p>
+	{/if}
 </div>
 
 <div class="alert alert-info">
@@ -198,20 +215,44 @@
 <form class="flex flex-col gap-5" onsubmit={submit} novalidate>
 	<div class="flex flex-col gap-2">
 		<label for="join-code" class="label">인증 코드 6자리</label>
-		<input
-			id="join-code"
-			type="text"
-			inputmode="numeric"
-			autocomplete="one-time-code"
-			placeholder="000000"
-			class="input h-[72px] text-center font-mono text-4xl font-semibold tracking-[0.3em]"
-			bind:this={codeInput}
-			value={code}
-			oninput={onCodeInput}
-			onpaste={onCodePaste}
-			aria-invalid={codeError ? 'true' : undefined}
-			aria-describedby={codeError ? 'join-code-error' : undefined}
-		/>
+		<!-- 진짜 입력 칸은 하나다(붙여 넣기, 메일 코드 자동 채우기, 화면 읽기). 여섯 칸은 그림이고 입력 칸이 그 위를 덮는다 -->
+		<div class="relative h-[72px]">
+			<div class="grid h-full grid-cols-6 gap-1.5" aria-hidden="true">
+				{#each [0, 1, 2, 3, 4, 5] as i (i)}
+					<div
+						data-code-box
+						aria-hidden="true"
+						data-active={activeBox === i ? 'true' : undefined}
+						class="flex items-center justify-center rounded-md border bg-background font-mono text-3xl font-semibold {codeError
+							? 'border-2 border-destructive'
+							: 'border-input'} {activeBox === i && !codeError ? 'border-2 border-primary' : ''}"
+					>
+						{code[i] ?? ''}
+					</div>
+				{/each}
+			</div>
+			<input
+				id="join-code"
+				type="text"
+				inputmode="numeric"
+				autocomplete="one-time-code"
+				class="absolute inset-0 h-[72px] w-full cursor-text rounded-md border-0 bg-transparent p-0 text-transparent caret-transparent shadow-none outline-none selection:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+				bind:this={codeInput}
+				value={code}
+				oninput={onCodeInput}
+				onpaste={onCodePaste}
+				onclick={caretToEnd}
+				onkeyup={caretToEnd}
+				onselect={caretToEnd}
+				onfocus={(e) => {
+					focused = true;
+					caretToEnd(e);
+				}}
+				onblur={() => (focused = false)}
+				aria-invalid={codeError ? 'true' : undefined}
+				aria-describedby={codeError ? 'join-code-error' : undefined}
+			/>
+		</div>
 		{#if codeError}
 			<p id="join-code-error" class="flex items-start gap-1.5 text-sm font-medium text-destructive-strong">
 				<Icon name="warning-circle" class="mt-0.5 size-4 shrink-0" />{codeError}
@@ -219,16 +260,20 @@
 		{/if}
 	</div>
 
-	<label for="join-keep" class="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
-		<!-- 기본 체크 상자는 box-shadow 링을 그리지 않아 2px 실선 outline으로 포커스를 보인다(C14) -->
-		<input
-			id="join-keep"
-			type="checkbox"
-			class="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring"
-			bind:checked={keepLogin}
-		/>
-		이 기기에서 로그인 유지
-	</label>
+	<div class="flex flex-col">
+		<label for="join-keep" class="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+			<!-- 기본 체크 상자는 box-shadow 링을 그리지 않아 2px 실선 outline으로 포커스를 보인다(C14) -->
+			<input
+				id="join-keep"
+				type="checkbox"
+				class="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring"
+				bind:checked={keepLogin}
+				aria-describedby="join-keep-hint"
+			/>
+			이 기기에서 로그인 유지
+		</label>
+		<p id="join-keep-hint" class="pl-8 text-sm text-muted-foreground">공용 기기라면 끄세요.</p>
+	</div>
 
 	<button type="submit" class="btn btn-default btn-lg w-full" disabled={busy === 'verify'}>
 		{busy === 'verify' ? '확인하는 중…' : '확인하고 계속'}

@@ -21,11 +21,21 @@ test('초대 링크에서 입장 완료까지: 이메일 → 코드 → 채팅 �
 	// AC25: 명단 이메일이면 코드 단계, 이 기기에서 입력하라는 안내
 	await page.getByLabel('이메일').fill(KIM.email);
 	await page.getByRole('button', { name: '인증 코드 받기' }).click();
-	await expect(page.getByRole('heading', { level: 1, name: '인증 코드를 입력하세요' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: '메일로 받은 코드' })).toBeVisible();
 	await expect(page.getByText('코드는 지금 이 화면을 연 기기에서 입력해야 합니다.')).toBeVisible();
 
 	// AC26: 6자리 칸, 로그인 유지(처음부터 켜짐), '확인하고 계속'
 	await expect(page.getByLabel('이 기기에서 로그인 유지')).toBeChecked();
+	// 커서는 보이지 않으므로 첫 칸을 눌러도 커서는 끝에 있다: 지우면 마지막 숫자가 지워진다
+	const codeInput = page.getByLabel('인증 코드 6자리');
+	await codeInput.pressSequentially('123');
+	await codeInput.click({ position: { x: 5, y: 30 } });
+	await page.keyboard.press('Backspace');
+	await expect(codeInput).toHaveValue('12');
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.type('4');
+	await expect(codeInput).toHaveValue('124');
+	await codeInput.fill('');
 	await typeCode(page, await lastCode(KIM.email));
 
 	// AC27: 닉네임 카드와 안내 3줄, '익명' 없음
