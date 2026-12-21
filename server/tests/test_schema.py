@@ -49,13 +49,19 @@ CLASSROOM_SCOPED = {
     "publish_links",
     "publish_attempts",
     "publish_results",
+    # 007 채팅 보강. 공개 순서·금칙어·조교. 조교의 이메일은 classroom_assistants에만 있다(C7)
+    "chat_listing",
+    "chat_filter_words",
+    "classroom_assistants",
+    "assistant_challenges",
+    "assistant_logins",
 }
 SESSION_TABLES = {"class_sessions", "decks", "session_items"}
 ATTENDANCE_TABLES = {"attendance_windows", "attendance_marks", "attendance_requests", "attendance_decisions"}
-CHAT_TABLES = {"chat_messages", "chat_moderation", "identity_lookups"}
+CHAT_TABLES = {"chat_messages", "chat_moderation", "chat_listing", "identity_lookups"}
 QUIZ_TABLES = {"quizzes", "quiz_choices", "quiz_answers"}
 # 이메일·이름·학번을 가져도 되는 표. 보관 후 6개월 정리 작업(C11)이 비우는 대상이다.
-PERSONAL_DATA = {"accounts", "roster_entries", "join_requests", "login_challenges", "mail_outbox"}
+PERSONAL_DATA = {"accounts", "roster_entries", "join_requests", "login_challenges", "mail_outbox", "classroom_assistants"}
 FORBIDDEN_COLUMN = re.compile(r"(email|student_no|student_id|phone|^name$|real_name)")
 SYSTEM_TABLES = {"schema_migrations"}
 
@@ -190,7 +196,7 @@ def test_c5_every_table_is_classified_and_classroom_tables_carry_classroom_id(db
 
 def test_migration_is_applied_once_and_recorded(db):
     versions = [r["version"] for r in db.execute("SELECT version FROM schema_migrations")]
-    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish", "0009_classroom_deleted"]
+    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish", "0009_classroom_deleted", "0010_chat_moderation", "0011_assistants"]
 
 
 def test_login_challenges_do_not_store_the_code(db):

@@ -59,10 +59,14 @@ def set_chat_start_mode(body: ChatStartMode, granted: ManageGuard, db: Db, reque
     now = request.app.state.clock.now()
     with transaction(db):
         (before,) = db.execute(
-            "SELECT chat_start_read_only FROM classrooms WHERE id = ?", (classroom_id,)
+            "SELECT chat_start_mode = 'read_only' FROM classrooms WHERE id = ?", (classroom_id,)
         ).fetchone()
         if bool(before) != read_only:
-            db.execute("UPDATE classrooms SET chat_start_read_only = ? WHERE id = ?", (int(read_only), classroom_id))
+            # 007 T002: 열은 3단 모드(자유·승인제·읽기 전용)다. 이 요청은 아직 읽기 전용 여부만 다룬다(T006)
+            db.execute(
+                "UPDATE classrooms SET chat_start_mode = ? WHERE id = ?",
+                ("read_only" if read_only else "free", classroom_id),
+            )
             # 강좌 설정이라 회차 번호가 없다(plan 데이터 모델)
             events.record_event(
                 db,
@@ -140,12 +144,12 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
             if again is not None:
                 return JSONResponse(status_code=201, content={"message": view(again, _own(is_student))})
             session = db.execute(
-                "SELECT status, chat_read_only FROM class_sessions WHERE id = ? AND classroom_id = ?",
+                "SELECT status, chat_mode FROM class_sessions WHERE id = ? AND classroom_id = ?",
                 (session_id, classroom_id),
             ).fetchone()
             if session["status"] != "live":
                 raise HTTPException(status_code=409, detail=NOT_LIVE)
-            if is_student and session["chat_read_only"]:
+            if is_student and session["chat_mode"] == "read_only":
                 raise HTTPException(status_code=409, detail=READ_ONLY)
             try:
                 text = clean_body(body.body)
@@ -317,8 +321,8 @@ def _moderate(
             changed = was_hidden != (action == "hide")
             if changed:
                 db.execute(
-                    "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, github_id, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, "
+                    "created_at) VALUES (?, ?, ?, ?, 'professor', ?, ?)",
                     (classroom_id, session_id, message_id, action, granted.actor.github_id, now.isoformat()),
                 )
         shaped = {**view(row, "professor"), "hidden": action == "hide" if changed else was_hidden}
@@ -351,9 +355,9 @@ def restore_message(session_id: int, message_id: int, granted: ModerateGuard, db
 
 BAD_SETTINGS = "채팅 설정 값이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도해 주세요."
 SETTINGS_NOT_LIVE = "진행 중인 수업에서만 채팅 설정을 바꿀 수 있습니다."
-# 바꿀 수 있는 값: (요청의 이름, 회차의 열, 기록 종류)
+# 바꿀 수 있는 값: (요청의 이름, 회차의 열, 기록 종류). 읽기 전용은 3단 모드 열(`chat_mode`)의 한 값이다(007 T002)
 _SETTINGS = (
-    ("read_only", "chat_read_only", "chat_mode_changed"),
+    ("read_only", "chat_mode", "chat_mode_changed"),
     ("on_projector", "chat_on_projector", "chat_projector_changed"),
 )
 
@@ -387,19 +391,21 @@ def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuar
         now = request.app.state.clock.now()
         load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
         row = db.execute(
-            "SELECT status, chat_read_only, chat_on_projector, version FROM class_sessions "
+            "SELECT status, chat_mode, chat_on_projector, version FROM class_sessions "
             "WHERE id = ? AND classroom_id = ?",
             (session_id, classroom_id),
         ).fetchone()
         if row["status"] != "live":
             raise HTTPException(status_code=409, detail=SETTINGS_NOT_LIVE)
-        current = {name: bool(row[column]) for name, column, _ in _SETTINGS}
+        current = {"read_only": row["chat_mode"] == "read_only", "on_projector": bool(row["chat_on_projector"])}
         changed = [(name, column, kind) for name, column, kind in _SETTINGS if name in wanted and wanted[name] != current[name]]
         version = row["version"]
         for name, column, kind in changed:
+            # 읽기 전용을 켜면 `read_only`, 끄면 `free`(승인제는 T006)
+            value = ("read_only" if wanted[name] else "free") if name == "read_only" else int(wanted[name])
             db.execute(
                 f"UPDATE class_sessions SET {column} = ? WHERE id = ? AND classroom_id = ?",
-                (int(wanted[name]), session_id, classroom_id),
+                (value, session_id, classroom_id),
             )
             events.record_event(
                 db, classroom_id, kind, "professor", granted.actor.github_id, None,

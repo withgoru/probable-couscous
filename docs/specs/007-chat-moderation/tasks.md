@@ -31,7 +31,7 @@ updated: 2026-12-21
 
 ### 기반 · 마이그레이션 · 필수 회귀 (묶음 1)
 
-- [ ] **T001. 마이그레이션 `0010_chat_moderation.sql`·`0011_assistants.sql`과 C6·C7 스키마 검사**
+- [x] **T001. 마이그레이션 `0010_chat_moderation.sql`·`0011_assistants.sql`과 C6·C7 스키마 검사**
   - 대응 AC: 없음 (기반·검증, plan 위험 1)
   - 의존: 없음
   - 먼저 쓸 테스트: (`constitution` 표시)
@@ -45,14 +45,14 @@ updated: 2026-12-21
   - 완료 기준: `0010_chat_moderation.sql`·`0011_assistants.sql`이 CI(Python 3.12 SQLite)와 로컬에서 모두 통과한다.
   - 관련 원칙: C5, C6, C7, C9, C13, C18
 
-- [ ] **T002. 기존 서버 코드·테스트·시드의 새 열 이동 (`read_only` API 호환 유지)**
+- [x] **T002. 기존 서버 코드·테스트·시드의 새 열 이동 (`read_only` API 호환 유지)**
   - 대응 AC: 없음 (기반·검증, plan 묶음 1)
   - 의존: T001
   - 먼저 쓸 테스트: 기존 001~006·009·010 서버 테스트가 `classrooms.chat_start_mode`, `class_sessions.chat_mode`, `attendance_decisions(actor_kind, actor_ref)`, `chat_moderation(actor_kind, actor_ref)` 위에서 동작하고 HTTP/WS 응답·요청 형식은 기존 `read_only`를 유지하는지 확인한다.
   - 완료 기준: `classrooms.py`, `session_lifecycle.py`, `class_state.py`, `chat.py`, `session_clone.py`, `attendance.py`, `attendance_state.py`의 읽기·쓰기 SQL(행위자 열 변경 포함)과 기존 서버 테스트 도우미·시드(`conftest.py`, `test_chat_*`, `test_classroom_clone.py`, `test_schema.py` 등)·E2E 시드를 새 열로 교체하고, 클라이언트 변경 없이 전체 서버 테스트·`constitution-tests`·E2E가 통과한다.
   - 관련 원칙: C6, C13, C18
 
-- [ ] **T003. 필수 회귀 테스트 확장(C2 공개 경로, C7 이메일 스캔)**
+- [x] **T003. 필수 회귀 테스트 확장(C2 공개 경로, C7 이메일 스캔)**
   - 대응 AC: 없음 (기반·검증, plan 필수 회귀)
   - 의존: T001
   - 먼저 쓸 테스트: (`constitution` 표시)

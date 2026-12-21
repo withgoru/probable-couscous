@@ -18,7 +18,7 @@ from app.db import MIGRATIONS_DIR, connect, migrate
 NOW = "2026-03-01T09:00:00+00:00"
 LATER = "2026-03-01T09:00:05+00:00"
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
-CHAT_TABLES = ("chat_messages", "chat_moderation", "identity_lookups")
+CHAT_TABLES = ("chat_messages", "chat_moderation", "chat_listing", "identity_lookups")
 REASONS = ("threat", "harassment", "self_harm", "illegal", "cheating")
 
 
@@ -70,8 +70,8 @@ def professor_message(db, classroom_id, session_id, key="p1", body="좋은 질�
 
 def moderate(db, classroom_id, session_id, message_id, action="hide"):
     return db.execute(
-        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, github_id, created_at) "
-        "VALUES (?, ?, ?, ?, 7, ?)",
+        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, created_at) "
+        "VALUES (?, ?, ?, ?, 'professor', 7, ?)",
         (classroom_id, session_id, message_id, action, NOW),
     ).lastrowid
 
@@ -90,6 +90,11 @@ def seeded(db):
     s = make_session(db, c)
     m = make_member(db, c)
     msg = student_message(db, c, s, m)
+    db.execute(  # 007: 글마다 공개 순서 기록이 있다(수정·삭제 검사가 빈 표를 지나치지 않게)
+        "INSERT INTO chat_listing(classroom_id, session_id, message_id, kind, actor_kind, actor_ref, created_at) "
+        "VALUES (?, ?, ?, 'post', 'student', ?, ?)",
+        (c, s, msg, m, NOW),
+    )
     moderate(db, c, s, msg)
     lookup(db, c, s, msg)
     return c, s, m, msg
@@ -123,8 +128,8 @@ def test_c6_chat_records_cannot_be_overwritten_with_replace(db):
             (c, s, m, NOW, LATER),
         ),
         (
-            ("INSERT OR REPLACE INTO chat_moderation(id, classroom_id, session_id, message_id, action, github_id, "
-            "created_at) VALUES (?, ?, ?, ?, 'restore', 7, ?)"),
+            ("INSERT OR REPLACE INTO chat_moderation(id, classroom_id, session_id, message_id, action, actor_kind, "
+            "actor_ref, created_at) VALUES (?, ?, ?, ?, 'restore', 'professor', 7, ?)"),
             (mod, c, s, msg, NOW),
         ),
         (
@@ -146,12 +151,12 @@ def test_c6_only_the_purge_deletes_or_replaces_chat_records():
     # 채팅·조회 기록은 보관 6개월 정리 때만 지운다(사용자 결정, plan). 트리거로 막으면 정리도 못 하므로 코드로 고정한다
     forbidden = re.compile(
         r"(DELETE\s+FROM|REPLACE\s+INTO|INSERT\s+OR\s+REPLACE\s+INTO|UPDATE)\s+(chat_messages|chat_moderation|"
-        r"identity_lookups)",
+        r"chat_listing|identity_lookups)",
         re.IGNORECASE,
     )
     # 표 이름을 변수로 넘기는 지우기(purge.py처럼 f"DELETE FROM {table}")도 잡는다. 다른 표를 지우는 문장이나
     # 문자열 replace() 같은 것은 잡지 않는다(채팅 모듈과 identity.py가 거짓으로 걸리지 않게, T001 리뷰)
-    names = re.compile(r"(chat_messages|chat_moderation|identity_lookups)")
+    names = re.compile(r"(chat_messages|chat_moderation|chat_listing|identity_lookups)")
     destructive = re.compile(r"DELETE\s+FROM\s+\{|REPLACE\s+INTO|INSERT\s+OR\s+REPLACE", re.IGNORECASE)
     offenders = []
     for path in sorted(APP_DIR.rglob("*.py")):
@@ -184,20 +189,16 @@ def test_c9_identity_lookup_log_stores_no_student_identity(db):
 # --- 채팅 모드 열 ----------------------------------------------------------------------
 
 
-def test_chat_mode_columns_default_off_and_accept_only_0_or_1(db):
+def test_chat_mode_columns_default_free_and_projector_accepts_only_0_or_1(db):
+    # 채팅 모드(자유·승인제·읽기 전용)의 값 검사는 007 스키마 시험(test_chat_moderation_schema)이 한다
     c = make_classroom(db)
     s = make_session(db, c)
-    assert db.execute("SELECT chat_start_read_only FROM classrooms WHERE id = ?", (c,)).fetchone()[0] == 0
-    row = db.execute("SELECT chat_read_only, chat_on_projector FROM class_sessions WHERE id = ?", (s,)).fetchone()
-    assert tuple(row) == (0, 0)
+    assert db.execute("SELECT chat_start_mode FROM classrooms WHERE id = ?", (c,)).fetchone()[0] == "free"
+    row = db.execute("SELECT chat_mode, chat_on_projector FROM class_sessions WHERE id = ?", (s,)).fetchone()
+    assert tuple(row) == ("free", 0)
     for value in (1, 0):
-        db.execute("UPDATE classrooms SET chat_start_read_only = ? WHERE id = ?", (value, c))
-        db.execute("UPDATE class_sessions SET chat_read_only = ?, chat_on_projector = ? WHERE id = ?", (value, value, s))
+        db.execute("UPDATE class_sessions SET chat_on_projector = ? WHERE id = ?", (value, s))
     for bad in (2, -1, None):
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute("UPDATE classrooms SET chat_start_read_only = ? WHERE id = ?", (bad, c))
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute("UPDATE class_sessions SET chat_read_only = ? WHERE id = ?", (bad, s))
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE class_sessions SET chat_on_projector = ? WHERE id = ?", (bad, s))
 
@@ -359,9 +360,9 @@ def test_lookup_reason_is_one_of_the_five(db):
 
 
 def test_records_can_still_be_deleted_for_the_retention_purge(db):
-    # 사용자 결정: 보관 6개월 정리 때 지운다. 순서는 작성자 확인 → 숨김 기록 → 글
+    # 사용자 결정: 보관 6개월 정리 때 지운다. 순서는 작성자 확인 → 공개 순서 → 숨김 기록 → 글
     c, *_ = seeded(db)
-    for table in ("identity_lookups", "chat_moderation", "chat_messages"):
+    for table in ("identity_lookups", "chat_listing", "chat_moderation", "chat_messages"):
         db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (c,))
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
 
@@ -377,9 +378,9 @@ def test_upgrading_from_0004_keeps_existing_classrooms_and_sessions_in_free_mode
     c = make_classroom(conn)
     s = make_session(conn, c)
     assert migrate(conn, MIGRATIONS_DIR, clock)[:2] == ["0005_chat", "0006_chat_recent"]  # 뒤 스펙의 파일이 이어 붙는다
-    assert conn.execute("SELECT chat_start_read_only FROM classrooms WHERE id = ?", (c,)).fetchone()[0] == 0
-    row = conn.execute("SELECT chat_read_only, chat_on_projector FROM class_sessions WHERE id = ?", (s,)).fetchone()
-    assert tuple(row) == (0, 0)
+    assert conn.execute("SELECT chat_start_mode FROM classrooms WHERE id = ?", (c,)).fetchone()[0] == "free"
+    row = conn.execute("SELECT chat_mode, chat_on_projector FROM class_sessions WHERE id = ?", (s,)).fetchone()
+    assert tuple(row) == ("free", 0)
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert migrate(conn, MIGRATIONS_DIR, clock) == []  # 두 번째는 아무것도 하지 않는다
     conn.close()

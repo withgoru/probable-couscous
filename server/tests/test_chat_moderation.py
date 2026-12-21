@@ -27,9 +27,9 @@ def moderate(client, cid, sid, mid, action="hide", headers=ORIGIN):
 
 def records(world, mid):
     rows = world.db().execute(
-        "SELECT action, github_id FROM chat_moderation WHERE message_id = ? ORDER BY id", (mid,)
+        "SELECT action, actor_ref FROM chat_moderation WHERE message_id = ? ORDER BY id", (mid,)
     ).fetchall()
-    return [(r["action"], r["github_id"]) for r in rows]
+    return [(r["action"], r["actor_ref"]) for r in rows]
 
 
 def types(rec):

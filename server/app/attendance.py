@@ -395,8 +395,8 @@ def _decide(request: Request, db: sqlite3.Connection, granted: Granted, request_
         if db.execute("SELECT 1 FROM attendance_decisions WHERE request_id = ?", (request_id,)).fetchone():
             raise HTTPException(status_code=409, detail=ALREADY_DECIDED)
         db.execute(
-            "INSERT INTO attendance_decisions(request_id, classroom_id, decision, github_id, decided_at) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO attendance_decisions(request_id, classroom_id, decision, actor_kind, actor_ref, decided_at) "
+            "VALUES (?, ?, ?, 'professor', ?, ?)",
             (request_id, classroom_id, decision, granted.actor.github_id, now),
         )
         # 이미 출석(코드나 수기)이면 승인 기록을 더하지 않는다. 코드 출석이 "출석 (수기)"로 내려가지 않게 한다

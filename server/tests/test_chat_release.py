@@ -28,8 +28,8 @@ def hide(world, cid, sid, message_id, action="hide"):
     # 숨김 경로는 T008. 여기서는 관리 기록을 직접 넣는다(숨김 상태 = 마지막 기록)
     db = world.db()
     db.execute(
-        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, github_id, created_at) "
-        "VALUES (?, ?, ?, ?, 101, ?)",
+        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, created_at) "
+        "VALUES (?, ?, ?, ?, 'professor', 101, ?)",
         (cid, sid, message_id, action, world.clock.now().isoformat()),
     )
     db.commit()
@@ -145,8 +145,8 @@ def test_release_reads_the_hidden_state_under_the_write_lock(world, caplog):
     holder = world.db()
     holder.execute("BEGIN IMMEDIATE")
     holder.execute(
-        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, github_id, created_at) "
-        "VALUES (?, ?, ?, 'hide', 101, ?)",
+        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, created_at) "
+        "VALUES (?, ?, ?, 'hide', 'professor', 101, ?)",
         (cid, sid, mid, world.clock.now().isoformat()),
     )
     result: list = []

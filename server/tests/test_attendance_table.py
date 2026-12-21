@@ -127,8 +127,8 @@ def test_table_reads_one_moment(world, monkeypatch):
         got = original(*args)
         with db_connect(world.settings.database_path) as other:
             other.execute(
-                "INSERT INTO attendance_decisions(request_id, classroom_id, decision, github_id, decided_at) "
-                "VALUES (?, ?, 'rejected', 101, '2026-03-01T09:00:00+00:00')", (rid, cid),
+                "INSERT INTO attendance_decisions(request_id, classroom_id, decision, actor_kind, actor_ref, decided_at) "
+                "VALUES (?, ?, 'rejected', 'professor', 101, '2026-03-01T09:00:00+00:00')", (rid, cid),
             )
         return got
 

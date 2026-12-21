@@ -46,7 +46,7 @@ def decide(client, cid, rid, what):
 def requests(world, sid):
     with world.db() as db:
         return [dict(r) for r in db.execute(
-            "SELECT q.id, q.roster_entry_id, q.membership_id, q.reason, d.decision, d.github_id "
+            "SELECT q.id, q.roster_entry_id, q.membership_id, q.reason, d.decision, d.actor_ref "
             "FROM attendance_requests q LEFT JOIN attendance_decisions d ON d.request_id = q.id "
             "WHERE q.session_id = ? ORDER BY q.id", (sid,)
         )]
@@ -172,7 +172,7 @@ def test_approval_makes_the_student_manually_present(world):
     assert res.status_code == 200, res.text
     assert res.json() == {"id": rid, "decision": "approved", "status": "manual"}
     assert requests(world, sid)[0]["decision"] == "approved"
-    assert requests(world, sid)[0]["github_id"] == 101
+    assert requests(world, sid)[0]["actor_ref"] == 101
     assert [m["kind"] for m in marks(world, sid)] == ["request_approved"]
     with world.db() as db:
         row = db.execute("SELECT actor_kind, actor_ref, request_id FROM attendance_marks WHERE session_id = ?", (sid,))

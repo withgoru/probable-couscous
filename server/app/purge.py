@@ -34,8 +34,8 @@ log = logging.getLogger(__name__)
 RETENTION_MONTHS = 6
 # 외래 키 순서: 기록과 처리가 요청을 가리키므로 요청보다 먼저 지운다. 창은 아무도 가리키지 않는다
 ATTENDANCE_TABLES = ("attendance_marks", "attendance_decisions", "attendance_requests", "attendance_windows")
-# 004 채팅. 작성자 확인과 숨김 기록이 글을 가리키므로 그 둘부터 지운다(plan "데이터 모델")
-CHAT_TABLES = ("identity_lookups", "chat_moderation", "chat_messages")
+# 004 채팅. 작성자 확인, 공개 순서(007), 숨김 기록이 글을 가리키므로 그 셋부터 지운다(plan "데이터 모델")
+CHAT_TABLES = ("identity_lookups", "chat_listing", "chat_moderation", "chat_messages")
 # 005 퀴즈. 응답이 선택지와 퀴즈를, 선택지가 퀴즈를 가리키므로 응답부터 지운다
 QUIZ_TABLES = ("quiz_answers", "quiz_choices", "quizzes")
 # 006 공개. 결과가 시도를, 시도가 연결을, PDF 표는 회차만 가리키므로 결과부터 지운다. 저장소에 올린 자료는 건드리지 않는다
