@@ -14,6 +14,8 @@
  */
 export type ChatMessage = {
 	id: number;
+	/** 공개 순서 번호(`chat_listing.id`, 007 T005). 없으면(옛 테스트) `id`로 대신한다. */
+	seq?: number;
 	author?: 'student' | 'professor';
 	nickname?: string;
 	body?: string;
@@ -21,6 +23,7 @@ export type ChatMessage = {
 	mine?: boolean;
 	pending_until?: string;
 	hidden?: boolean;
+	review?: 'pending' | 'approved';
 };
 export type LiveChat = {
 	read_only: boolean;
@@ -55,13 +58,23 @@ export function chatLength(text: string): number {
 	return [...text.normalize('NFC').trim()].length;
 }
 
-/** 번호 순서 자리에 넣는다. 이미 있으면 그 자리에서 바꿔 넣는다. */
+/** 목록 정렬·경계에 쓰는 공개 순서 번호. 서버 `seq`가 없으면 `id`로 대신한다. */
+export function orderOf(m: ChatMessage): number {
+	return m.seq ?? m.id;
+}
+
+function compareOrder(a: ChatMessage, b: ChatMessage): number {
+	return orderOf(a) - orderOf(b) || a.id - b.id;
+}
+
+/** 공개 순서(`seq`) 자리에 넣는다. 이미 있는 글이고 순서가 같으면 제자리 교체, 바뀌면(승인 등) 새 자리로 옮긴다. */
 function place(list: ChatMessage[], item: ChatMessage): ChatMessage[] {
 	const at = list.findIndex((m) => m.id === item.id);
-	if (at >= 0) return list.map((m, i) => (i === at ? item : m));
-	const after = list.findIndex((m) => m.id > item.id);
-	if (after < 0) return [...list, item];
-	return [...list.slice(0, after), item, ...list.slice(after)];
+	if (at >= 0 && compareOrder(list[at], item) === 0) return list.map((m, i) => (i === at ? item : m));
+	const base = at >= 0 ? list.filter((_, i) => i !== at) : list;
+	const after = base.findIndex((m) => compareOrder(m, item) > 0);
+	if (after < 0) return [...base, item];
+	return [...base.slice(0, after), item, ...base.slice(after)];
 }
 
 /**
@@ -75,6 +88,7 @@ function place(list: ChatMessage[], item: ChatMessage): ChatMessage[] {
 export function putMessage(list: ChatMessage[], incoming: ChatMessage, role: ChatRole): ChatMessage[] {
 	const before = list.find((m) => m.id === incoming.id);
 	const item: ChatMessage = { ...incoming };
+	if (item.seq === undefined && before?.seq !== undefined) item.seq = before.seq;
 	if (before?.mine) item.mine = true;
 	if (role === 'professor' && incoming.author === 'student') {
 		item.hidden = incoming.hidden ?? false;
@@ -92,33 +106,36 @@ export function hideMessage(list: ChatMessage[], id: number, role: ChatRole): Ch
 	const before = list.find((m) => m.id === id);
 	if (!before) return list;
 	if (role === 'professor') return list.map((m) => (m.id === id ? { ...m, hidden: true } : m));
-	if (role === 'student' && before.mine) return list.map((m) => (m.id === id ? { id, hidden: true, mine: true } : m));
+	if (role === 'student' && before.mine) {
+		const placeholder: ChatMessage = before.seq !== undefined ? { id, seq: before.seq, hidden: true, mine: true } : { id, hidden: true, mine: true };
+		return list.map((m) => (m.id === id ? placeholder : m));
+	}
 	return list.filter((m) => m.id !== id);
 }
 
 /**
- * 알림의 글을 목록에 넣는다(004 T031). 새 글은 30개를 넘어도 쌓인다(AC35).
- * 더 오래된 글이 남아 있을 때(`has_more`) 목록의 가장 작은 번호보다 작은 모르는 글(복원)은 넣지 않는다. 맨 위에 끼우면
- * 그 사이의 글이 빠진 채 이어져 보이기 때문이다. 그 글은 '이전 글 더 보기'로 받을 때 그때의 상태로 온다(plan "화면의 목록 상태").
+ * 알림의 글을 목록에 넣는다(004 T031, 007 T005). 새 글은 30개를 넘어도 쌓인다(AC35).
+ * 더 오래된 글이 남아 있을 때(`has_more`) 경계(`seq`)보다 작은 모르는 글(복원)은 넣지 않는다. 맨 위에 끼우면
+ * 그 사이의 글이 빠진 채 이어져 보이기 때문이다. 그 글은 '이전 글 더 보기'로 받을 때 그때의 상태로 온다.
  */
 export function putInWindow(chat: LiveChat, incoming: ChatMessage, role: ChatRole): LiveChat {
 	const floor = chat.has_more ? chat.floor : undefined;
-	if (floor !== undefined && incoming.id < floor && !chat.messages.some((m) => m.id === incoming.id)) return chat;
+	if (floor !== undefined && orderOf(incoming) < floor && !chat.messages.some((m) => m.id === incoming.id)) return chat;
 	return { ...chat, messages: putMessage(chat.messages, incoming, role) };
 }
 
-/** 서버에서 통째로 받은 목록에 경계 번호를 정한다(처음 열기, 새로 고침, 다시 연결). 가장 오래된 받은 글의 번호다. */
+/** 서버에서 통째로 받은 목록에 경계(`seq`)를 정한다(처음 열기, 새로 고침, 다시 연결). 가장 작은 `seq`다. */
 export function windowed(chat: LiveChat): LiveChat {
 	const { floor: _old, ...rest } = chat;
-	return chat.has_more && chat.messages.length > 0 ? { ...rest, floor: chat.messages[0].id } : rest;
+	return chat.has_more && chat.messages.length > 0 ? { ...rest, floor: Math.min(...chat.messages.map(orderOf)) } : rest;
 }
 
-/** 이전 글 한 쪽을 위에 붙인다(AC34). 이미 있는 번호는 지금 목록 쪽을 지킨다(다시 눌러도 두 번 붙지 않음). */
+/** 이전 글 한 쪽을 위에 붙인다(AC34). 이미 있는 글 번호는 지금 목록 쪽(더 새 `seq`/상태)을 지킨다. */
 export function mergeOlder(chat: LiveChat, page: OlderChat): LiveChat {
 	const known = new Set(chat.messages.map((m) => m.id));
 	const added = page.messages.filter((m) => !known.has(m.id));
-	const messages = [...added, ...chat.messages].sort((a, b) => a.id - b.id);
-	const floor = page.messages.length > 0 ? Math.min(...page.messages.map((m) => m.id)) : chat.floor;
+	const messages = [...added, ...chat.messages].sort(compareOrder);
+	const floor = page.messages.length > 0 ? Math.min(...page.messages.map(orderOf)) : chat.floor;
 	const { floor: _old, ...rest } = chat;
 	return page.has_more && floor !== undefined ? { ...rest, messages, has_more: true, floor } : { ...rest, messages, has_more: false };
 }

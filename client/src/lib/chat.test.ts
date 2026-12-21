@@ -245,3 +245,64 @@ describe('최근 30개 목록 (004 T031, AC34·AC35·AC21)', () => {
 		});
 	});
 });
+
+describe('seq 순서 병합·경계 (007 T005)', () => {
+	const ms = (id: number, seq: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+		id,
+		seq,
+		author: 'student',
+		nickname: `학생${id}`,
+		body: `글${id}`,
+		at: '2026-03-01T09:00:00+00:00',
+		...extra
+	});
+
+	it('승인된 글이 더 큰 seq로 오면 기존 자리를 빼고 맨 아래로 옮긴다', () => {
+		const list = [ms(1, 1), ms(2, 2, { mine: true }), ms(3, 3)];
+		const next = putMessage(list, ms(2, 10), 'student');
+		expect(next.map((x) => [x.id, x.seq])).toEqual([
+			[1, 1],
+			[3, 3],
+			[2, 10]
+		]);
+		expect(next[2].mine).toBe(true);
+	});
+
+	it('hideMessage는 학생 숨김 항목에서도 seq를 유지한다', () => {
+		const list = [ms(1, 10, { mine: true }), ms(2, 20)];
+		const next = hideMessage(list, 1, 'student');
+		expect(next[0]).toEqual({ id: 1, seq: 10, hidden: true, mine: true });
+	});
+
+	it('windowed와 putInWindow는 id가 아니라 seq로 경계를 정한다', () => {
+		const c = windowed({
+			read_only: false,
+			on_projector: false,
+			messages: [ms(10, 41), ms(2, 50)], // id는 2가 작지만 seq는 41이 경계다
+			has_more: true
+		});
+		expect(c.floor).toBe(41);
+		expect(putInWindow(c, ms(99, 40), 'student')).toBe(c); // seq < 41 무시
+		const moved = putInWindow(c, ms(2, 60), 'student'); // 이미 가진 글이 더 큰 seq로 승인
+		expect(moved.messages.map((x) => [x.id, x.seq])).toEqual([
+			[10, 41],
+			[2, 60]
+		]);
+	});
+
+	it('mergeOlder는 이전 쪽에 옛 seq가 와도 이미 승인된 새 seq 글을 아래에 유지한다', () => {
+		const base = windowed({
+			read_only: false,
+			on_projector: false,
+			messages: [ms(3, 30), ms(2, 50)], // id=2는 seq=50으로 승인돼 맨 아래에 있음
+			has_more: true
+		});
+		const merged = mergeOlder(base, { messages: [ms(1, 10), ms(2, 20)], has_more: false });
+		expect(merged.messages.map((x) => [x.id, x.seq])).toEqual([
+			[1, 10],
+			[3, 30],
+			[2, 50]
+		]);
+		expect(merged.has_more).toBe(false);
+	});
+});

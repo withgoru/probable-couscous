@@ -66,15 +66,17 @@ def test_student_sees_public_messages_and_their_own_pending_one(world):
     assert chat["messages"] == [
         {  # 공개된 내 글: mine, 공개 시각은 없다
             "id": a_public["id"],
+            "seq": a_public["seq"],
             "author": "student",
             "nickname": a_public["nickname"],
             "body": "A 공개",
             "at": a_public["at"],
             "mine": True,
         },
-        {"id": p_msg["id"], "author": "professor", "body": "교수 글", "at": p_msg["at"]},
+        {"id": p_msg["id"], "seq": p_msg["seq"], "author": "professor", "body": "교수 글", "at": p_msg["at"]},
         {  # 아직 공개 전인 내 글: 공개 시각이 있다("곧 모두에게 보입니다")
             "id": a_pending["id"],
+            "seq": a_pending["seq"],
             "author": "student",
             "nickname": a_pending["nickname"],
             "body": "A 대기",
@@ -93,13 +95,14 @@ def test_other_students_do_not_see_pending_or_hidden_messages(world):
     assert chat["messages"] == [
         {
             "id": a_public["id"],
+            "seq": a_public["seq"],
             "author": "student",
             "nickname": a_public["nickname"],
             "body": "A 공개",
             "at": a_public["at"],
         },
-        {"id": b_hidden["id"], "hidden": True, "mine": True},
-        {"id": p_msg["id"], "author": "professor", "body": "교수 글", "at": p_msg["at"]},
+        {"id": b_hidden["id"], "seq": b_hidden["seq"], "hidden": True, "mine": True},
+        {"id": p_msg["id"], "seq": p_msg["seq"], "author": "professor", "body": "교수 글", "at": p_msg["at"]},
     ]
 
 
@@ -148,6 +151,7 @@ def test_professor_sees_everything_with_pending_and_hidden_marks(world):
     assert ids(chat["messages"]) == [a_public["id"], b_hidden["id"], p_msg["id"], a_pending["id"]]
     assert by_id[b_hidden["id"]] == {  # 숨긴 글: 원문과 숨김 표시
         "id": b_hidden["id"],
+        "seq": b_hidden["seq"],
         "author": "student",
         "nickname": b_hidden["nickname"],
         "body": "B 숨김",
@@ -157,7 +161,7 @@ def test_professor_sees_everything_with_pending_and_hidden_marks(world):
     }
     assert by_id[a_pending["id"]]["pending_until"] == a_pending["pending_until"]
     assert by_id[a_pending["id"]]["hidden"] is False
-    assert by_id[p_msg["id"]] == {"id": p_msg["id"], "author": "professor", "body": "교수 글", "at": p_msg["at"]}
+    assert by_id[p_msg["id"]] == {"id": p_msg["id"], "seq": p_msg["seq"], "author": "professor", "body": "교수 글", "at": p_msg["at"]}
     assert "mine" not in by_id[a_public["id"]]
     assert not FORBIDDEN.search(json.dumps(chat, ensure_ascii=False))
 

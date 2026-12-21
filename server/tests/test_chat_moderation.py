@@ -55,7 +55,7 @@ def test_hiding_a_public_message_records_it_and_tells_everyone(world):
     # 다시 받기: 다른 학생·프로젝터에서 빠지고, 본인에게는 내용 없는 항목(AC16, AC17)
     assert msg["id"] not in ids(live_chat(b, cid, sid)["messages"])
     assert msg["id"] not in ids(live_chat(prof, cid, sid, "projector")["messages"])
-    assert {"id": msg["id"], "hidden": True, "mine": True} in live_chat(a, cid, sid)["messages"]
+    assert {"id": msg["id"], "seq": msg["seq"], "hidden": True, "mine": True} in live_chat(a, cid, sid)["messages"]
     by_id = {m["id"]: m for m in live_chat(prof, cid, sid)["messages"]}
     assert by_id[msg["id"]]["hidden"] is True
 
@@ -102,6 +102,7 @@ def test_restoring_a_public_message_puts_it_back_for_everyone(world):
     assert (room, event["type"], "to" in event) == (class_room(cid), "chat.message", False)
     assert event["message"] == {  # 공개 모양(쓴 학생의 화면은 가지고 있던 mine을 지킨다, T007 노트)
         "id": msg["id"],
+        "seq": msg["seq"],
         "author": "student",
         "nickname": msg["nickname"],
         "body": msg["body"],

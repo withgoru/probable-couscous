@@ -18,6 +18,8 @@ from app import events, identity
 from app.authz import Action, Granted
 from app.chat_core import BodyError, clean_body, screen_message
 from app.chat_messages import (
+    ListViewer,
+    chat_state,
     find_press,
     hidden,
     insert_message,
@@ -142,7 +144,9 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
                 raise HTTPException(status_code=403, detail=NOT_ON_ROSTER)
             again = find_press(db, session_id, author_kind, author_ref, client_key)
             if again is not None:
-                return JSONResponse(status_code=201, content={"message": view(again, _own(is_student))})
+                viewer: ListViewer = "student" if is_student else "professor"
+                shaped = chat_state(again, viewer, hidden(db, again["id"]), now, actor.membership_id if is_student else None)
+                return JSONResponse(status_code=201, content={"message": shaped})
             session = db.execute(
                 "SELECT status, chat_mode FROM class_sessions WHERE id = ? AND classroom_id = ?",
                 (session_id, classroom_id),
@@ -267,7 +271,7 @@ def older_messages(session_id: int, granted: ViewGuard, db: Db, request: Request
 
 # --- 관리 페이지의 회차 글 목록(AC24, T010) ------------------------------------------------------
 
-_ADMIN_FIELDS = ("id", "nickname", "at", "body", "hidden")
+_ADMIN_FIELDS = ("id", "seq", "nickname", "at", "body", "hidden")
 
 
 @router.get("/api/classrooms/{classroom_id}/sessions/{session_id}/chat/messages")

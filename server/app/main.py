@@ -17,6 +17,7 @@ from app.attendance_core import WrongCodeLimiter
 from app.auth import AuthProvider, GitHubProvider
 from app.chat import router as chat_router
 from app.chat_core import SendLimiter
+from app.chat_messages import backfill_missing_listing
 from app.chat_release import ChatReleaser
 from app.class_state import router as class_state_router
 from app.classrooms import router as classrooms_router
@@ -117,6 +118,7 @@ def create_app(
         conn = connect(settings.database_path)
         try:
             migrate(conn, MIGRATIONS_DIR, clock)
+            backfill_missing_listing(conn)  # T001~T002 사이 chat_listing 없이 쓰인 옛 글 정리(007 T004)
         finally:
             conn.close()
         if isinstance(mailer, OutboxMailer):

@@ -383,7 +383,9 @@ export function connectClass(classroomId: number, options: Options) {
 		}
 		const item: ChatMessage =
 			role === 'student' && message.mine && hiddenSeen.has(message.id)
-				? { id: message.id, hidden: true, mine: true }
+				? message.seq !== undefined
+					? { id: message.id, seq: message.seq, hidden: true, mine: true }
+					: { id: message.id, hidden: true, mine: true }
 				: message;
 		// 보내는 사이 다시 받아 내 글이 경계 밖이 됐으면 넣지 않는다(더 보기로 내 글 표시와 함께 온다)
 		setState({ ...state, chat: putInWindow(state.chat, item, role) });

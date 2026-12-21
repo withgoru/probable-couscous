@@ -16,12 +16,46 @@ from app.chat_core import is_hidden
 Viewer = Literal["professor", "author", "public"]
 # 회차 글 목록을 받는 사람(T007). replay = 끝난 회차 다시 보기(공개되고 숨기지 않은 글만, AC8)
 ListViewer = Literal["professor", "student", "projector", "replay"]
+ListingKind = Literal["post", "hold", "approve"]
 
 _SELECT = (
-    "SELECT m.id, m.classroom_id, m.session_id, m.author_kind, m.membership_id, m.github_id, m.body, m.client_key, "
-    "m.created_at, m.visible_at, mb.nickname FROM chat_messages m "
-    "LEFT JOIN memberships mb ON mb.id = m.membership_id AND mb.classroom_id = m.classroom_id"
+    "SELECT m.id, m.classroom_id, m.session_id, m.author_kind, m.membership_id, m.github_id, m.assistant_id, "
+    "m.body, m.client_key, m.created_at, m.visible_at, mb.nickname, coalesce(l.id, m.id) AS seq, l.kind AS listing_kind "
+    "FROM chat_messages m "
+    "LEFT JOIN memberships mb ON mb.id = m.membership_id AND mb.classroom_id = m.classroom_id "
+    "LEFT JOIN chat_listing l ON l.id = ("
+    "SELECT l2.id FROM chat_listing l2 "
+    "WHERE l2.message_id = m.id AND l2.classroom_id = m.classroom_id "
+    "ORDER BY l2.id DESC LIMIT 1)"
 )
+
+
+def _seq_of(row: sqlite3.Row | dict) -> int:
+    seq = row["seq"]
+    return row["id"] if seq is None else seq
+
+
+def _listing_kind_of(row: sqlite3.Row | dict) -> str:
+    kind = row["listing_kind"]
+    return "post" if kind is None else kind
+
+
+def insert_listing(
+    db: sqlite3.Connection,
+    classroom_id: int,
+    session_id: int,
+    message_id: int,
+    kind: ListingKind,
+    actor_kind: str,
+    actor_ref: int | None,
+    now: datetime,
+) -> int:
+    """공개 순서 기록(`chat_listing`) 한 행을 쓴다. 행 번호(`seq`)를 돌려준다."""
+    return db.execute(
+        "INSERT INTO chat_listing(classroom_id, session_id, message_id, kind, actor_kind, actor_ref, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (classroom_id, session_id, message_id, kind, actor_kind, actor_ref, now.isoformat()),
+    ).lastrowid
 
 
 def insert_message(
@@ -36,8 +70,8 @@ def insert_message(
     now: datetime,
     visible_at: datetime,
 ) -> int:
-    """글 한 개를 쓴다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다."""
-    return db.execute(
+    """글 한 개와 공개 순서 기록(`post`)을 함께 쓴다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다."""
+    message_id = db.execute(
         "INSERT INTO chat_messages(classroom_id, session_id, author_kind, membership_id, github_id, body, client_key, "
         "created_at, visible_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
@@ -52,6 +86,9 @@ def insert_message(
             visible_at.isoformat(),
         ),
     ).lastrowid
+    actor_ref = membership_id if author_kind == "student" else github_id
+    insert_listing(db, classroom_id, session_id, message_id, "post", author_kind, actor_ref, now)
+    return message_id
 
 
 def load_message(db: sqlite3.Connection, message_id: int) -> sqlite3.Row | None:
@@ -75,12 +112,14 @@ def hidden(db: sqlite3.Connection, message_id: int) -> bool:
     return is_hidden(r["action"] for r in actions)
 
 
-def view(row: sqlite3.Row, viewer: Viewer) -> dict:
-    """보는 사람에게 보낼 글 한 개."""
+def view(row: sqlite3.Row | dict, viewer: Viewer) -> dict:
+    """보는 사람에게 보낼 글 한 개. 모든 응답에 공개 순서(`seq`)를 싣는다."""
+    seq = _seq_of(row)
     if row["author_kind"] == "professor":
-        return {"id": row["id"], "author": "professor", "body": row["body"], "at": row["created_at"]}
-    shaped = {
+        return {"id": row["id"], "seq": seq, "author": "professor", "body": row["body"], "at": row["created_at"]}
+    shaped: dict = {
         "id": row["id"],
+        "seq": seq,
         "author": "student",
         "nickname": row["nickname"],
         "body": row["body"],
@@ -88,38 +127,60 @@ def view(row: sqlite3.Row, viewer: Viewer) -> dict:
     }
     if viewer == "author":
         shaped["mine"] = True
-    if viewer in ("author", "professor"):
+    if viewer in ("author", "professor") and _listing_kind_of(row) != "hold":
         shaped["pending_until"] = row["visible_at"]
     return shaped
 
 
-def _shape(
-    row: sqlite3.Row, viewer: ListViewer, hidden_now: bool, now: datetime, membership_id: int | None
+def chat_state(
+    row: sqlite3.Row | dict, viewer: ListViewer, hidden_now: bool, now: datetime, membership_id: int | None
 ) -> dict | None:
-    """보는 사람에게 보일 글 한 개, 보이지 않으면 None. 모든 목록이 이 규칙 하나를 쓴다.
+    """공개 순서 기록(`chat_listing`)·숨김·시각·보는 사람으로 글 상태를 계산한다(007 plan '상태 계산').
 
-    - professor: 모든 글. 학생 글에 공개 시각과 숨김 여부(숨긴 글도 원문까지, AC15).
-    - student: 공개되고 숨기지 않은 글(내 글은 `mine`), 아직 공개 전인 내 글(공개 시각, AC2),
-      숨겨진 내 글은 내용 없는 항목(AC17). 남의 대기 글·숨긴 글은 없다.
-    - projector: 공개되고 숨기지 않은 글만(AC21).
-    - replay: 끝난 회차 다시 보기. 공개되고 숨기지 않은 글만, 내 글은 `mine`(AC8).
+    - `listing_kind`가 없으면(마이그레이션 뒤 첫 쓰기 전 옛 글, 직접 INSERT 테스트) `post`로, `seq`는 글 번호로 본다.
+    - `post`: `visible_at <= now`이고 숨기지 않았을 때 공개.
+    - `hold`: 비공개. 본인에게 `review: "pending"`, 운영 화면에 `review: "pending"`.
+    - `approve`: 숨기지 않았으면 공개(`visible_at` 무관). 운영 화면에 `review: "approved"`.
+    - 숨김: 어느 상태든 비공개. 본인(학생 화면)은 내용 없는 숨김 항목, 교수는 원문과 `hidden: True`.
     """
-    is_public = datetime.fromisoformat(row["visible_at"]) <= now
+    seq = _seq_of(row)
+    listing_kind = _listing_kind_of(row)
+    if listing_kind == "hold":
+        is_public = False
+    elif listing_kind == "approve":
+        is_public = True
+    else:
+        is_public = datetime.fromisoformat(row["visible_at"]) <= now
     own = membership_id is not None and row["membership_id"] == membership_id
     if viewer == "professor":
         item = view(row, "professor")
         if row["author_kind"] == "student":
             item["hidden"] = hidden_now
+            if listing_kind == "hold":
+                item["review"] = "pending"
+            elif listing_kind == "approve":
+                item["review"] = "approved"
         return item
     if own and viewer in ("student", "replay"):
         if hidden_now:
-            return {"id": row["id"], "hidden": True, "mine": True} if viewer == "student" else None
+            return {"id": row["id"], "seq": seq, "hidden": True, "mine": True} if viewer == "student" else None
         if is_public:
             return {**view(row, "public"), "mine": True}
-        return view(row, "author") if viewer == "student" else None
+        if viewer != "student":
+            return None
+        if listing_kind == "hold":
+            return {**view(row, "public"), "mine": True, "review": "pending"}
+        return view(row, "author")
     if is_public and not hidden_now:
         return view(row, "public")
     return None
+
+
+def _row_with_listing(row: sqlite3.Row, seq: int, kind: str) -> dict:
+    item = dict(row)
+    item["seq"] = seq
+    item["listing_kind"] = kind
+    return item
 
 
 def session_messages(
@@ -130,12 +191,16 @@ def session_messages(
     now: datetime,
     membership_id: int | None = None,
 ) -> list[dict]:
-    """회차의 모든 글 목록(쓴 순서). 교수 화면, 관리 페이지, 끝난 회차 다시 보기가 쓴다(AC8, AC12).
+    """회차의 모든 글 목록(`seq` 순). 교수 화면, 관리 페이지, 끝난 회차 다시 보기가 쓴다(AC8, AC12).
 
-    숨김 상태는 한 번에 읽는다(글마다 읽지 않는다, plan 위험 2). 보이는 규칙은 `_shape`.
+    숨김·공개 순서 기록은 한 번에 읽는다(글마다 읽지 않는다, plan 위험 2). 보이는 규칙은 `chat_state`.
     """
     rows = db.execute(
-        _SELECT + " WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY m.id", (classroom_id, session_id)
+        "SELECT m.id, m.classroom_id, m.session_id, m.author_kind, m.membership_id, m.github_id, m.assistant_id, "
+        "m.body, m.client_key, m.created_at, m.visible_at, mb.nickname FROM chat_messages m "
+        "LEFT JOIN memberships mb ON mb.id = m.membership_id AND mb.classroom_id = m.classroom_id "
+        "WHERE m.classroom_id = ? AND m.session_id = ? ORDER BY m.id",
+        (classroom_id, session_id),
     ).fetchall()
     # 회차의 글을 거쳐 읽는다(회차 색인 → 글 번호 색인). 관리 기록 표만 거르면 모든 강좌의 기록을 훑는다(리뷰)
     actions: dict[int, list[str]] = {}
@@ -146,10 +211,21 @@ def session_messages(
         (classroom_id, session_id),
     ):
         actions.setdefault(r["message_id"], []).append(r["action"])
+    latest_listing: dict[int, tuple[int, str]] = {}
+    for r in db.execute(
+        "SELECT cl.message_id, cl.id AS seq, cl.kind FROM chat_listing cl "
+        "WHERE cl.classroom_id = ? AND cl.session_id = ? ORDER BY cl.id",
+        (classroom_id, session_id),
+    ):
+        latest_listing[r["message_id"]] = (r["seq"], r["kind"])
+    ordered = sorted(
+        ((latest_listing.get(row["id"], (row["id"], "post")), row) for row in rows),
+        key=lambda pair: (pair[0][0], pair[1]["id"]),
+    )
     shaped: list[dict] = []
-    for row in rows:
+    for (seq, kind), row in ordered:
         hidden_now = is_hidden(actions.get(row["id"], ()))  # 마지막 기록이 상태다(C6). 모르는 기록은 오류
-        item = _shape(row, viewer, hidden_now, now, membership_id)
+        item = chat_state(_row_with_listing(row, seq, kind), viewer, hidden_now, now, membership_id)
         if item is not None:
             shaped.append(item)
     return shaped
@@ -166,16 +242,39 @@ _LATEST_ACTION = (
 
 
 def recent_query(before: bool = False) -> str:
-    """회차의 글을 번호 역순으로, 마지막 관리 기록과 함께 읽는 질의(`chat_messages_session_order` 색인).
+    """회차의 글을 공개 순서(`chat_listing.id` = `seq`) 역순으로, 마지막 행만 마지막 관리 기록과 함께 읽는 질의.
 
-    `before`면 세 번째 인자보다 번호가 작은 글만 읽는다(이전 글 더 보기, T030).
+    `chat_listing_by_session (session_id, id)`로 역순 스캔하고, `chat_listing_latest (message_id, id)`로
+    더 큰 `seq` 행이 없는(마지막 상태) 행만 남긴다. `before`면 세 번째 인자보다 `seq`가 작은 행만 읽는다.
+    서버 기동 시 `backfill_missing_listing()`이 모든 옛 글을 채우므로 운영에서는 `chat_listing`에
+    항상 행이 있으며, `chat_listing` 행이 없는 비정상/직접 삽입 행은 의도적으로 이 경로에서 제외된다.
     """
     return (
-        _SELECT.replace(" FROM chat_messages m", ", " + _LATEST_ACTION + " FROM chat_messages m", 1)
-        + " WHERE m.classroom_id = ? AND m.session_id = ?"
-        + (" AND m.id < ?" if before else "")
-        + " ORDER BY m.id DESC"
+        "SELECT l.id AS seq, l.kind AS listing_kind, "
+        "m.id, m.classroom_id, m.session_id, m.author_kind, m.membership_id, m.github_id, m.assistant_id, "
+        "m.body, m.client_key, m.created_at, m.visible_at, mb.nickname, "
+        + _LATEST_ACTION
+        + " FROM chat_listing l "
+        "JOIN chat_messages m ON m.id = l.message_id AND m.classroom_id = l.classroom_id "
+        "LEFT JOIN memberships mb ON mb.id = m.membership_id AND mb.classroom_id = m.classroom_id "
+        "WHERE l.classroom_id = ? AND l.session_id = ?"
+        + (" AND l.id < ?" if before else "")
+        + " AND NOT EXISTS ("
+        "SELECT 1 FROM chat_listing l2 WHERE l2.message_id = l.message_id AND l2.id > l.id"
+        ") ORDER BY l.id DESC"
     )
+
+
+def backfill_missing_listing(db: sqlite3.Connection) -> int:
+    """`chat_listing` 행이 없는 옛 글에 `post` 행을 글 번호 순서로 채운다(T001~T002 사이 틈 정리)."""
+    return db.execute(
+        "INSERT INTO chat_listing(classroom_id, session_id, message_id, kind, actor_kind, actor_ref, created_at) "
+        "SELECT m.classroom_id, m.session_id, m.id, 'post', m.author_kind, "
+        "coalesce(m.membership_id, m.github_id, m.assistant_id), m.created_at "
+        "FROM chat_messages m "
+        "WHERE NOT EXISTS (SELECT 1 FROM chat_listing l WHERE l.message_id = m.id) "
+        "ORDER BY m.id"
+    ).rowcount
 
 
 def recent_messages(
@@ -187,19 +286,17 @@ def recent_messages(
     membership_id: int | None = None,
     before: int | None = None,
 ) -> tuple[list[dict], bool]:
-    """보는 사람에게 보이는 글 가운데 번호가 큰 `RECENT_LIMIT`개(번호 순)와, 그보다 오래된 보이는 글이 있는지.
+    """보는 사람에게 보이는 글 가운데 `seq`가 큰 `RECENT_LIMIT`개(`seq` 순)와, 그보다 오래된 보이는 글이 있는지.
 
-    번호 역순으로 읽으며 `_shape`로 거르고, 하나 더 보이는 글을 만나면 멈춘다. 보이지 않는 글(남의 대기·숨긴 글)은
-    세지 않으므로 화면에는 늘 30개가 보인다. 공개 시각은 목록 전체와 같은 규칙(`_shape`)으로 비교한다.
-    `before`가 있으면 그 번호보다 작은 글에서 같은 일을 한다(이전 글 더 보기, AC34). 번호는 바뀌지 않으므로
-    그사이 새 글·숨김이 생겨도 쪽이 밀리지 않는다.
+    `chat_listing` 역순으로 읽으며 `chat_state`로 거르고, 하나 더 보이는 글을 만나면 멈춘다. 보이지 않는 글
+    (남의 대기·숨긴 글)은 세지 않는다. `before`가 있으면 그 `seq`보다 작은 글에서 같은 일을 한다(AC34).
     """
     picked: list[dict] = []
     has_more = False
     params = (classroom_id, session_id) if before is None else (classroom_id, session_id, before)
     for row in db.execute(recent_query(before is not None), params):
         hidden_now = is_hidden(() if row["latest_action"] is None else (row["latest_action"],))
-        item = _shape(row, viewer, hidden_now, now, membership_id)
+        item = chat_state(row, viewer, hidden_now, now, membership_id)
         if item is None:
             continue
         if len(picked) == RECENT_LIMIT:

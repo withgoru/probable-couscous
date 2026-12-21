@@ -28,8 +28,8 @@ def test_lists_student_messages_with_the_hidden_mark(world):
     assert res.status_code == 200, res.text
     assert res.json() == {
         "messages": [
-            {"id": first["id"], "nickname": first["nickname"], "at": first["at"], "body": "첫 질문", "hidden": False},
-            {"id": second["id"], "nickname": second["nickname"], "at": second["at"], "body": "둘째 질문", "hidden": True},
+            {"id": first["id"], "seq": first["seq"], "nickname": first["nickname"], "at": first["at"], "body": "첫 질문", "hidden": False},
+            {"id": second["id"], "seq": second["seq"], "nickname": second["nickname"], "at": second["at"], "body": "둘째 질문", "hidden": True},
         ]
     }
 
@@ -58,7 +58,7 @@ def test_no_personal_details_are_sent(world):
     post(student, cid, sid)
     res = admin_list(prof, cid, sid)
     [item] = res.json()["messages"]
-    assert set(item) == {"id", "nickname", "at", "body", "hidden"}
+    assert set(item) == {"id", "seq", "nickname", "at", "body", "hidden"}
     for secret in ("secret@x.kr", "20261234", "홍길동"):
         assert secret not in res.text
 
