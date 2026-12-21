@@ -103,6 +103,7 @@ def test_student_message_is_saved_with_a_five_second_bumper(world):
     assert res.json() == {
         "message": {
             "id": row["id"],
+            "seq": res.json()["message"]["seq"],
             "author": "student",
             "nickname": nickname_of(world, row["membership_id"]),
             "body": "질문 있어요",
@@ -125,6 +126,7 @@ def test_student_message_is_announced_only_to_the_professor_at_first(world):
     assert event["session_id"] == sid
     assert event["message"] == {
         "id": message["id"],
+        "seq": message["seq"],
         "author": "student",
         "nickname": message["nickname"],
         "body": "질문 있어요",
@@ -269,7 +271,15 @@ def test_professor_message_is_public_at_once_and_has_no_rate_limit(world):
     [row] = rows(world, sid)
     assert (row["author_kind"], row["github_id"], row["membership_id"]) == ("professor", 101, None)
     assert row["visible_at"] == row["created_at"] == now.isoformat()
-    assert res.json() == {"message": {"id": row["id"], "author": "professor", "body": "좋은 질문입니다", "at": now.isoformat()}}
+    assert res.json() == {
+        "message": {
+            "id": row["id"],
+            "seq": res.json()["message"]["seq"],
+            "author": "professor",
+            "body": "좋은 질문입니다",
+            "at": now.isoformat(),
+        }
+    }
     [(room, event, saved)] = rec.published
     assert (room, event["type"], "to" in event, saved) == (class_room(cid), "chat.message", False, True)
     assert event["message"] == res.json()["message"]

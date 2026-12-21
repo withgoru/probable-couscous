@@ -59,6 +59,7 @@ def test_student_message_goes_to_everyone_five_seconds_later_once(world):
         "session_id": sid,
         "message": {  # 모두에게 가는 모양: mine·공개 시각·멤버십 번호가 없다
             "id": message["id"],
+            "seq": message["seq"],
             "author": "student",
             "nickname": message["nickname"],
             "body": message["body"],

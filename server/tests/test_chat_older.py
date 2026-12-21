@@ -98,7 +98,7 @@ def test_older_pages_follow_the_students_view(world):
     assert live_chat(a, cid, sid)["has_more"] is True
     page = older_ok(a, cid, sid, newest[0])
     assert ids(page["messages"]) == a_msgs + [b_msgs[1], b_msgs[2], a_pending]
-    assert page["messages"][0] == {"id": a_msgs[0], "hidden": True, "mine": True}
+    assert page["messages"][0] == {"id": a_msgs[0], "seq": a_msgs[0], "hidden": True, "mine": True}
     assert page["messages"][-1]["pending_until"] and page["messages"][-1]["mine"] is True
     assert b_pending not in ids(page["messages"])
     assert page["has_more"] is False
@@ -133,7 +133,7 @@ def test_projector_view_is_public_messages_only(world):
     page = older_ok(prof, cid, sid, newest[0], view="projector")
     assert ids(page["messages"]) == [a_msgs[1]]  # 숨긴 글은 없다
     assert page["has_more"] is False
-    assert set(page["messages"][0]) == {"id", "author", "nickname", "body", "at"}  # 공개 보기(mine·대기·숨김 표시 없음)
+    assert set(page["messages"][0]) == {"id", "seq", "author", "nickname", "body", "at"}  # 공개 보기(mine·대기·숨김 표시 없음)
 
 
 def test_new_messages_and_hiding_meanwhile_do_not_shift_the_pages(world):
@@ -243,7 +243,8 @@ def test_the_before_query_uses_the_session_order_index(world):
     plan = " | ".join(
         r["detail"] for r in world.db().execute("EXPLAIN QUERY PLAN " + recent_query(before=True), (1, 1, 10))
     )
-    assert "chat_messages_session_order" in plan, plan
+    assert "chat_listing_by_session" in plan, plan
+    assert "chat_listing_latest" in plan, plan
     assert "TEMP B-TREE" not in plan, plan
 
 
@@ -317,7 +318,7 @@ def test_changes_between_pages_still_gather_the_full_list(world):
     # 마지막 쪽(경계 아래)은 요청 시점의 상태다. 이미 받은 위쪽은 화면이 실시간 알림으로 맞춘다(T031)
     boundary = first["messages"][0]["id"]
     assert [m for m in gathered if m["id"] < boundary] == [m for m in full if m["id"] < boundary]
-    assert {"id": a_msgs[0], "hidden": True, "mine": True} in last["messages"]
+    assert {"id": a_msgs[0], "seq": a_msgs[0], "hidden": True, "mine": True} in last["messages"]
     assert b_msgs[0] not in ids(last["messages"])
 
 

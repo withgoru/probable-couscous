@@ -167,7 +167,7 @@ async def measure(base: str, setup: dict, prof: httpx2.Client, students: list[ht
         seen = {m["id"] for m in chat["messages"]}
         ids: set[int] = set()
         pages = 0
-        floor = min(seen, default=None)
+        floor = min((m.get("seq", m["id"]) for m in chat["messages"]), default=None)
         more = chat.get("has_more", False) or stuck_older
         while more and floor is not None:
             if pages > MAX_OLDER_PAGES:
@@ -181,8 +181,9 @@ async def measure(base: str, setup: dict, prof: httpx2.Client, students: list[ht
                 raise RuntimeError(f"이전 글을 받지 못했습니다: {r.status_code}")
             page = r.json()
             got = [m["id"] for m in page["messages"]]
-            if any(i >= floor for i in got):
-                older_page_problems.append(f"경계 {floor} 이상의 번호가 쪽에 있음")
+            seqs = [m.get("seq", m["id"]) for m in page["messages"]]
+            if any(q >= floor for q in seqs):
+                older_page_problems.append(f"경계 {floor} 이상의 seq가 쪽에 있음")
             if seen & set(got):
                 older_page_problems.append(f"경계 {floor} 쪽이 앞 쪽과 겹침")
             if page["has_more"] and len(got) != RECENT:
@@ -190,7 +191,7 @@ async def measure(base: str, setup: dict, prof: httpx2.Client, students: list[ht
             seen |= set(got)
             ids |= set(got)
             more = page["has_more"] or stuck_older
-            next_floor = floor if stuck_older else min(got, default=None)  # stuck: 스크립트 점검용(경계가 그대로)
+            next_floor = floor if stuck_older else min(seqs, default=None)  # stuck: 스크립트 점검용(경계가 그대로)
             if more and (next_floor is None or next_floor >= floor):
                 older_page_problems.append(f"경계 {floor}에서 더 있다는데 경계가 내려가지 않음")
                 break

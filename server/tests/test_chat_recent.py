@@ -92,7 +92,7 @@ def test_only_messages_the_student_can_see_are_counted(world):
     # A에게 보이는 글: 교수 30 + 숨긴 내 글 + 내 대기 글 = 32 → 최근 30개
     assert ids(a_chat["messages"]) == older[2:] + [a_hidden, a_pending]
     assert a_chat["has_more"] is True
-    assert a_chat["messages"][-2] == {"id": a_hidden, "hidden": True, "mine": True}
+    assert a_chat["messages"][-2] == {"id": a_hidden, "seq": a_hidden, "hidden": True, "mine": True}
     assert a_chat["messages"][-1]["pending_until"]
 
     b_chat = live_chat(b, cid, sid)
@@ -147,15 +147,15 @@ def test_the_window_is_read_without_walking_every_message(world, monkeypatch):
     from app import chat_messages
 
     shaped: list[int] = []
-    real = chat_messages._shape
+    real = chat_messages.chat_state
 
     def counting(row, *args, **kwargs):
         shaped.append(row["id"])
         return real(row, *args, **kwargs)
 
-    monkeypatch.setattr(chat_messages, "_shape", counting)
+    monkeypatch.setattr(chat_messages, "chat_state", counting)
     live_chat(a, cid, sid)
-    assert len(shaped) <= RECENT_LIMIT + 1
+    assert 0 < len(shaped) <= RECENT_LIMIT + 1
 
 
 # --- 색인(0006) ------------------------------------------------------------------------------
@@ -186,7 +186,8 @@ def test_the_window_query_uses_the_session_order_index(world):
 
     db = world.db()
     plan = " | ".join(r["detail"] for r in db.execute("EXPLAIN QUERY PLAN " + recent_query(), (1, 1)))
-    assert "chat_messages_session_order" in plan, plan
+    assert "chat_listing_by_session" in plan, plan
+    assert "chat_listing_latest" in plan, plan
     assert "TEMP B-TREE" not in plan, plan  # 정렬을 따로 하지 않는다
     assert "chat_moderation_latest" in plan, plan  # 숨김은 글마다 마지막 기록 하나
 
@@ -212,7 +213,7 @@ def test_student_view_of_hiding_inside_the_window(world):
     moderate(world, cid, sid, a_msg)
     chat = live_chat(a, cid, sid)
     assert ids(chat["messages"]) == older[1:] + [a_msg]  # 숨긴 내 글도 센다
-    assert chat["messages"][-1] == {"id": a_msg, "hidden": True, "mine": True}
+    assert chat["messages"][-1] == {"id": a_msg, "seq": a_msg, "hidden": True, "mine": True}
 
 
 def test_more_than_thirty_pending_messages_of_others_on_top_are_skipped(world):

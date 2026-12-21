@@ -109,12 +109,12 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
     assert live(prof, cid, sid)["session"]["version"] == version
     other = [m["id"] for m in live(s1, cid, sid)["chat"]["messages"]]
     assert other == [kept["id"], teacher["id"], waiting["id"]]  # 남이 쓴 숨긴 글은 없다
-    assert {"id": hidden["id"], "hidden": True, "mine": True} in live(s2, cid, sid)["chat"]["messages"]
+    assert {"id": hidden["id"], "seq": hidden["seq"], "hidden": True, "mine": True} in live(s2, cid, sid)["chat"]["messages"]
     projector = [m["id"] for m in live(prof, cid, sid, "projector")["chat"]["messages"]]
     assert projector == [kept["id"], teacher["id"], waiting["id"]]
     res = s1.post(chat_url(cid, sid), json={"body": "읽기 전용인데", "client_key": "k4"})
     assert (res.status_code, res.json()["detail"]) == (409, READ_ONLY)
-    assert {"id": held["id"], "hidden": True, "mine": True} in live(s2, cid, sid)["chat"]["messages"]
+    assert {"id": held["id"], "seq": held["seq"], "hidden": True, "mine": True} in live(s2, cid, sid)["chat"]["messages"]
     mine = next(c for c in prof.get("/api/classrooms").json()["classrooms"] if c["id"] == cid)
     assert mine["chat_start_read_only"] is True
     with sqlite3.connect(db) as conn:

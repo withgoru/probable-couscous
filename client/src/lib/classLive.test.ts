@@ -1294,6 +1294,40 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 		remote.answer({ messages: [msg(40)], has_more: false });
 		await expect(loading).resolves.toBe('stale');
 	});
+
+	it('더 보기 경계는 seq를 쓰고, 불러오는 중 승인으로 큰 seq가 오면 맨 아래에 남는다 (007 T005)', async () => {
+		const withSeq = (id: number, seq: number): ChatMessage => ({ ...msg(id), seq });
+		const remote = olderServer();
+		const { now, live } = setup({
+			server: {
+				live: {
+					...structuredClone(LIVE),
+					chat: {
+						read_only: false,
+						on_projector: false,
+						messages: [withSeq(10, 41), withSeq(11, 50)],
+						has_more: true,
+						server_now: at
+					}
+				} as LiveState,
+				older: remote.older
+			}
+		});
+		await ready();
+		expect(now().state?.chat?.floor).toBe(41);
+		const loading = live.loadOlder();
+		expect(remote.asked).toEqual(['/api/class/7/sessions/5/chat/older?before=41']);
+		// 더 보기를 읽는 사이에 글 2가 seq=60으로 승인되어 맨 아래에 도착했다
+		last().push({ type: 'chat.message', session_id: 5, message: withSeq(2, 60) });
+		remote.answer({ messages: [withSeq(2, 20), withSeq(9, 30)], has_more: false });
+		await loading;
+		expect(now().state?.chat?.messages.map((m) => [m.id, m.seq])).toEqual([
+			[9, 30],
+			[10, 41],
+			[11, 50],
+			[2, 60]
+		]);
+	});
 });
 
 // --- 005 퀴즈(T014) -------------------------------------------------------------------------------
