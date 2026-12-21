@@ -1,6 +1,6 @@
 ---
 spec: 007-chat-moderation
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 updated: 2026-12-21
 ---
 
