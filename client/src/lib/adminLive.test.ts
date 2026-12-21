@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { adminSocketUrl, connectAdmin, RETRY_DELAYS } from './adminLive';
+import { adminSocketUrl, connectAdmin, HEARTBEAT_TIMEOUT_MS, RETRY_DELAYS } from './adminLive';
 
 /** 브라우저 WebSocket을 흉내 낸다. 테스트가 서버 쪽 동작(열림, 메시지, 닫힘)을 직접 일으킨다. */
 class FakeSocket {
@@ -26,13 +26,24 @@ class FakeSocket {
 }
 const last = () => FakeSocket.all[FakeSocket.all.length - 1];
 
-function setup() {
+class FakeDocument extends EventTarget {
+	visibilityState: 'visible' | 'hidden' = 'visible';
+	show() {
+		this.visibilityState = 'visible';
+		this.dispatchEvent(new Event('visibilitychange'));
+	}
+}
+
+function setup(options: { heartbeatTimeoutMs?: number } = {}) {
 	const handlers = { onReady: vi.fn(), onEvent: vi.fn(), onStatus: vi.fn() };
+	const doc = new FakeDocument();
 	const stop = connectAdmin(7, handlers, {
 		location: { protocol: 'http:', host: 'localhost:8000' },
-		Socket: FakeSocket as unknown as typeof WebSocket
+		Socket: FakeSocket as unknown as typeof WebSocket,
+		document: doc,
+		heartbeatTimeoutMs: options.heartbeatTimeoutMs
 	});
-	return { handlers, stop };
+	return { handlers, stop, doc };
 }
 
 beforeEach(() => {
@@ -141,6 +152,114 @@ describe('끊기면 다시 연결한다 (C13)', () => {
 		last().drop();
 		stop();
 		vi.advanceTimersByTime(60_000);
+		expect(FakeSocket.all).toHaveLength(1);
+	});
+});
+
+describe('half-open 연결 감지와 heartbeat watchdog (T054, 이슈 #11)', () => {
+	it('기본 watchdog 제한 시간은 45초이고 heartbeatTimeoutMs로 바꿀 수 있다', () => {
+		expect(HEARTBEAT_TIMEOUT_MS).toBe(45_000);
+		const { handlers, stop } = setup({ heartbeatTimeoutMs: 5_000 });
+		last().send({ type: 'ready' });
+		vi.advanceTimersByTime(4_999);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('live');
+		vi.advanceTimersByTime(1);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+		stop();
+	});
+
+	it('heartbeat는 onEvent·onReady·onStatus를 부르지 않고 watchdog만 리셋한다', () => {
+		const { handlers, stop } = setup();
+		last().send({ type: 'ready' });
+		handlers.onReady.mockClear();
+		handlers.onStatus.mockClear();
+		handlers.onEvent.mockClear();
+
+		vi.advanceTimersByTime(20_000);
+		last().send({ type: 'heartbeat' });
+		expect(handlers.onEvent).not.toHaveBeenCalled();
+		expect(handlers.onReady).not.toHaveBeenCalled();
+		expect(handlers.onStatus).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(44_999);
+		expect(FakeSocket.all).toHaveLength(1);
+		expect(handlers.onStatus).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+		vi.advanceTimersByTime(RETRY_DELAYS[0]);
+		expect(FakeSocket.all).toHaveLength(2);
+		last().send({ type: 'ready' });
+		expect(handlers.onReady).toHaveBeenCalledTimes(1);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('live');
+		stop();
+	});
+
+	it('임의의 유효 메시지는 watchdog을 리셋하고, 잘못된 메시지는 리셋하지 않는다', () => {
+		const { handlers, stop } = setup();
+		last().send({ type: 'ready' });
+		vi.advanceTimersByTime(30_000);
+		last().send({ type: 'join_request.created', id: 1 });
+		vi.advanceTimersByTime(30_000);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('live');
+		last().onmessage?.({ data: 'not json' });
+		last().send({ nope: 1 });
+		vi.advanceTimersByTime(15_000);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+		stop();
+	});
+
+	it('close() 직후 onclose가 즉시 오지 않거나 늦게 와도 중복 재연결·이중 타이머가 생기지 않는다', () => {
+		const { handlers, stop } = setup();
+		last().send({ type: 'ready' });
+		const first = last();
+		first.close = () => {
+			first.closed = true;
+			// onclose를 바로 호출하지 않는다
+		};
+		vi.advanceTimersByTime(HEARTBEAT_TIMEOUT_MS);
+		expect(first.closed).toBe(true);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+		expect(vi.getTimerCount()).toBe(1);
+		first.drop(); // 늦은 onclose
+		expect(vi.getTimerCount()).toBe(1);
+		vi.advanceTimersByTime(RETRY_DELAYS[0]);
+		expect(FakeSocket.all).toHaveLength(2);
+		stop();
+	});
+
+	it('visibilitychange: 45초 이상 무수신이면 즉시 새 소켓으로 재연결하고 미만이면 유지한다', () => {
+		vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+		const { handlers, stop, doc } = setup();
+		last().send({ type: 'ready' });
+		const first = last();
+		handlers.onStatus.mockClear();
+
+		vi.setSystemTime(new Date('2026-12-20T10:00:44.999Z'));
+		doc.show();
+		expect(FakeSocket.all).toHaveLength(1);
+		expect(handlers.onStatus).not.toHaveBeenCalled();
+
+		vi.setSystemTime(new Date('2026-12-20T10:00:45Z'));
+		doc.show();
+		expect(first.closed).toBe(true);
+		expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+		expect(FakeSocket.all).toHaveLength(2);
+		last().send({ type: 'ready' });
+		expect(handlers.onReady).toHaveBeenCalledTimes(2);
+		stop();
+	});
+
+	it('stop() 시 watchdog 타이머와 visibilitychange 리스너를 정리한다', () => {
+		vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+		const { stop, doc } = setup();
+		last().send({ type: 'ready' });
+		expect(vi.getTimerCount()).toBe(1);
+		stop();
+		expect(vi.getTimerCount()).toBe(0);
+		vi.setSystemTime(new Date('2026-12-20T10:05:00Z'));
+		doc.show();
+		vi.advanceTimersByTime(120_000);
 		expect(FakeSocket.all).toHaveLength(1);
 	});
 });
