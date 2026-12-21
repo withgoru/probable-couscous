@@ -27,9 +27,9 @@ def put_settings(client, cid, sid, headers=ORIGIN, **values):
 
 def state(world, sid):
     row = world.db().execute(
-        "SELECT chat_read_only, chat_on_projector, version FROM class_sessions WHERE id = ?", (sid,)
+        "SELECT chat_mode = 'read_only' AS read_only, chat_on_projector, version FROM class_sessions WHERE id = ?", (sid,)
     ).fetchone()
-    return row["chat_read_only"], row["chat_on_projector"], row["version"]
+    return row["read_only"], row["chat_on_projector"], row["version"]
 
 
 def chat_events(world, cid):

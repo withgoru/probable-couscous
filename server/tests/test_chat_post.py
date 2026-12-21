@@ -231,10 +231,10 @@ def test_refused_sends_do_not_use_up_the_three_seconds(world):
     assert post(s1, cid, sid, "글", key="b").status_code == 201
     world.clock.advance(seconds=3)
     db = world.db()
-    db.execute("UPDATE class_sessions SET chat_read_only = 1 WHERE id = ?", (sid,))
+    db.execute("UPDATE class_sessions SET chat_mode = 'read_only' WHERE id = ?", (sid,))
     db.commit()
     assert post(s1, cid, sid, "글", key="c").status_code == 409
-    db.execute("UPDATE class_sessions SET chat_read_only = 0 WHERE id = ?", (sid,))
+    db.execute("UPDATE class_sessions SET chat_mode = 'free' WHERE id = ?", (sid,))
     db.commit()
     assert post(s1, cid, sid, "글", key="d").status_code == 201
 
@@ -281,7 +281,7 @@ def test_professor_can_write_in_read_only_mode_but_students_cannot(world):
     # AC9, AC10
     prof, cid, sid, (s1,) = live_class(world)
     db = world.db()
-    db.execute("UPDATE class_sessions SET chat_read_only = 1 WHERE id = ?", (sid,))
+    db.execute("UPDATE class_sessions SET chat_mode = 'read_only' WHERE id = ?", (sid,))
     db.commit()
     res = post(s1, cid, sid)
     assert (res.status_code, res.json()["detail"]) == (409, READ_ONLY)
@@ -379,7 +379,7 @@ def test_pressing_again_after_the_class_ends_or_goes_read_only_returns_the_first
         act(prof, cid, sid, "end")
     else:
         db = world.db()
-        db.execute("UPDATE class_sessions SET chat_read_only = 1 WHERE id = ?", (sid,))
+        db.execute("UPDATE class_sessions SET chat_mode = 'read_only' WHERE id = ?", (sid,))
         db.commit()
     again = post(s1, cid, sid, key="k")
     assert (again.status_code, again.json()) == (201, first.json())
@@ -407,7 +407,7 @@ def test_refusals_inside_the_three_seconds_say_what_is_wrong(world):
     world.clock.advance(seconds=1)
     assert post(s1, cid, sid, "", key="b").status_code == 422
     db = world.db()
-    db.execute("UPDATE class_sessions SET chat_read_only = 1 WHERE id = ?", (sid,))
+    db.execute("UPDATE class_sessions SET chat_mode = 'read_only' WHERE id = ?", (sid,))
     db.commit()
     assert post(s1, cid, sid, key="c").status_code == 409
 

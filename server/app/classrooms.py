@@ -54,8 +54,10 @@ def _clock(request: Request) -> Clock:
 
 ClockDep = Annotated[Clock, Depends(_clock)]
 
+# 007 T002: 응답은 기존 `chat_start_read_only`(불리언) 모양을 그대로 쓴다. 3단 모드(`chat_start_mode`)는 T006에서 응답에 더한다
 _ITEM_SQL = f"""
-SELECT c.id, c.name, c.section_name, c.status, c.archived_at, c.created_at, c.attendance_minutes, c.chat_start_read_only,
+SELECT c.id, c.name, c.section_name, c.status, c.archived_at, c.created_at, c.attendance_minutes,
+       c.chat_start_mode = 'read_only' AS chat_start_read_only,
        (SELECT COUNT(*) FROM roster_entries r
          WHERE r.classroom_id = c.id AND r.removed_at IS NULL) AS student_count,
        (SELECT COUNT(*) FROM class_sessions s
@@ -168,7 +170,7 @@ def _insert_classroom(
     now: str,
     fill: Callable[[sqlite3.Connection, int], None] | None = None,
     attendance_minutes: int = 10,
-    chat_start_read_only: int = 0,
+    chat_start_mode: str = "free",
 ) -> dict:
     """강좌 한 개를 새로 만든다. 새 초대 토큰을 받고 명단과 기록은 비어 있다. 토큰이 겹치면 다시 시도한다.
 
@@ -179,11 +181,11 @@ def _insert_classroom(
             with transaction(db):
                 cursor = db.execute(
                     "INSERT INTO classrooms(owner_github_id, name, section_name, invite_token, "
-                    "source_classroom_id, created_at, attendance_minutes, chat_start_read_only) "
+                    "source_classroom_id, created_at, attendance_minutes, chat_start_mode) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         owner, name, section, secrets.token_urlsafe(16), source_id, now, attendance_minutes,
-                        chat_start_read_only,
+                        chat_start_mode,
                     ),
                 )
                 if fill is not None:
@@ -210,7 +212,7 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
     출석 받는 시간과 채팅 시작 모드는 강좌 설정이라 가져간다(003 AC1, 004 AC11). 출석·채팅 기록은 가져가지 않는다.
     """
     source = db.execute(
-        "SELECT name, section_name, attendance_minutes, chat_start_read_only FROM classrooms WHERE id = ?",
+        "SELECT name, section_name, attendance_minutes, chat_start_mode FROM classrooms WHERE id = ?",
         (granted.resource.id,),
     ).fetchone()
     name = _clean_name(body.name) if "name" in body.model_fields_set else source["name"]
@@ -236,7 +238,7 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
             now,
             fill,
             source["attendance_minutes"],
-            source["chat_start_read_only"],
+            source["chat_start_mode"],
         )
     except HTTPException:
         raise

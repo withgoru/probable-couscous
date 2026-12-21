@@ -90,8 +90,8 @@ def make_request(db, classroom_id, session_id, roster_entry_id=1, reason="휴대
 
 def decide(db, classroom_id, request_id, decision="approved"):
     db.execute(
-        "INSERT INTO attendance_decisions(request_id, classroom_id, decision, github_id, decided_at) "
-        "VALUES (?, ?, ?, 7, ?)",
+        "INSERT INTO attendance_decisions(request_id, classroom_id, decision, actor_kind, actor_ref, decided_at) "
+        "VALUES (?, ?, ?, 'professor', 7, ?)",
         (request_id, classroom_id, decision, NOW),
     )
 
@@ -136,8 +136,8 @@ def test_c6_attendance_records_cannot_be_overwritten_with_replace(db):
             (c, s, m, NOW),
         ),
         (
-            ("INSERT OR REPLACE INTO attendance_decisions(request_id, classroom_id, decision, github_id, decided_at) "
-            "VALUES (?, ?, 'rejected', 7, ?)"),
+            ("INSERT OR REPLACE INTO attendance_decisions(request_id, classroom_id, decision, actor_kind, actor_ref, decided_at) "
+            "VALUES (?, ?, 'rejected', 'professor', 7, ?)"),
             (r, c, NOW),
         ),
     ]

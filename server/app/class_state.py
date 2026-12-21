@@ -35,7 +35,7 @@ ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_class
 
 _SESSION_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.current_click,
-       s.started_at, s.ended_at, s.chat_read_only, s.chat_on_projector, s.quiz_shown_id, s.quiz_result_shown,
+       s.started_at, s.ended_at, s.chat_mode, s.chat_on_projector, s.quiz_shown_id, s.quiz_result_shown,
        d.id AS deck_id, d.slide_count, d.uploaded_at, d.public
   FROM class_sessions s
   LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL
@@ -146,7 +146,7 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
         ),
         # 004: 채팅 모드와 글 목록. 보는 사람마다 다르다(학생 본인 글, 프로젝터의 공개 보기, 교수의 대기·숨김)
         "chat": {
-            "read_only": bool(row["chat_read_only"]),
+            "read_only": row["chat_mode"] == "read_only",  # 007 T002: 3단 모드는 T006에서 응답에 더한다
             "on_projector": bool(row["chat_on_projector"]),
             **_chat_messages(db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None),
             "server_now": now.isoformat(),

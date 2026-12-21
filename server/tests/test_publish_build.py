@@ -339,6 +339,7 @@ ALLOWED_TABLES = {
     "class_sessions", "classrooms", "decks", "session_items", "session_pdfs", "quizzes", "quiz_choices",
     "publish_links", "publish_attempts", "publish_results", "events",
 }  # fmt: skip
+NEW_007_TABLES = {"chat_listing", "chat_filter_words", "classroom_assistants", "assistant_challenges", "assistant_logins"}
 # 모듈마다 더 허용하는 표. 개인 정보 경고(T010)는 명단·닉네임을 읽지만 그 낱말은 파일로 나가지 않는다.
 EXTRA_TABLES: dict[str, set[str]] = {"publish_privacy.py": {"roster_entries", "memberships"}}
 
@@ -356,6 +357,9 @@ def all_tables(tmp_path_factory):
 def test_c2_publish_modules_name_only_allowed_tables(all_tables):
     forbidden = all_tables - ALLOWED_TABLES
     assert {"chat_messages", "quiz_answers", "memberships", "roster_entries", "attendance_marks"} <= forbidden
+    # 007: 공개 순서·금칙어·조교 표도 공개 경로가 읽을 수 없다(미승인·숨긴 글의 상태, 강좌의 금칙어, 조교의 이메일·이름·세션)
+    assert NEW_007_TABLES <= forbidden
+    assert NEW_007_TABLES.isdisjoint(ALLOWED_TABLES)
     offenders = []
     for path in sorted(APP_DIR.glob("publish*.py")):
         extra = EXTRA_TABLES.get(path.name, set())
@@ -538,3 +542,81 @@ def test_the_seeded_document_has_the_teacher_content_and_protected_numbers(seede
     assert "**결과**\n\n- 투영: 58%\n- 기타: 42%\n- 정답률: 58%" in text
     assert "- 선택:" not in text and "- 조인:" not in text and "- 합집합:" not in text
     assert "### 퀴즈 2. 한 줄로 설명하세요\n\n단답형 · 응답 12명" in text
+
+
+# ---- 필수 회귀(C2, 007 T003): 승인 대기·숨긴·조교 글, 금칙어, 조교의 이메일·이름도 공개 파일에 없다
+
+MODERATION_SECRETS = {
+    "pending_chat": "승인대기비밀문장",
+    "hidden_chat": "숨긴글비밀문장",
+    "assistant_chat": "조교글비밀문장",
+    "filter_word": "금칙어비밀낱말",
+    "assistant_name": "조교이름비밀",
+    "assistant_email": "ta.secret@univ.ac.kr",
+}
+
+
+def seed_moderation(db, c, s):
+    """승인 대기(hold)·숨김·조교 글, 금칙어, 조교와 그 인증·로그인을 넣는다. 공개 후보를 전부 골라도 이 값들은 나가지 않는다."""
+    member = db.execute("SELECT id FROM memberships WHERE classroom_id = ? ORDER BY id LIMIT 1", (c,)).fetchone()[0]
+    assistant = db.execute(
+        "INSERT INTO classroom_assistants(classroom_id, name, email_norm, created_at) VALUES (?, ?, ?, ?)",
+        (c, MODERATION_SECRETS["assistant_name"], MODERATION_SECRETS["assistant_email"], NOW),
+    ).lastrowid
+
+    def message(kind, key, body, member_id=None, github=None, assistant_id=None):
+        return db.execute(
+            "INSERT INTO chat_messages(classroom_id, session_id, author_kind, membership_id, github_id, assistant_id, "
+            "body, client_key, created_at, visible_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (c, s, kind, member_id, github, assistant_id, body, key, ANSWER_TIME, ANSWER_TIME),
+        ).lastrowid
+
+    held = message("student", "m-held", MODERATION_SECRETS["pending_chat"], member_id=member)
+    hidden = message("student", "m-hidden", MODERATION_SECRETS["hidden_chat"], member_id=member)
+    by_assistant = message("assistant", "m-ta", MODERATION_SECRETS["assistant_chat"], assistant_id=assistant)
+    for msg, kind, actor_kind, ref in (
+        (held, "hold", "system", None),
+        (hidden, "post", "student", member),
+        (by_assistant, "post", "assistant", assistant),
+    ):
+        db.execute(
+            "INSERT INTO chat_listing(classroom_id, session_id, message_id, kind, actor_kind, actor_ref, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (c, s, msg, kind, actor_kind, ref, ANSWER_TIME),
+        )
+    db.execute(
+        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, created_at) "
+        "VALUES (?, ?, ?, 'hide', 'assistant', ?, ?)",
+        (c, s, hidden, assistant, ANSWER_TIME),
+    )
+    db.execute(
+        "INSERT INTO chat_filter_words(classroom_id, word, word_key, created_at, created_by_kind, created_by_ref) "
+        "VALUES (?, ?, ?, ?, 'professor', 7)",
+        (c, MODERATION_SECRETS["filter_word"], MODERATION_SECRETS["filter_word"].casefold(), NOW),
+    )
+    device = db.execute("INSERT INTO devices(token_hash, first_seen_at) VALUES ('ta-dev', ?)", (NOW,)).lastrowid
+    db.execute(
+        "INSERT INTO assistant_challenges(classroom_id, assistant_id, device_id, nonce, created_at, expires_at) "
+        "VALUES (?, ?, ?, 'nonce-ta', ?, ?)",
+        (c, assistant, device, NOW, ANSWER_TIME),
+    )
+    db.execute(
+        "INSERT INTO assistant_logins(classroom_id, assistant_id, device_id, token_hash, persistent, created_at) "
+        "VALUES (?, ?, ?, 'ta-token-hash', 1, ?)",
+        (c, assistant, device, NOW),
+    )
+    db.commit()
+
+
+@pytest.mark.constitution
+def test_c2_moderation_data_and_assistant_identity_never_reach_published_files(seeded):
+    db, c, s = seeded
+    seed_moderation(db, c, s)
+    # 시드가 실제로 들어갔는지(빈 검사가 되지 않게)
+    for table in NEW_007_TABLES | {"chat_moderation"}:
+        assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] >= 1, table
+    files = build_files(collect_inputs(db, c, s))
+    assert len(files) == 3
+    everything = b"\n".join(f.path.encode() + b"\0" + f.data for f in files)
+    for label, secret in MODERATION_SECRETS.items():
+        assert secret.encode() not in everything, f"{label} 값이 공개 파일에 있다"

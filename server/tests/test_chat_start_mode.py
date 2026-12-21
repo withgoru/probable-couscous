@@ -30,11 +30,11 @@ def put_mode(client, classroom_id, read_only):
 
 
 def mode_in_db(world, classroom_id):
-    return world.db().execute("SELECT chat_start_read_only FROM classrooms WHERE id = ?", (classroom_id,)).fetchone()[0]
+    return world.db().execute("SELECT chat_start_mode = 'read_only' FROM classrooms WHERE id = ?", (classroom_id,)).fetchone()[0]
 
 
 def session_read_only(world, session_id):
-    return world.db().execute("SELECT chat_read_only FROM class_sessions WHERE id = ?", (session_id,)).fetchone()[0]
+    return world.db().execute("SELECT chat_mode = 'read_only' FROM class_sessions WHERE id = ?", (session_id,)).fetchone()[0]
 
 
 def mode_events(world, classroom_id):

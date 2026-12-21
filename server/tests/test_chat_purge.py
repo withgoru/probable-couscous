@@ -19,7 +19,7 @@ from app import purge
 
 CHAT_TABLES = list(purge.CHAT_TABLES)  # 정리 코드와 같은 목록
 BODY = "정리되어야 할 채팅 내용"
-EXPECTED = {"identity_lookups": 1, "chat_moderation": 2, "chat_messages": 3}
+EXPECTED = {"identity_lookups": 1, "chat_listing": 3, "chat_moderation": 2, "chat_messages": 3}
 
 
 def chatted_classroom(world, name="웹 프로그래밍", owner="kim"):
@@ -36,21 +36,36 @@ def chatted_classroom(world, name="웹 프로그래밍", owner="kim"):
     moderate(prof, cid, sid, first, "restore")
     assert lookup(prof, cid, first).status_code == 201
     assert act(prof, cid, sid, "end").status_code == 200
+    ensure_listing_rows(world, cid)
     return prof, cid, first
+
+
+def ensure_listing_rows(world, cid):
+    """글마다 공개 순서 기록(`post`)이 하나 있게 한다. 글쓰기가 직접 쓰기 전(007 T004)에는 마이그레이션이 옛 글에 넣어 준 것과 같은 행을 넣는다.
+    정리가 이 표를 먼저 지우지 않으면 글을 지울 때 외래 키에 걸린다."""
+    with world.db() as db:
+        db.execute(
+            "INSERT INTO chat_listing(classroom_id, session_id, message_id, kind, actor_kind, actor_ref, created_at) "
+            "SELECT m.classroom_id, m.session_id, m.id, 'post', m.author_kind, "
+            "coalesce(m.membership_id, m.github_id, m.assistant_id), m.created_at FROM chat_messages m "
+            "WHERE m.classroom_id = ? AND NOT EXISTS (SELECT 1 FROM chat_listing l WHERE l.message_id = m.id) "
+            "ORDER BY m.id",
+            (cid,),
+        )
 
 
 def due(world):
     world.clock.set(DUE + timedelta(days=1))  # 보관한 뒤 6개월이 지났다
 
 
-def test_the_fixture_fills_all_three_tables(world):
+def test_the_fixture_fills_all_chat_tables(world):
     _prof, cid, _ = chatted_classroom(world)
     assert {t: count(world, t, cid) for t in CHAT_TABLES} == EXPECTED
 
 
 def test_tables_are_purged_in_reference_order():
-    # 작성자 확인과 숨김 기록이 글을 가리키므로 그 둘을 먼저 지운다
-    assert CHAT_TABLES == ["identity_lookups", "chat_moderation", "chat_messages"]
+    # 작성자 확인, 공개 순서, 숨김 기록이 글을 가리키므로 그 셋을 먼저 지운다
+    assert CHAT_TABLES == ["identity_lookups", "chat_listing", "chat_moderation", "chat_messages"]
 
 
 @pytest.mark.constitution

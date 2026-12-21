@@ -269,8 +269,8 @@ def request(world, cid, sid, entry, decision=None):
         ).lastrowid
         if decision:
             db.execute(
-                "INSERT INTO attendance_decisions(request_id, classroom_id, decision, github_id, decided_at) "
-                "VALUES (?, ?, ?, 101, ?)",
+                "INSERT INTO attendance_decisions(request_id, classroom_id, decision, actor_kind, actor_ref, decided_at) "
+                "VALUES (?, ?, ?, 'professor', 101, ?)",
                 (rid, cid, decision, NOW_TEXT),
             )
     return rid
