@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from app import events
 
 NO_PERMISSION = "이 강좌에 대한 권한이 없습니다."
-BAD_MODE = "채팅 시작 모드는 자유 또는 읽기 전용 중에서 골라 주세요."
+BAD_MODE = "채팅 시작 모드는 자유, 승인제, 읽기 전용 중에서 골라 주세요."
 
 
 def put_mode(client, classroom_id, read_only):
@@ -75,7 +75,7 @@ def test_owner_saves_the_start_mode(world, read_only):
     prof, cid = make_classroom(world)
     res = put_mode(prof, cid, read_only)
     assert res.status_code == 200, res.text
-    assert res.json() == {"chat_start_read_only": read_only}
+    assert res.json() == {"chat_start_mode": "read_only" if read_only else "free", "chat_start_read_only": read_only}
     assert res.json()["chat_start_read_only"] is read_only
     assert mode_in_db(world, cid) == int(read_only)
     assert prof.get(f"/api/classrooms/{cid}").json()["chat_start_read_only"] is read_only
@@ -103,8 +103,9 @@ def test_change_is_recorded_on_the_classroom_once_per_change(world):
     put_mode(prof, cid, False)
     recorded = mode_events(world, cid)
     assert [(kind, ref, subject) for kind, ref, subject, _ in recorded] == [("professor", 101, None)] * 2
-    assert [json.loads(payload) for *_, payload in recorded] == [{"from": False, "to": True}, {"from": True, "to": False}]
-    assert all(type(v) is bool for *_, payload in recorded for v in json.loads(payload).values())
+    assert [json.loads(payload) for *_, payload in recorded] == [
+        {"from": "free", "to": "read_only"}, {"from": "read_only", "to": "free"},
+    ]
 
 
 def test_failure_while_recording_leaves_the_mode_unchanged(world, monkeypatch):

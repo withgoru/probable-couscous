@@ -192,3 +192,63 @@ def test_a_lost_delivery_makes_the_script_fail():
                  "--self-check-fail")
     assert result.returncode != 0
     assert json.loads(result.stdout)["lost"] > 0
+
+
+# --- 007 T009: 승인제(200명) 측정 -------------------------------------------------------------------
+
+
+def test_approval_shape_approves_one_by_one_and_leaks_nothing():
+    # 학생마다 5개(승인 대기 상한)를 보내고 교수 1명이 첫 글만 빼고 하나씩 승인한다
+    # 첫 글은 승인하지 않아, 뒤의 승인 글이 쌓이면 본인 대기 글이 최근 30개 바깥으로 밀린다
+    result = run("--students", "60", "--scenario", "approval", "--json")
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    report = json.loads(result.stdout)
+    assert report["scenario"] == "approval" and report["per_student"] == 5
+    assert report["posted"] == report["db_messages"] == report["db_holds"] == 300
+    assert report["approved"] == report["db_approves"] == 240 and report["pending_left"] == 60
+    assert report["expected_deliveries"] == report["delivered"] == 240 * 60  # 승인한 글마다 학생 모두가 한 번씩
+    assert report["lost"] == 0 and report["late"] == 0 and report["duplicates"] == 0
+    assert report["leaked"] == 0  # 승인하지 않은 글이 공개로 나가지 않았다
+    assert report["refetch_mismatch"] == 0  # 승인한 순서(seq)의 최근 30개 + 본인 대기 글
+    assert report["refetch_has_more"] == 60
+    assert report["refetch_with_window_seq"] >= 1  # 최근 30개 바깥으로 밀린 본인 대기 글을 함께 받은 학생이 있다
+    assert report["approve_request_ms"]["count"] == 240 and report["delivery_after_approve_ms"]["p95"] > 0
+    assert report["within_limits"] is True
+
+
+def test_approval_run_fails_when_a_student_misses_a_published_message():
+    result = run("--students", "3", "--scenario", "approval", "--per-student", "2", "--json", "--self-check-fail")
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["lost"] > 0
+
+
+@pytest.mark.parametrize("over", [
+    {"lost": 1}, {"duplicates": 1}, {"leaked": 1}, {"refetch_mismatch": 1}, {"problems": ["x"]},
+])
+def test_each_approval_problem_makes_the_run_fail(script, over):
+    clean = {"lost": 0, "duplicates": 0, "leaked": 0, "refetch_mismatch": 0, "problems": [],
+             "approved": {1: {}, 2: {}}, "pending_left": 1}
+
+    def bad(result, holds=3, approves=2, within=True, failures=None):
+        return script.is_bad_approval(result, posted=3, db_messages=3, db_holds=holds, db_approves=approves,
+                                      within=within, refetch_failures=failures or {})
+    assert bad(clean) is False
+    assert bad({**clean, **over}) is True
+    assert bad(clean, holds=2) is True  # DB의 hold 수가 저장된 글과 다르다
+    assert bad(clean, approves=3) is True  # DB의 승인 수가 승인한 글과 다르다
+    assert bad(clean, within=False) is True
+    assert bad(clean, failures={"HTTP 500": 1}) is True
+
+
+def test_expected_reload_is_top_thirty_by_seq_plus_own_waiting_outside(script):
+    seqs = {mid: 100 + mid for mid in range(1, 41)}  # 승인한 글 40개
+    owner = {900: 7, 901: 8}
+    pending = {900: 5, 901: 6}  # 대기 글은 모두 오래된 seq
+    ids, more, outside = script.approval_expected(seqs, owner, pending, 7)
+    assert more and outside and 900 in ids and 901 not in ids and len(ids) == 31
+    assert ids - {900} == set(range(11, 41))
+    small, more, outside = script.approval_expected({1: 101}, owner, pending, 7)
+    assert (small, more, outside) == ({1, 900}, False, False)
+    inside = {mid: 100 + mid for mid in range(1, 41)} | {}
+    ids, more, outside = script.approval_expected(inside, {900: 7}, {900: 120}, 7)  # 대기 글이 최근 30개 안
+    assert more and not outside and 900 in ids and len(ids) == 30

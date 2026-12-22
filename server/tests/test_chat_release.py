@@ -17,7 +17,7 @@ from app.chat_release import ChatReleaser
 from app.clock import SystemClock
 from app.db import connect
 from app.main import create_app
-from app.realtime import class_room
+from app.realtime import PUBLIC_ONLY, class_room
 
 
 def releaser(world):
@@ -53,9 +53,10 @@ def test_student_message_goes_to_everyone_five_seconds_later_once(world):
     assert releaser(world).release_due() == [message["id"]]
     [(room, event, _)] = rec.published
     assert room == class_room(cid)
-    assert "to" not in event  # 학생·프로젝터·교수 모두
+    assert event["to"] == PUBLIC_ONLY  # 학생·프로젝터만(운영 화면은 `chat.created`로 이미 가졌다, 007)
     assert event == {
         "type": "chat.message",
+        "to": PUBLIC_ONLY,
         "session_id": sid,
         "message": {  # 모두에게 가는 모양: mine·공개 시각·멤버십 번호가 없다
             "id": message["id"],

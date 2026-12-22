@@ -28,7 +28,13 @@
 이 스크립트는 프로토콜 수준이다. 화면 그리기와 사람이 치는 시간은 들어가지 않는다. 학생 N명의 연결과 받기를 이
 측정 프로세스 하나가 모두 맡으므로, 많이 보낼수록(특히 `limit`) 측정 쪽이 바빠져 지연이 실제보다 크게 나올 수 있다.
 
-실행: server/ 에서 `python scripts/load_chat.py --students 200 --scenario class|limit [--seconds 60] [--json]`
+- `approval`(다, 007 T009): 승인제. 학생마다 `--per-student`개(기본 5, 승인 대기 상한)를 3초 간격으로 보내고, 교수 1명이
+  교수 화면(`chat.created`, 대기 모양)이 알려 주는 대로 하나씩 승인한다. 학생마다 첫 글 하나는 승인하지 않고 남겨 둔다
+  (최근 30개 바깥으로 밀려난 본인의 승인 대기 글을 다시 받기가 함께 돌려주는지, AC10). 잰 것: 승인 요청을 보낸 때부터 학생
+  화면이 `chat.message`를 받은 때까지, 승인 요청 응답 시간, 모두 마친 뒤 학생 N명이 한꺼번에 `live`를 다시 받는 시간(기준 p95 1초),
+  승인하지 않은 글이 어디에도 새지 않았는지, 다시 받은 목록이 승인한 순서(`seq`)의 최근 30개 + 본인 대기 글과 같은지.
+
+실행: server/ 에서 `python scripts/load_chat.py --students 200 --scenario class|limit|approval [--seconds 60] [--json]`
 유실·중복·어긋난 답이 있거나, 공개 뒤 전달 p95나 다시 받기 p95가 1초를 넘으면 종료 코드 1이다.
 """
 
@@ -36,6 +42,7 @@ import argparse
 import asyncio
 import json
 import random
+import re
 import sqlite3
 import statistics
 import subprocess
@@ -448,12 +455,355 @@ def stats(values: list[float]) -> dict:
     }
 
 
+# --- 승인제 시나리오(007 T009) ---------------------------------------------------------------------
+
+ANSWERED = re.compile(r"학생(\d+)의 (\d+)번째 글")
+
+
+def approval_expected(
+    seqs: dict[int, int], owner: dict[int, int], pending: dict[int, int], student: int
+) -> tuple[set[int], bool, bool]:
+    """학생 한 명이 다시 받아야 할 글 번호, `has_more`, 최근 30개 바깥의 본인 대기 글이 있어 `window_seq`가 와야 하는지.
+    승인한 글 모두 + 본인의 대기 글 가운데 `seq` 큰 30개, 그리고 30개 바깥으로 밀린 본인의 대기 글(AC10)."""
+    visible = {mid: seq for mid, seq in seqs.items()}
+    own = {mid: pending[mid] for mid in pending if owner[mid] == student}
+    visible.update(own)
+    top = sorted(visible, key=lambda mid: visible[mid], reverse=True)[:RECENT]
+    ids = set(top)
+    has_more = len(visible) > RECENT
+    outside = has_more and bool(set(own) - ids)
+    if has_more:
+        ids |= set(own)
+    return ids, has_more, outside
+
+
+async def run_approval(base: str, setup: dict, prof: httpx2.Client, per_student: int, seed: int,
+                       drop_one: bool) -> dict:
+    cid, sid = setup["cid"], setup["sid"]
+    rng = random.Random(seed)
+    if prof.put(f"/api/classrooms/{cid}/sessions/{sid}/chat-settings", json={"mode": "approval"}).status_code != 200:
+        raise RuntimeError("승인제로 바꾸지 못했습니다.")
+    gate = asyncio.Semaphore(50)
+
+    async def guarded(email: str) -> httpx2.AsyncClient:
+        async with gate:
+            return await enter(base, setup["token"], email)
+
+    entered = await asyncio.gather(*(guarded(e) for e in setup["emails"]))
+    limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+    students = [
+        httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
+        for e in entered
+    ]
+    await asyncio.gather(*(e.aclose() for e in entered))
+    teacher_http = httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, cookies=prof.cookies)
+    url = ws_url(base, cid)
+    chat_url = f"/api/class/{cid}/sessions/{sid}/chat"
+    live_url = f"/api/class/{cid}/sessions/{sid}/live"
+    sockets = []
+    teacher = None
+    listeners: list[asyncio.Task] = []
+    try:
+        for s in students:
+            ws = await connect(url, additional_headers={"Origin": base, "Cookie": cookie_header(s)}, open_timeout=30,
+                               max_queue=None)
+            await until(ws, "ready")
+            sockets.append(ws)
+        teacher = await connect(url, additional_headers={"Origin": base, "Cookie": cookie_header(prof)},
+                                open_timeout=30, max_queue=None)
+        await until(teacher, "ready")
+        if drop_one:
+            await sockets[0].close()  # 스크립트 점검용: 한 학생이 받지 못한다
+
+        received: list[dict[int, list[float]]] = [{} for _ in sockets]
+        owner: dict[int, int] = {}  # 글 번호 → 쓴 학생
+        pending_seq: dict[int, int] = {}  # 승인하지 않고 남긴 글 → seq
+        approved: dict[int, dict] = {}  # 승인한 글 → {sent, done, seq}
+        problems: list[str] = []
+        queue: asyncio.Queue = asyncio.Queue()
+        created_seen: set[int] = set()
+
+        async def listen(i: int, ws) -> None:
+            try:
+                async for raw in ws:
+                    message = json.loads(raw)
+                    if message["type"] == "chat.message":
+                        received[i].setdefault(message["message"]["id"], []).append(time.time())
+            except Exception:  # noqa: BLE001
+                return
+
+        async def listen_teacher() -> None:
+            try:
+                async for raw in teacher:
+                    message = json.loads(raw)
+                    if message["type"] != "chat.created" or message["message"].get("review") != "pending":
+                        continue
+                    m = message["message"]
+                    found = ANSWERED.fullmatch(m.get("body", ""))
+                    if found is None or m["id"] in created_seen:
+                        continue
+                    created_seen.add(m["id"])
+                    if int(found.group(2)) != 1:
+                        queue.put_nowait(m["id"])  # 첫 글은 승인하지 않고 둔다(뒤의 글이 쌓여 최근 30개 바깥으로 밀린다)
+            except Exception:  # noqa: BLE001
+                return
+
+        async def approver() -> None:
+            """교수 1명: 알려 주는 대로 하나씩 승인한다."""
+            while True:
+                mid = await queue.get()
+                if mid is None:
+                    return
+                sent = time.time()
+                try:
+                    r = await teacher_http.post(f"/api/classrooms/{cid}/sessions/{sid}/chat/{mid}/approve")
+                except httpx2.HTTPError as err:
+                    problems.append(f"승인 {mid}: {type(err).__name__}")
+                    continue
+                done = time.time()
+                if r.status_code != 200 or r.json()["message"].get("review") != "approved":
+                    problems.append(f"승인 {mid}: {r.status_code} {r.text[:80]}")
+                    continue
+                approved[mid] = {"sent": sent, "done": done, "seq": r.json()["message"]["seq"]}
+
+        listeners = [asyncio.create_task(listen(i, ws)) for i, ws in enumerate(sockets)]
+        listeners.append(asyncio.create_task(listen_teacher()))
+        approver_task = asyncio.create_task(approver())
+
+        async def refetch_all() -> list[dict]:
+            start = asyncio.Event()
+
+            async def one(s: httpx2.AsyncClient) -> dict:
+                await start.wait()
+                t0 = time.perf_counter()
+                r = await s.get(live_url)
+                ms = (time.perf_counter() - t0) * 1000
+                if r.status_code != 200:
+                    return {"ms": ms, "failure": f"HTTP {r.status_code}"}
+                chat = r.json()["chat"]
+                return {"ms": ms, "bytes": len(r.content), "ids": [m["id"] for m in chat["messages"]],
+                        "has_more": chat.get("has_more"), "window_seq": chat.get("window_seq"),
+                        "seqs": [m.get("seq") for m in chat["messages"]]}
+
+            tasks = [asyncio.create_task(one(s)) for s in students]
+            await asyncio.sleep(0.1)
+            start.set()
+            return await asyncio.gather(*tasks)
+
+        empty = await refetch_all()
+        posts: list[dict] = []
+        starts = [rng.uniform(0, GAP_SECONDS) for _ in students]
+
+        async def write(i: int, began: float) -> None:
+            for k in range(per_student):
+                await asyncio.sleep(max(0.0, began + starts[i] + k * GAP_SECONDS - time.perf_counter()))
+                key = uuid.uuid4().hex
+                for _ in range(5):
+                    try:
+                        r = await students[i].post(chat_url, json={"body": f"학생{i}의 {k + 1}번째 글", "client_key": key})
+                    except httpx2.HTTPError as err:
+                        problems.append(f"학생{i}: {type(err).__name__}")
+                        break
+                    if r.status_code == 429 and "retry_after" in r.json():
+                        await asyncio.sleep(float(r.json()["retry_after"]) + 0.05)
+                        continue
+                    if r.status_code != 201:
+                        problems.append(f"학생{i}: {r.status_code} {r.text[:80]}")
+                        break
+                    m = r.json()["message"]
+                    if m.get("review") != "pending":
+                        problems.append(f"학생{i}: 응답에 승인 대기 표시가 없음")
+                    posts.append({"id": m["id"], "seq": m["seq"], "student": i, "k": k + 1})
+                    owner[m["id"]] = i
+                    break
+                else:
+                    problems.append(f"학생{i}: 제한에 계속 걸림")
+
+        began = time.perf_counter() + 0.2
+        await asyncio.gather(*(write(i, began) for i in range(len(students))))
+        expected_approvals = sum(1 for p in posts if p["k"] != 1)
+        deadline = time.perf_counter() + 120
+        while len(approved) < expected_approvals and time.perf_counter() < deadline:
+            await asyncio.sleep(0.05)
+        queue.put_nowait(None)
+        await approver_task
+        await asyncio.sleep(SETTLE_SECONDS)
+        settled = time.time()
+        for p in posts:
+            if p["k"] == 1:
+                pending_seq[p["id"]] = p["seq"]
+
+        refetched = await refetch_all()
+        alone = []
+        for _ in range(5):
+            t0 = time.perf_counter()
+            r = await students[-1].get(live_url)
+            alone.append((time.perf_counter() - t0) * 1000)
+            if r.status_code != 200:
+                raise RuntimeError(f"다시 받지 못했습니다: {r.status_code}")
+    finally:
+        for ws in [*sockets, *([teacher] if teacher is not None else [])]:
+            await ws.close()
+        await asyncio.gather(*listeners, return_exceptions=True)
+        await teacher_http.aclose()
+        await asyncio.gather(*(s.aclose() for s in students))
+
+    deliveries, lost, late, duplicates = [], 0, 0, 0
+    for mid, a in approved.items():
+        for per in received:
+            got = per.get(mid)
+            if not got:
+                lost += 1
+                continue
+            duplicates += len(got) - 1
+            if got[0] > settled:
+                late += 1
+                continue
+            deliveries.append((got[0] - a["sent"]) * 1000)
+    leaked = sum(1 for per in received for mid in pending_seq if mid in per)  # 승인하지 않은 글이 공개로 나갔다
+    seqs = {mid: a["seq"] for mid, a in approved.items()}
+    mismatch = 0
+    for i, r in enumerate(refetched):
+        if "ids" not in r:
+            continue
+        want, more, outside = approval_expected(seqs, owner, pending_seq, i)
+        wrong_set = set(r["ids"]) != want or r["has_more"] is not more or (r["window_seq"] is not None) is not outside
+        if wrong_set or r["seqs"] != sorted(r["seqs"]):  # 목록은 `seq` 순서다
+            mismatch += 1
+    return {
+        "posts": posts,
+        "approved": approved,
+        "approve_ms": [(a["done"] - a["sent"]) * 1000 for a in approved.values()],
+        "deliveries": deliveries,
+        "lost": lost + late,
+        "late": late,
+        "duplicates": duplicates,
+        "leaked": leaked,
+        "receivers": len(received) - (1 if drop_one else 0),
+        "problems": problems,
+        "pending_left": len(pending_seq),
+        "refetched": refetched,
+        "refetch_mismatch": mismatch,
+        "refetch_empty_ms": [r["ms"] for r in empty if "failure" not in r],
+        "refetch_alone_ms": alone,
+    }
+
+
+def is_bad_approval(result: dict, posted: int, db_messages: int, db_holds: int, db_approves: int, within: bool,
+                    refetch_failures: dict) -> bool:
+    """승인제 측정이 실패인지(종료 코드 1). 정상 서버에서는 늘 0인 값이 많아 테스트가 직접 부른다."""
+    return bool(
+        result["lost"] or result["duplicates"] or result["problems"] or result["leaked"] or refetch_failures
+        or result["refetch_mismatch"] or db_messages != posted or db_holds != posted
+        or db_approves != len(result["approved"]) or len(result["approved"]) != posted - result["pending_left"]
+        or not within
+    )
+
+
+def main_approval(args: argparse.Namespace) -> int:
+    n = args.students
+    per_student = 5 if args.per_student == 3 else args.per_student  # 기본은 승인 대기 상한(5)
+    workdir = Path(tempfile.mkdtemp(prefix="load-chat-"))
+    db = workdir / "app.db"
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    proc = start_server(port, db)
+    try:
+        prof = professor(base)
+        try:
+            setup = setup_class(prof, n)
+            started = time.perf_counter()
+            result = asyncio.run(run_approval(base, setup, prof, per_student, args.seed, args.self_check_fail))
+            elapsed = time.perf_counter() - started
+        finally:
+            prof.close()
+        conn = sqlite3.connect(db)
+        db_messages = conn.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE session_id = ? AND author_kind = 'student'", (setup["sid"],)
+        ).fetchone()[0]
+        db_holds, db_approves = (
+            conn.execute("SELECT COUNT(*) FROM chat_listing WHERE session_id = ? AND kind = ?", (setup["sid"], kind)).fetchone()[0]
+            for kind in ("hold", "approve")
+        )
+        conn.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    posted = len(result["posts"])
+    refetched = result["refetched"]
+    refetch_ok = [r for r in refetched if "failure" not in r]
+    refetch_failures: dict[str, int] = {}
+    for r in refetched:
+        if "failure" in r:
+            refetch_failures[r["failure"]] = refetch_failures.get(r["failure"], 0) + 1
+    delivery, refetch = stats(result["deliveries"]), stats([r["ms"] for r in refetch_ok])
+    within = delivery["p95"] <= LIMIT_MS and refetch["p95"] <= LIMIT_MS
+    approved = len(result["approved"])
+    report = {
+        "students": n,
+        "scenario": "approval",
+        "per_student": per_student,
+        "posted": posted,
+        "db_messages": db_messages,
+        "db_holds": db_holds,
+        "db_approves": db_approves,
+        "approved": approved,
+        "pending_left": result["pending_left"],
+        "receivers": result["receivers"],
+        "expected_deliveries": approved * result["receivers"],
+        "delivered": len(result["deliveries"]),
+        "lost": result["lost"],
+        "late": result["late"],
+        "duplicates": result["duplicates"],
+        "leaked": result["leaked"],
+        "approve_request_ms": stats(result["approve_ms"]),
+        "delivery_after_approve_ms": delivery,
+        "refetch_ms": refetch,
+        "refetch_bytes": stats([r["bytes"] for r in refetch_ok]),
+        "refetch_messages": sorted({len(r["ids"]) for r in refetch_ok}),
+        "refetch_failures": refetch_failures,
+        "refetch_mismatch": result["refetch_mismatch"],
+        "refetch_has_more": sum(1 for r in refetch_ok if r.get("has_more") is True),
+        "refetch_with_window_seq": sum(1 for r in refetch_ok if r.get("window_seq") is not None),
+        "refetch_empty_ms": stats(result["refetch_empty_ms"]),
+        "refetch_alone_ms": stats(result["refetch_alone_ms"]),
+        "problems": result["problems"][:10],
+        "problem_count": len(result["problems"]),
+        "elapsed_seconds": round(elapsed, 1),
+        "within_limits": within,
+    }
+    bad = is_bad_approval(result, posted, db_messages, db_holds, db_approves, within, refetch_failures)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(f"승인제: 학생 {n}명이 글 {per_student}개씩 보내고 교수 1명이 하나씩 승인함: 저장 {posted}개 (DB {db_messages}개), "
+              f"승인 {approved}개, 승인하지 않고 둔 글 {result['pending_left']}개")
+        print(f"승인 요청 응답: p50 {report['approve_request_ms']['p50']}ms, p95 {report['approve_request_ms']['p95']}ms")
+        print(f"승인 뒤 전달(승인 요청을 보낸 때부터 학생 화면이 받을 때까지): p50 {delivery['p50']}ms, p95 {delivery['p95']}ms, "
+              f"최대 {delivery['max']}ms (기준 p95 {LIMIT_MS}ms {'이내' if delivery['p95'] <= LIMIT_MS else '초과'})")
+        print(f"유실 {result['lost']}건(늦게 닿음 {result['late']}건 포함), 중복 {result['duplicates']}건, "
+              f"승인하지 않은 글이 새어 나간 것 {result['leaked']}건 (받아야 할 것 {approved * result['receivers']}건, "
+              f"받은 것 {len(result['deliveries'])}건), 어긋난 답 {len(result['problems'])}건")
+        for p in report["problems"]:
+            print(f"  - {p}")
+        print(f"다시 받기(학생 {len(refetched)}명 동시): p50 {refetch['p50']}ms, p95 {refetch['p95']}ms, 최대 {refetch['max']}ms "
+              f"(기준 p95 {LIMIT_MS}ms {'이내' if refetch['p95'] <= LIMIT_MS else '초과'}), 크기 최대 {report['refetch_bytes']['max']:.0f}바이트, "
+              f"글 {report['refetch_messages']}개, 본인 대기 글 예외 {report['refetch_with_window_seq']}명, "
+              f"기대와 다른 목록 {result['refetch_mismatch']}건, 실패 {refetch_failures or 0}")
+        print(f"  견줄 값: 글이 없을 때 {len(refetched)}명 동시 p95 {report['refetch_empty_ms']['p95']}ms, "
+              f"다 쓴 뒤 한 명만 p50 {report['refetch_alone_ms']['p50']}ms")
+    return 1 if bad else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="200명 채팅 측정")
     parser.add_argument("--students", type=int, default=200)
     parser.add_argument("--seconds", type=float, default=60, help="학생들이 글을 쓰는 시간")
-    parser.add_argument("--scenario", choices=("class", "limit"), default="class",
-                        help="class: 학생마다 몇 개를 몰림에 섞어(가), limit: 3초마다 끝까지(나)")
+    parser.add_argument("--scenario", choices=("class", "limit", "approval"), default="class",
+                        help="class: 학생마다 몇 개를 몰림에 섞어(가), limit: 3초마다 끝까지(나), approval: 승인제(다, 007)")
     parser.add_argument("--per-student", type=int, default=3, help="class에서 학생마다 쓰는 글 수")
     parser.add_argument("--seed", type=int, default=4)
     parser.add_argument("--reconnect", type=int, default=None,
@@ -463,6 +813,8 @@ def main() -> int:
     # 이전 글의 경계가 내려가지 않는 서버를 흉내 낸다(스크립트 점검용, 무한히 돌지 않고 실패하는지)
     parser.add_argument("--self-check-stuck-older", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.scenario == "approval":
+        return main_approval(args)
     n = args.students
 
     workdir = Path(tempfile.mkdtemp(prefix="load-chat-"))

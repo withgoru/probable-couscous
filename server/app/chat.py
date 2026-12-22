@@ -22,17 +22,20 @@ from app.chat_messages import (
     chat_state,
     find_press,
     hidden,
+    hold_waiting,
+    insert_listing,
     insert_message,
     load_message,
     recent_messages,
     session_messages,
     view,
+    waiting_count,
 )
 from app.class_access import guard_class
 from app.class_state import NO_STORE, viewable_session
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
-from app.realtime import PROFESSOR_ONLY, publish_class
+from app.realtime import PROFESSOR_ONLY, PUBLIC_ONLY, publish_class
 from app.sessions import load_session
 
 router = APIRouter()
@@ -43,32 +46,49 @@ PostGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_POST, load_classr
 ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
 ModerateGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_MODERATE, load_classroom))]
 
-BAD_MODE = "채팅 시작 모드는 자유 또는 읽기 전용 중에서 골라 주세요."
+BAD_MODE = "채팅 시작 모드는 자유, 승인제, 읽기 전용 중에서 골라 주세요."
+MODES = ("free", "approval", "read_only")
 
 
 class ChatStartMode(BaseModel):
-    # 형식 검사는 직접 해서 한국어 안내를 준다
+    # 형식 검사는 직접 해서 한국어 안내를 준다. `read_only`는 호환 기간(T010 전까지)의 옛 요청이다
+    mode: object = None
     read_only: object = None
+
+
+def _wanted_mode(body: ChatStartMode, current: str, error: str) -> str:
+    """요청이 바라는 모드. `mode`(3단)가 정식이고, 옛 `read_only`(불리언)도 받는다. 둘을 함께 보내면 422.
+
+    옛 요청은 읽기 전용 여부만 다루므로 승인제를 자유로 덮어쓰지 않는다(`read_only: false`이고 지금 승인제면 그대로).
+    """
+    sent = body.model_fields_set
+    if "mode" in sent and "read_only" in sent:
+        raise HTTPException(status_code=422, detail=error)
+    if "mode" in sent:
+        mode = body.mode
+        if type(mode) is not str or mode not in MODES:
+            raise HTTPException(status_code=422, detail=error)
+        return mode
+    if "read_only" in sent:
+        read_only = body.read_only
+        if type(read_only) is not bool:  # 1·0, "true"는 받지 않는다
+            raise HTTPException(status_code=422, detail=error)
+        if read_only:
+            return "read_only"
+        return current if current != "read_only" else "free"
+    raise HTTPException(status_code=422, detail=error)
 
 
 @router.put("/api/classrooms/{classroom_id}/chat-start-mode")
 def set_chat_start_mode(body: ChatStartMode, granted: ManageGuard, db: Db, request: Request):
-    """강좌의 채팅 시작 모드(AC11). 다음에 시작하는 수업부터 쓰인다. 바뀌었을 때만 강좌 범위로 기록한다(C6)."""
-    if type(body.read_only) is not bool:  # 1·0, "true"는 받지 않는다
-        raise HTTPException(status_code=422, detail=BAD_MODE)
-    read_only = body.read_only
+    """강좌의 채팅 시작 모드(AC1, AC11). 다음에 시작하는 수업부터 쓰인다. 바뀌었을 때만 강좌 범위로 기록한다(C6)."""
     classroom_id = granted.resource.id
     now = request.app.state.clock.now()
     with transaction(db):
-        (before,) = db.execute(
-            "SELECT chat_start_mode = 'read_only' FROM classrooms WHERE id = ?", (classroom_id,)
-        ).fetchone()
-        if bool(before) != read_only:
-            # 007 T002: 열은 3단 모드(자유·승인제·읽기 전용)다. 이 요청은 아직 읽기 전용 여부만 다룬다(T006)
-            db.execute(
-                "UPDATE classrooms SET chat_start_mode = ? WHERE id = ?",
-                ("read_only" if read_only else "free", classroom_id),
-            )
+        (before,) = db.execute("SELECT chat_start_mode FROM classrooms WHERE id = ?", (classroom_id,)).fetchone()
+        mode = _wanted_mode(body, before, BAD_MODE)
+        if before != mode:
+            db.execute("UPDATE classrooms SET chat_start_mode = ? WHERE id = ?", (mode, classroom_id))
             # 강좌 설정이라 회차 번호가 없다(plan 데이터 모델)
             events.record_event(
                 db,
@@ -77,10 +97,10 @@ def set_chat_start_mode(body: ChatStartMode, granted: ManageGuard, db: Db, reque
                 "professor",
                 granted.actor.github_id,
                 None,
-                {"from": bool(before), "to": read_only},
+                {"from": before, "to": mode},
                 now,
             )
-    return {"chat_start_read_only": read_only}
+    return {"chat_start_mode": mode, "chat_start_read_only": mode == "read_only"}
 
 
 # --- 글 보내기(AC2~AC6, AC10, AC14, T005) ------------------------------------------------------
@@ -91,6 +111,8 @@ BAD_KEY = "요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다�
 NOT_LIVE = "진행 중인 수업에서만 쓸 수 있습니다."
 READ_ONLY = "교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다."  # 스펙 AC9
 SLOW_DOWN = "잠시 뒤에 보내 주세요."  # 스펙 AC4
+TOO_MANY_WAITING = "승인 대기 중인 글이 많습니다. 잠시 뒤에 보내 주세요."  # 스펙 AC3(007)
+WAITING_MAX = 5  # 승인제에서 한 학생이 한 회차에 둘 수 있는 승인 대기 글(007 AC3)
 NOT_ON_ROSTER = "이 강좌에 입장한 학생만 글을 쓸 수 있습니다. 강좌 링크를 다시 열어 입장해 주세요."  # authz와 같은 문구
 
 
@@ -155,6 +177,10 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
                 raise HTTPException(status_code=409, detail=NOT_LIVE)
             if is_student and session["chat_mode"] == "read_only":
                 raise HTTPException(status_code=409, detail=READ_ONLY)
+            approval = is_student and session["chat_mode"] == "approval"
+            # 쓰기 잠금 안에서 센다: 동시에 온 여섯 번째 전송이 둘 다 통과하지 못한다. 3초 제한은 아직 쓰지 않았다(AC3)
+            if approval and waiting_count(db, session_id, actor.membership_id) >= WAITING_MAX:
+                return JSONResponse(status_code=429, content={"detail": TOO_MANY_WAITING})
             try:
                 text = clean_body(body.body)
             except BodyError as err:
@@ -171,7 +197,8 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
                         headers={"Retry-After": str(left)},
                     )
                 taken_at = now
-            visible_at = now + BUMPER if is_student else now
+            # 승인제 학생 글은 공개 시각이 없다(보낸 시각과 같게 두고 `hold`로 쓴다). 승인해야 공개된다
+            visible_at = now + BUMPER if is_student and not approval else now
             message_id = insert_message(
                 db,
                 classroom_id,
@@ -183,13 +210,20 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
                 client_key,
                 now,
                 visible_at,
+                "hold" if approval else "post",
             )
             row = load_message(db, message_id)
     except Exception:
         if taken_at is not None:  # 저장하지 못한 보내기는 세지 않는다
             limiter.release(limiter_key, taken_at)
         raise
-    if is_student:
+    if approval:
+        # 운영 화면에만, 대기 모양으로. 다른 학생·프로젝터는 승인될 때까지 아무것도 받지 않는다. 공개 작업에도 넣지 않는다
+        publish_class(
+            request, classroom_id, "chat.created", to=PROFESSOR_ONLY, session_id=session_id,
+            message=chat_state(row, "professor", False, now, None),
+        )
+    elif is_student:
         publish_class(
             request, classroom_id, "chat.created", to=PROFESSOR_ONLY, session_id=session_id,
             message=view(row, "professor"),
@@ -197,11 +231,9 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
         request.app.state.chat_releaser.schedule(row["id"], visible_at)
     else:
         publish_class(request, classroom_id, "chat.message", session_id=session_id, message=view(row, "public"))
-    return {"message": view(row, _own(is_student))}
-
-
-def _own(is_student: bool):
-    return "author" if is_student else "public"
+    if is_student:
+        return {"message": chat_state(row, "student", False, now, actor.membership_id)}
+    return {"message": view(row, "public")}
 
 
 # --- 끝난 회차 다시 보기의 채팅(AC8, T007) ----------------------------------------------------
@@ -286,7 +318,11 @@ def admin_messages(session_id: int, granted: ManageGuard, db: Db, request: Reque
         load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
         listed = session_messages(db, classroom_id, session_id, "professor", request.app.state.clock.now())
     return {
-        "messages": [{k: m[k] for k in _ADMIN_FIELDS} for m in listed if m["author"] == "student"]
+        "messages": [
+            {**{k: m[k] for k in _ADMIN_FIELDS}, **({"review": m["review"]} if "review" in m else {})}
+            for m in listed
+            if m["author"] == "student"
+        ]
     }
 
 
@@ -298,22 +334,31 @@ MESSAGE_NOT_FOUND = "찾을 수 없는 글입니다."
 _MODERATION_ORDER = threading.Lock()
 
 
+APPROVE_NOT_LIVE = "진행 중인 수업에서만 승인할 수 있습니다."
+
+
 def _moderate(
     request: Request, db: sqlite3.Connection, granted: Granted, session_id: int, message_id: int,
-    action: Literal["hide", "restore"],
+    action: Literal["hide", "restore", "approve"],
 ) -> dict:
-    """숨기거나 복원한다. 이미 그 상태면 기록하지 않고 그대로 돌려준다(C6: 바뀔 때만 쌓는다).
+    """숨기거나 복원하거나 승인한다. 이미 그 상태면 기록하지 않고 그대로 돌려준다(C6: 바뀔 때만 쌓는다).
 
     알림은 기록을 커밋한 뒤에 보낸다(C13). 공개 작업(T006)은 숨김 여부를 읽고 알리는 것까지 쓰기 잠금 안에서 하므로,
     공개 전에 커밋된 숨김은 그 글을 막고, 공개가 먼저 끝났으면 이 숨김 알림이 공개 알림 뒤에 간다.
+    - 승인(007 AC4): 진행 중인 회차에서 마지막 행이 `hold`이고 숨기지 않은 글만 `approve`를 쌓는다(`seq` 맨 뒤).
+      이미 승인됐거나 숨겼거나 승인제 글이 아니면 변화 없이 현재 상태를 돌려준다. 종료 회차는 409(AC12).
+    - 복원(AC7): 마지막 행이 `hold`인 글은 공개하지 않고 운영 화면만 바꾼다.
+    - 운영 화면(`PROFESSOR_ONLY`)은 `chat.created`로 같은 번호의 글을 바꾸고, 학생·프로젝터(`PUBLIC_ONLY`)는 `chat.message`를 받는다.
     """
     classroom_id = granted.resource.id
     with _MODERATION_ORDER:
         with transaction(db):
             now = request.app.state.clock.now()
-            load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
+            session = load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
+            if action == "approve" and session["status"] != "live":
+                raise HTTPException(status_code=409, detail=APPROVE_NOT_LIVE)
             row = load_message(db, message_id)
-            # 이 강좌·이 회차의 학생 글만(교수 글은 숨기지 않는다, AC15). 아니면 있는지도 알리지 않는다
+            # 이 강좌·이 회차의 학생 글만(교수·조교 글은 숨기지도 승인하지도 않는다, AC5). 아니면 있는지도 알리지 않는다
             if (
                 row is None
                 or row["classroom_id"] != classroom_id
@@ -322,22 +367,45 @@ def _moderate(
             ):
                 raise HTTPException(status_code=404, detail=MESSAGE_NOT_FOUND)
             was_hidden = hidden(db, message_id)
-            changed = was_hidden != (action == "hide")
-            if changed:
-                db.execute(
-                    "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, "
-                    "created_at) VALUES (?, ?, ?, ?, 'professor', ?, ?)",
-                    (classroom_id, session_id, message_id, action, granted.actor.github_id, now.isoformat()),
-                )
-        shaped = {**view(row, "professor"), "hidden": action == "hide" if changed else was_hidden}
-        if changed and action == "hide":
+            if action == "approve":
+                changed = row["listing_kind"] == "hold" and not was_hidden
+                if changed:
+                    insert_listing(
+                        db, classroom_id, session_id, message_id, "approve", "professor", granted.actor.github_id, now
+                    )
+                    row = load_message(db, message_id)  # 새 `seq`와 마지막 행
+                now_hidden = was_hidden
+            else:
+                changed = was_hidden != (action == "hide")
+                if changed:
+                    db.execute(
+                        "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, "
+                        "created_at) VALUES (?, ?, ?, ?, 'professor', ?, ?)",
+                        (classroom_id, session_id, message_id, action, granted.actor.github_id, now.isoformat()),
+                    )
+                now_hidden = action == "hide" if changed else was_hidden
+        shaped = chat_state(row, "professor", now_hidden, now, None)
+        public = view(row, "public")
+        if not changed:
+            pass
+        elif action == "hide":
             # 모두에게. 학생은 그 글을 빼고(본인은 숨김 안내로 바꾸고), 프로젝터는 빼고, 교수는 숨김 표시로 바꾼다
             publish_class(request, classroom_id, "chat.hidden", session_id=session_id, message_id=message_id)
-        elif changed and datetime.fromisoformat(row["visible_at"]) <= now:
-            # 이미 공개 시각이 지난 글: 모두에게 다시 낸다(원래 자리, AC18)
-            publish_class(request, classroom_id, "chat.message", session_id=session_id, message=view(row, "public"))
-        elif changed:
-            # 공개 전에 복원: 공개 작업이 그 시각에 처음 낸다. 지금은 다른 교수 화면만 따라오게 한다
+        elif action == "approve":
+            publish_class(
+                request, classroom_id, "chat.message", to=PUBLIC_ONLY, session_id=session_id, message=public
+            )
+            publish_class(request, classroom_id, "chat.created", to=PROFESSOR_ONLY, session_id=session_id, message=shaped)
+        elif row["listing_kind"] != "hold" and (
+            row["listing_kind"] == "approve" or datetime.fromisoformat(row["visible_at"]) <= now
+        ):
+            # 이미 공개 상태인 글: 학생·프로젝터에게 다시 낸다(원래 자리, AC18). 운영 화면은 교체 이벤트를 받는다
+            publish_class(
+                request, classroom_id, "chat.message", to=PUBLIC_ONLY, session_id=session_id, message=public
+            )
+            publish_class(request, classroom_id, "chat.created", to=PROFESSOR_ONLY, session_id=session_id, message=shaped)
+        else:
+            # 승인 대기(`hold`) 글이나 공개 전에 복원: 공개하지 않는다. 운영 화면만 바꾼다(공개 작업이 그 시각에 처음 낸다, AC7)
             publish_class(request, classroom_id, "chat.created", to=PROFESSOR_ONLY, session_id=session_id, message=shaped)
     return {"message": shaped}
 
@@ -355,74 +423,101 @@ def restore_message(session_id: int, message_id: int, granted: ModerateGuard, db
     return _moderate(request, db, granted, session_id, message_id, "restore")
 
 
+@router.post(_MODERATE + "approve")
+def approve_message(session_id: int, message_id: int, granted: ModerateGuard, db: Db, request: Request):
+    return _moderate(request, db, granted, session_id, message_id, "approve")
+
+
 # --- 읽기 전용과 프로젝터 표시(AC9, AC10, AC20, AC22, T009) ----------------------------------------
 
 BAD_SETTINGS = "채팅 설정 값이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도해 주세요."
 SETTINGS_NOT_LIVE = "진행 중인 수업에서만 채팅 설정을 바꿀 수 있습니다."
-# 바꿀 수 있는 값: (요청의 이름, 회차의 열, 기록 종류). 읽기 전용은 3단 모드 열(`chat_mode`)의 한 값이다(007 T002)
-_SETTINGS = (
-    ("read_only", "chat_mode", "chat_mode_changed"),
-    ("on_projector", "chat_on_projector", "chat_projector_changed"),
-)
 
 
 class ChatSettings(BaseModel):
-    # 형식 검사는 직접 해서 한국어 안내를 준다. 보내지 않은 값은 그대로 둔다
+    # 형식 검사는 직접 해서 한국어 안내를 준다. 보내지 않은 값은 그대로 둔다. `read_only`는 호환 기간의 옛 요청이다
+    mode: object = None
     read_only: object = None
     on_projector: object = None
 
 
 @router.put("/api/classrooms/{classroom_id}/sessions/{session_id}/chat-settings")
 def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuard, db: Db, request: Request):
-    """회차의 읽기 전용·프로젝터 표시를 바꾼다. 진행 중인 수업만(예정 회차에 미리 켜 두지 않게, T004 노트).
+    """회차의 채팅 모드(자유·승인제·읽기 전용)와 프로젝터 표시를 바꾼다. 진행 중인 수업만(T004 노트).
 
     바뀐 값이 있으면 같은 트랜잭션에서 회차 `version`을 한 번 올리고 값마다 회차 번호와 함께 기록한 뒤(C6), 커밋하고
-    `chat.settings`를 모두에게 보낸다(C13). 같은 값이면 아무것도 하지 않는다. 읽기 전용은 새 글만 막고
-    이미 보낸 대기 글은 그대로 공개된다(plan).
+    `chat.settings`를 모두에게 보낸다(C13). 같은 값이면 아무것도 하지 않는다.
+    - 자유 → 승인제: 쓰기 잠금을 얻은 뒤 읽은 지금 시각으로, 아직 공개 시각이 오지 않은 학생 글에 `hold`를 쌓고
+      커밋 뒤 `chat.held`(글 번호만)를 낸다. 정각이면 이미 공개 상태라 쌓지 않는다. 공개 작업과는 먼저 커밋된 쪽이 이긴다(AC8).
+    - 승인제 → 자유: 기존 `hold`는 그대로다. 읽기 전용은 새 글만 막고 대기 글은 그대로 남는다(AC9).
     """
     sent = body.model_fields_set
-    wanted: dict[str, bool] = {}
-    for name, _, _ in _SETTINGS:
-        if name in sent:
-            value = getattr(body, name)
-            if type(value) is not bool:  # 1·0, "true", null은 받지 않는다
-                raise HTTPException(status_code=422, detail=BAD_SETTINGS)
-            wanted[name] = value
-    if not wanted:
+    if "mode" in sent and "read_only" in sent:
+        raise HTTPException(status_code=422, detail=BAD_SETTINGS)
+    if "mode" in sent and (type(body.mode) is not str or body.mode not in MODES):
+        raise HTTPException(status_code=422, detail=BAD_SETTINGS)
+    if "read_only" in sent and type(body.read_only) is not bool:  # 1·0, "true", null은 받지 않는다
+        raise HTTPException(status_code=422, detail=BAD_SETTINGS)
+    if "on_projector" in sent and type(body.on_projector) is not bool:
+        raise HTTPException(status_code=422, detail=BAD_SETTINGS)
+    if not sent & {"mode", "read_only", "on_projector"}:
         raise HTTPException(status_code=422, detail=BAD_SETTINGS)
     classroom_id = granted.resource.id
-    with transaction(db):
-        now = request.app.state.clock.now()
-        load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
-        row = db.execute(
-            "SELECT status, chat_mode, chat_on_projector, version FROM class_sessions "
-            "WHERE id = ? AND classroom_id = ?",
-            (session_id, classroom_id),
-        ).fetchone()
-        if row["status"] != "live":
-            raise HTTPException(status_code=409, detail=SETTINGS_NOT_LIVE)
-        current = {"read_only": row["chat_mode"] == "read_only", "on_projector": bool(row["chat_on_projector"])}
-        changed = [(name, column, kind) for name, column, kind in _SETTINGS if name in wanted and wanted[name] != current[name]]
-        version = row["version"]
-        for name, column, kind in changed:
-            # 읽기 전용을 켜면 `read_only`, 끄면 `free`(승인제는 T006)
-            value = ("read_only" if wanted[name] else "free") if name == "read_only" else int(wanted[name])
-            db.execute(
-                f"UPDATE class_sessions SET {column} = ? WHERE id = ? AND classroom_id = ?",
-                (value, session_id, classroom_id),
-            )
-            events.record_event(
-                db, classroom_id, kind, "professor", granted.actor.github_id, None,
-                {"session_id": session_id, name: wanted[name]}, now,
-            )
-            current[name] = wanted[name]
-        if changed:
-            db.execute(
-                "UPDATE class_sessions SET version = version + 1 WHERE id = ? AND classroom_id = ?",
+    held: list[int] = []
+    with _MODERATION_ORDER:  # 커밋부터 알림까지 한 줄로(숨김·승인과 같은 잠금)
+        with transaction(db):
+            now = request.app.state.clock.now()  # 쓰기 잠금을 얻은 뒤의 시각
+            load_session(db, classroom_id, session_id)  # 다른 강좌의 회차는 404
+            row = db.execute(
+                "SELECT status, chat_mode, chat_on_projector, version FROM class_sessions "
+                "WHERE id = ? AND classroom_id = ?",
                 (session_id, classroom_id),
-            )
-            version += 1
-    result = {**current, "version": version}
-    if changed:
-        publish_class(request, classroom_id, "chat.settings", session_id=session_id, **result)
+            ).fetchone()
+            if row["status"] != "live":
+                raise HTTPException(status_code=409, detail=SETTINGS_NOT_LIVE)
+            before = row["chat_mode"]
+            after = before
+            if "mode" in sent:
+                after = body.mode
+            elif "read_only" in sent:
+                after = "read_only" if body.read_only else ("free" if before == "read_only" else before)
+            projector = bool(row["chat_on_projector"])
+            wanted_projector = body.on_projector if "on_projector" in sent else projector
+            version = row["version"]
+            changed = False
+            if after != before:
+                db.execute(
+                    "UPDATE class_sessions SET chat_mode = ? WHERE id = ? AND classroom_id = ?",
+                    (after, session_id, classroom_id),
+                )
+                events.record_event(
+                    db, classroom_id, "chat_mode_changed", "professor", granted.actor.github_id, None,
+                    {"session_id": session_id, "from": before, "to": after}, now,
+                )
+                if before == "free" and after == "approval":
+                    held = hold_waiting(db, classroom_id, session_id, granted.actor.github_id, now)
+                changed = True
+            if wanted_projector != projector:
+                db.execute(
+                    "UPDATE class_sessions SET chat_on_projector = ? WHERE id = ? AND classroom_id = ?",
+                    (int(wanted_projector), session_id, classroom_id),
+                )
+                events.record_event(
+                    db, classroom_id, "chat_projector_changed", "professor", granted.actor.github_id, None,
+                    {"session_id": session_id, "on_projector": wanted_projector}, now,
+                )
+                changed = True
+            if changed:
+                db.execute(
+                    "UPDATE class_sessions SET version = version + 1 WHERE id = ? AND classroom_id = ?",
+                    (session_id, classroom_id),
+                )
+                version += 1
+        result = {
+            "mode": after, "read_only": after == "read_only", "on_projector": wanted_projector, "version": version,
+        }
+        if changed:
+            publish_class(request, classroom_id, "chat.settings", session_id=session_id, **result)
+            if held:
+                publish_class(request, classroom_id, "chat.held", session_id=session_id, message_ids=held)
     return result
