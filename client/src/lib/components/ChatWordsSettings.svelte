@@ -97,7 +97,7 @@
 	}
 </script>
 
-<section class="card gap-3 py-5" aria-labelledby="{uid}-title">
+<section class="card min-w-0 gap-3 py-5" aria-labelledby="{uid}-title">
 	<div class="card-header">
 		<h2 id="{uid}-title" class="card-title">채팅 금칙어</h2>
 		<p class="text-sm text-muted-foreground">
@@ -107,8 +107,8 @@
 	</div>
 	<div class="card-content flex min-w-0 flex-col gap-3">
 		{#if !archived}
-			<form onsubmit={add} class="flex flex-col gap-1.5" novalidate>
-				<div class="flex gap-2">
+			<form onsubmit={add} class="flex min-w-0 flex-col gap-1.5" novalidate>
+				<div class="flex min-w-0 gap-2">
 					<label for="{uid}-word" class="sr-only">금칙어</label>
 					<input
 						id="{uid}-word"
@@ -120,7 +120,7 @@
 						placeholder="낱말 (2~50자)"
 						aria-invalid={error ? 'true' : undefined}
 						aria-describedby="{uid}-hint {uid}-error"
-						class="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-invalid:border-destructive-strong"
+						class="h-11 w-full min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-invalid:border-destructive-strong"
 					/>
 					<button type="submit" class="btn btn-default shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled={busy || undefined}>
 						<Icon name="plus" />추가
