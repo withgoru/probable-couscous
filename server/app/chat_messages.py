@@ -69,8 +69,9 @@ def insert_message(
     client_key: str,
     now: datetime,
     visible_at: datetime,
+    kind: ListingKind = "post",
 ) -> int:
-    """글 한 개와 공개 순서 기록(`post`)을 함께 쓴다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다."""
+    """글 한 개와 공개 순서 기록(`post`, 승인제 학생 글은 `hold`)을 함께 쓴다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다."""
     message_id = db.execute(
         "INSERT INTO chat_messages(classroom_id, session_id, author_kind, membership_id, github_id, body, client_key, "
         "created_at, visible_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -87,7 +88,7 @@ def insert_message(
         ),
     ).lastrowid
     actor_ref = membership_id if author_kind == "student" else github_id
-    insert_listing(db, classroom_id, session_id, message_id, "post", author_kind, actor_ref, now)
+    insert_listing(db, classroom_id, session_id, message_id, kind, author_kind, actor_ref, now)
     return message_id
 
 
@@ -127,7 +128,7 @@ def view(row: sqlite3.Row | dict, viewer: Viewer) -> dict:
     }
     if viewer == "author":
         shaped["mine"] = True
-    if viewer in ("author", "professor") and _listing_kind_of(row) != "hold":
+    if viewer in ("author", "professor") and _listing_kind_of(row) not in ("hold", "approve"):
         shaped["pending_until"] = row["visible_at"]
     return shaped
 
@@ -263,6 +264,76 @@ def recent_query(before: bool = False) -> str:
         "SELECT 1 FROM chat_listing l2 WHERE l2.message_id = l.message_id AND l2.id > l.id"
         ") ORDER BY l.id DESC"
     )
+
+
+def last_listing_kind(db: sqlite3.Connection, message_id: int) -> str | None:
+    """글의 마지막 공개 순서 기록 종류. 기록이 없으면(옛 글) None."""
+    r = db.execute("SELECT kind FROM chat_listing WHERE message_id = ? ORDER BY id DESC LIMIT 1", (message_id,)).fetchone()
+    return None if r is None else r["kind"]
+
+
+def hold_waiting(
+    db: sqlite3.Connection, classroom_id: int, session_id: int, actor_ref: int | None, now: datetime
+) -> list[int]:
+    """자유 → 승인제 전환: 아직 공개 시각이 오지 않은 학생 글(마지막 행이 `post`)에 `hold`를 쌓는다. 글 번호들을 돌려준다.
+
+    쓰기 잠금 안에서 부른다. `visible_at <= now`인 글은 이미 공개 상태(정각 포함)라 건드리지 않는다.
+    숨겨 둔 글도 쌓는다(복원하면 승인 대기로 돌아가야 한다, AC7).
+    """
+    # SQLite 3.45 이하의 julianday()는 1ms 단위라 1µs 경계(예: 4.999999초)에서 파이썬 시각 비교와 어긋난다.
+    # SQL에서는 1초 여유로 좁히고, 정확한 경계 판정은 chat_state와 같은 datetime.fromisoformat 비교로 맞춘다.
+    rows = db.execute(
+        "SELECT m.id, m.visible_at FROM chat_messages m WHERE m.classroom_id = ? AND m.session_id = ? "
+        "AND m.author_kind = 'student' AND julianday(m.visible_at) >= julianday(?) - (1.0 / 86400.0) "
+        "AND (SELECT l.kind FROM chat_listing l WHERE l.message_id = m.id ORDER BY l.id DESC LIMIT 1) = 'post' "
+        "ORDER BY m.id",
+        (classroom_id, session_id, now.isoformat()),
+    ).fetchall()
+    waiting = [r["id"] for r in rows if datetime.fromisoformat(r["visible_at"]) > now]
+    for message_id in waiting:
+        insert_listing(db, classroom_id, session_id, message_id, "hold", "professor", actor_ref, now)
+    return waiting
+
+
+def waiting_count(db: sqlite3.Connection, session_id: int, membership_id: int) -> int:
+    """이 학생이 이 회차에 둔 승인 대기 글 수(마지막 행이 `hold`, 숨기지 않은 글). 자유 전환 뒤 남은 `hold`도 센다."""
+    (count,) = db.execute(
+        "SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = ? AND m.author_kind = 'student' "
+        "AND coalesce(m.membership_id, m.github_id, m.assistant_id) = ? "
+        "AND (SELECT l.kind FROM chat_listing l WHERE l.message_id = m.id ORDER BY l.id DESC LIMIT 1) = 'hold' "
+        "AND coalesce((SELECT cm.action FROM chat_moderation cm WHERE cm.message_id = m.id ORDER BY cm.id DESC LIMIT 1), "
+        "'restore') != 'hide'",
+        (session_id, membership_id),
+    ).fetchone()
+    return count
+
+
+def own_kept_outside_window(
+    db: sqlite3.Connection, classroom_id: int, session_id: int, membership_id: int, now: datetime, window_seq: int
+) -> list[dict]:
+    """최근 30개 바깥으로 밀려난 본인의 승인 대기·숨김 글(AC10). `seq` 순. 학생 화면의 `live`가 함께 돌려준다."""
+    rows = db.execute(
+        "SELECT l.id AS seq, l.kind AS listing_kind, m.id, m.classroom_id, m.session_id, m.author_kind, m.membership_id, "
+        "m.github_id, m.assistant_id, m.body, m.client_key, m.created_at, m.visible_at, mb.nickname, "
+        "(SELECT cm.action FROM chat_moderation cm WHERE cm.message_id = m.id AND cm.classroom_id = m.classroom_id "
+        "ORDER BY cm.id DESC LIMIT 1) AS latest_action "
+        "FROM chat_messages m "
+        "JOIN chat_listing l ON l.id = (SELECT l2.id FROM chat_listing l2 WHERE l2.message_id = m.id ORDER BY l2.id DESC LIMIT 1) "
+        "LEFT JOIN memberships mb ON mb.id = m.membership_id AND mb.classroom_id = m.classroom_id "
+        "WHERE m.session_id = ? AND m.author_kind = 'student' "
+        "AND coalesce(m.membership_id, m.github_id, m.assistant_id) = ? AND m.classroom_id = ? AND l.id < ? "
+        "ORDER BY l.id",
+        (session_id, membership_id, classroom_id, window_seq),
+    ).fetchall()
+    kept: list[dict] = []
+    for row in rows:
+        hidden_now = is_hidden(() if row["latest_action"] is None else (row["latest_action"],))
+        if row["listing_kind"] != "hold" and not hidden_now:
+            continue
+        item = chat_state(row, "student", hidden_now, now, membership_id)
+        if item is not None:
+            kept.append(item)
+    return kept
 
 
 def backfill_missing_listing(db: sqlite3.Connection) -> int:

@@ -367,11 +367,12 @@ def test_messages_cannot_be_edited_or_deleted(world):
     message_path = re.compile(r"/chat(/|$)")  # 글과 글 하나(…/chat/{번호}…). 설정(chat-settings)은 글이 아니다
     chat_paths = {(method, path) for method, path in registered_routes(world.app) if message_path.search(path)}
     assert not [p for p in chat_paths if p[0] in {"PUT", "PATCH", "DELETE"}]
-    # 글을 바꾸는 POST(…/edit 등)도 없다. 허용: 글쓰기, 숨김·복원(T008)
+    # 글을 바꾸는 POST(…/edit 등)도 없다. 허용: 글쓰기, 숨김·복원(T008), 승인(007 T008, 공개 순서 행만 더한다)
     allowed_posts = {
         "/api/class/{classroom_id}/sessions/{session_id}/chat",
         "/api/classrooms/{classroom_id}/sessions/{session_id}/chat/{message_id}/hide",
         "/api/classrooms/{classroom_id}/sessions/{session_id}/chat/{message_id}/restore",
+        "/api/classrooms/{classroom_id}/sessions/{session_id}/chat/{message_id}/approve",
     }
     assert {p for m, p in chat_paths if m == "POST"} <= allowed_posts
     assert ("POST", "/api/class/{classroom_id}/sessions/{session_id}/chat") in chat_paths

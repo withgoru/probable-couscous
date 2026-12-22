@@ -28,16 +28,22 @@ def older_ok(client, cid, sid, before, view=None):
 
 
 def follow_all(client, cid, sid, view=None):
-    """`live` 뒤 '더 보기'를 끝까지 따라가 모은 목록과 요청 수."""
+    """`live` 뒤 '더 보기'를 끝까지 따라가 모은 목록(화면처럼 `seq` 순, 겹치는 글은 한 번)과 요청 수.
+
+    007: `live`가 최근 30개 바깥의 본인 대기·숨김 글을 함께 줄 수 있다. 그때 '이전 글' 경계는 `window_seq`다(최근 30개의 가장 작은 `seq`).
+    """
     chat = live_chat(client, cid, sid, view=view)
     gathered = list(chat["messages"])
+    floor = chat.get("window_seq") or (gathered[0]["seq"] if gathered else None)
     more, pages = chat["has_more"], 0
     while more:
-        page = older_ok(client, cid, sid, gathered[0]["id"], view)
+        page = older_ok(client, cid, sid, floor, view)
         pages += 1
         assert page["messages"], "has_more였는데 빈 쪽이 왔다"
-        assert page["messages"][-1]["id"] < gathered[0]["id"]
-        gathered = page["messages"] + gathered
+        assert page["messages"][-1]["seq"] < floor
+        known = {m["id"] for m in gathered}
+        gathered = sorted([*(m for m in page["messages"] if m["id"] not in known), *gathered], key=lambda m: m["seq"])
+        floor = page["messages"][0]["seq"]
         more = page["has_more"]
     return gathered, pages
 

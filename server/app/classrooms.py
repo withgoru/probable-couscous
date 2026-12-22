@@ -54,10 +54,10 @@ def _clock(request: Request) -> Clock:
 
 ClockDep = Annotated[Clock, Depends(_clock)]
 
-# 007 T002: 응답은 기존 `chat_start_read_only`(불리언) 모양을 그대로 쓴다. 3단 모드(`chat_start_mode`)는 T006에서 응답에 더한다
+# 007 T006: 응답은 3단 `chat_start_mode`와, 호환 기간(T010 전까지)에는 파생 `chat_start_read_only`(불리언)를 함께 싣는다
 _ITEM_SQL = f"""
 SELECT c.id, c.name, c.section_name, c.status, c.archived_at, c.created_at, c.attendance_minutes,
-       c.chat_start_mode = 'read_only' AS chat_start_read_only,
+       c.chat_start_mode, c.chat_start_mode = 'read_only' AS chat_start_read_only,
        (SELECT COUNT(*) FROM roster_entries r
          WHERE r.classroom_id = c.id AND r.removed_at IS NULL) AS student_count,
        (SELECT COUNT(*) FROM class_sessions s

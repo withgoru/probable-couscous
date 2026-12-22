@@ -15,7 +15,7 @@ from test_chat_live import ids, live_chat
 from test_chat_post import live_class, post, recorder
 
 from app import chat
-from app.realtime import PROFESSOR_ONLY, class_room
+from app.realtime import PROFESSOR_ONLY, PUBLIC_ONLY, class_room
 
 NO_PERMISSION = "이 강좌에 대한 권한이 없습니다."
 NOT_FOUND = "찾을 수 없는 글입니다."
@@ -98,8 +98,12 @@ def test_restoring_a_public_message_puts_it_back_for_everyone(world):
     assert res.status_code == 200
     assert res.json()["message"]["hidden"] is False
     assert records(world, msg["id"]) == [("hide", 101), ("restore", 101)]
-    [(room, event, _)] = rec.published
-    assert (room, event["type"], "to" in event) == (class_room(cid), "chat.message", False)
+    # 007: 학생·프로젝터에는 공개 모양(`PUBLIC_ONLY`), 운영 화면에는 같은 번호를 바꾸는 `chat.created`
+    [(room, event, _), (_, ops, _)] = rec.published
+    assert (room, event["type"], event["to"]) == (class_room(cid), "chat.message", PUBLIC_ONLY)
+    assert (ops["type"], ops["to"], ops["message"]["id"], ops["message"]["hidden"]) == (
+        "chat.created", PROFESSOR_ONLY, msg["id"], False,
+    )
     assert event["message"] == {  # 공개 모양(쓴 학생의 화면은 가지고 있던 mine을 지킨다, T007 노트)
         "id": msg["id"],
         "seq": msg["seq"],
@@ -204,7 +208,8 @@ def test_hide_and_restore_at_once_tell_screens_in_commit_order(world):
     world.app.state.bus = Probe()
     moderate(prof, cid, sid, mid)
     second[0].join(10)
-    assert seen == [("chat.hidden", 1), ("chat.message", 2)]  # 복원은 숨김 알림이 나간 뒤에야 커밋된다
+    # 복원은 숨김 알림이 나간 뒤에야 커밋된다. 복원은 학생·프로젝터에 `chat.message`, 운영 화면에 `chat.created`(007)
+    assert seen == [("chat.hidden", 1), ("chat.message", 2), ("chat.created", 2)]
 
 
 def test_restoring_after_the_release_skipped_it_goes_out_at_once(world):
@@ -216,7 +221,7 @@ def test_restoring_after_the_release_skipped_it_goes_out_at_once(world):
     assert world.app.state.chat_releaser.release_due() == []
     rec = recorder(world)
     moderate(prof, cid, sid, mid, "restore")
-    assert types(rec) == [("chat.message", None)]
+    assert types(rec) == [("chat.message", PUBLIC_ONLY), ("chat.created", PROFESSOR_ONLY)]
     world.clock.advance(seconds=5)
     assert world.app.state.chat_releaser.release_due() == []  # 다시 내지 않는다
     assert mid in ids(live_chat(b, cid, sid)["messages"])

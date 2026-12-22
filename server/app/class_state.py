@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 
 from app import attendance_state
 from app.authz import Action, Granted
-from app.chat_messages import recent_messages, session_messages
+from app.chat_messages import own_kept_outside_window, recent_messages, session_messages
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot
@@ -146,7 +146,8 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
         ),
         # 004: 채팅 모드와 글 목록. 보는 사람마다 다르다(학생 본인 글, 프로젝터의 공개 보기, 교수의 대기·숨김)
         "chat": {
-            "read_only": row["chat_mode"] == "read_only",  # 007 T002: 3단 모드는 T006에서 응답에 더한다
+            "mode": row["chat_mode"],  # 007: free / approval / read_only
+            "read_only": row["chat_mode"] == "read_only",  # 호환 기간(T010 전까지): 파생 값
             "on_projector": bool(row["chat_on_projector"]),
             **_chat_messages(db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None),
             "server_now": now.isoformat(),
@@ -172,4 +173,13 @@ def _chat_messages(db, classroom_id, session_id, chat_viewer, now, membership_id
     if chat_viewer == "professor":
         return {"messages": session_messages(db, classroom_id, session_id, "professor", now), "has_more": False}
     messages, has_more = recent_messages(db, classroom_id, session_id, chat_viewer, now, membership_id)
-    return {"messages": messages, "has_more": has_more}
+    body: dict = {"messages": messages, "has_more": has_more}
+    if chat_viewer == "student" and membership_id is not None and has_more and messages:
+        # 최근 30개 바깥으로 밀려난 본인의 승인 대기·숨김 글도 함께 준다(AC10). 화면의 '이전 글' 경계는 이 글들이 아니라
+        # 최근 30개의 가장 작은 `seq`(`window_seq`)여야 한다. 아니면 그 사이 글을 건너뛴다
+        window_seq = min(m["seq"] for m in messages)
+        kept = own_kept_outside_window(db, classroom_id, session_id, membership_id, now, window_seq)
+        if kept:
+            body["messages"] = [*kept, *messages]
+            body["window_seq"] = window_seq
+    return body

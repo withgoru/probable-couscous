@@ -122,3 +122,55 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
     assert actions == [(hidden["id"], "hide"), (kept["id"], "hide"), (kept["id"], "restore"), (held["id"], "hide")]
     history = prof.get(f"/api/classrooms/{cid}/identity-lookups").json()["lookups"]
     assert [(h["message_id"], h["reason"]) for h in history] == [(kept["id"], "threat")]
+
+
+@pytest.mark.constitution
+def test_c13_approval_mode_and_held_messages_survive_a_killed_process(servers, tmp_path):  # noqa: F811
+    """007 T009(C6, C13): 승인제 모드, 승인 대기(`hold`), 승인한 순서가 프로세스가 죽어도 그대로이고, 대기 글은 자동 공개되지 않는다."""
+    db, port = tmp_path / "app.db", free_port()
+    a = Process(port, db)
+    servers.append(a)
+
+    prof = login(a)
+    cid = prof.post("/api/classrooms", json={"name": "웹"}).json()["id"]
+    token = prof.get(f"/api/classrooms/{cid}/invite").json()["token"]
+    for no, name, email in (("1", "김철수", "s1@x.kr"), ("2", "이영희", "s2@x.kr")):
+        assert prof.post(f"/api/classrooms/{cid}/roster", json={"student_no": no, "name": name, "email": email}).status_code == 201
+    s1, s2 = (enter(a, token, email) for email in ("s1@x.kr", "s2@x.kr"))
+    sid = prof.post(f"/api/classrooms/{cid}/sessions", json={"title": "1회차"}).json()["id"]
+    assert prof.post(f"/api/classrooms/{cid}/sessions/{sid}/start").status_code == 200
+
+    switching = say(s1, cid, sid, "전환 순간 공개 대기였던 글", "k1")  # 자유 모드의 5초 대기 중에 승인제로 바꾼다
+    settings = prof.put(f"/api/classrooms/{cid}/sessions/{sid}/chat-settings", json={"mode": "approval"})
+    assert settings.status_code == 200 and settings.json()["mode"] == "approval", settings.text
+    version = settings.json()["version"]
+    approved_late = say(s2, cid, sid, "먼저 보냈지만 나중에 승인", "k2")
+    time.sleep(3.1)  # 3초 전송 간격
+    approved_first = say(s1, cid, sid, "나중에 보냈지만 먼저 승인", "k3")
+    waiting = say(s2, cid, sid, "계속 대기", "k4")
+    for message in (approved_first, approved_late):
+        res = prof.post(f"/api/classrooms/{cid}/sessions/{sid}/chat/{message['id']}/approve")
+        assert res.status_code == 200, res.text
+    before_prof = live(prof, cid, sid)["chat"]["messages"]
+
+    a.kill()
+    b = Process(port, db)
+    servers.append(b)
+    prof, s1, s2 = (b.client(cookies=c.cookies) for c in (prof, s1, s2))
+
+    time.sleep(6)  # 전환 전의 공개 시각이 한참 지났다: 자동 공개되면 안 된다
+    chat = live(prof, cid, sid)["chat"]
+    assert (chat["mode"], chat["read_only"]) == ("approval", False)
+    assert live(prof, cid, sid)["session"]["version"] == version
+    assert chat["messages"] == before_prof
+    public = [m["id"] for m in live(prof, cid, sid, "projector")["chat"]["messages"]]
+    assert public == [approved_first["id"], approved_late["id"]]  # 승인한 순서, 대기 글은 없다
+    assert [m["id"] for m in live(s1, cid, sid)["chat"]["messages"]] == [switching["id"], approved_first["id"], approved_late["id"]]
+    assert {m["id"]: m.get("review") for m in live(s2, cid, sid)["chat"]["messages"]}[waiting["id"]] == "pending"
+    with sqlite3.connect(db) as conn:
+        kinds = conn.execute("SELECT message_id, kind FROM chat_listing WHERE message_id IN (?, ?, ?) ORDER BY id",
+                             (switching["id"], waiting["id"], approved_first["id"])).fetchall()
+    assert (switching["id"], "hold") in kinds and (waiting["id"], "hold") in kinds and (approved_first["id"], "approve") in kinds
+    res = prof.post(f"/api/classrooms/{cid}/sessions/{sid}/chat/{waiting['id']}/approve")  # 새 프로세스에서도 승인할 수 있다
+    assert res.status_code == 200 and res.json()["message"]["review"] == "approved"
+    assert [m["id"] for m in live(prof, cid, sid, "projector")["chat"]["messages"]][-1] == waiting["id"]

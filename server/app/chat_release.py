@@ -3,7 +3,7 @@
 - 글은 저장할 때 공개 시각(`visible_at`)을 함께 저장한다. 학생·프로젝터가 읽는 모든 경로는 그 시각으로 거르므로,
   이 작업이 늦거나 멈춰도 화면은 다시 받을 때 보인다. 이 작업은 실시간 알림만 맡는다.
 - 메모리의 시각 순 대기열 하나. 공개 시각이 되면 그 글을 DB에서 다시 읽어, 숨기지 않았으면 `chat.message`를 보낸다.
-  숨김 여부를 읽고 **알리는 것까지** 쓰기 잠금(`BEGIN IMMEDIATE`) 안에서 한다. 숨김 트랜잭션과 차례로 돌아,
+  마지막 공개 순서 기록이 `hold`(승인 대기)·`approve`인 글은 내보내지 않는다(007). 숨김 여부를 읽고 **알리는 것까지** 쓰기 잠금(`BEGIN IMMEDIATE`) 안에서 한다. 숨김 트랜잭션과 차례로 돌아,
   공개 전에 커밋된 숨김은 반드시 보고(나가지 않음), 공개 뒤의 숨김은 이 알림 뒤에 `chat.hidden`을 보낸다(화면이 받는
   순서가 지켜진다, T005·T006 리뷰). 알리기는 막히지 않는다(구독자 큐에 넣을 뿐). 이 트랜잭션은 아무것도 쓰지 않는다.
 - 공개 시각이 된 글들은 연결 하나, 잠금 한 번으로 함께 처리한다(200명이 몰려도 글마다 잠금을 잡지 않게).
@@ -22,7 +22,7 @@ from datetime import datetime
 from app.chat_messages import hidden, load_message, view
 from app.clock import Clock
 from app.db import transaction
-from app.realtime import RoomBus, class_room
+from app.realtime import PUBLIC_ONLY, RoomBus, class_room
 
 log = logging.getLogger(__name__)
 THREAD_NAME = "chat-release"
@@ -59,15 +59,23 @@ class ChatReleaser:
         now = self._clock.now()
         db = self._open_db()
         try:
+            # SQLite 3.45 이하의 julianday()는 1ms 단위라 1초 여유로 읽고 파이썬에서 정확히 거른다
             rows = db.execute(
-                "SELECT id, visible_at FROM chat_messages WHERE julianday(visible_at) > julianday(?) ORDER BY id",
+                "SELECT m.id, m.visible_at FROM chat_messages m "
+                "WHERE julianday(m.visible_at) >= julianday(?) - (1.0 / 86400.0) "
+                "AND coalesce((SELECT l.kind FROM chat_listing l WHERE l.message_id = m.id ORDER BY l.id DESC LIMIT 1), "
+                "'post') = 'post' ORDER BY m.id",
                 (now.isoformat(),),
             ).fetchall()
         finally:
             db.close()
+        loaded = 0
         for row in rows:
-            self.schedule(row["id"], datetime.fromisoformat(row["visible_at"]))
-        return len(rows)
+            visible_at = datetime.fromisoformat(row["visible_at"])
+            if visible_at > now:
+                self.schedule(row["id"], visible_at)
+                loaded += 1
+        return loaded
 
     def pending(self) -> int:
         with self._lock:
@@ -113,11 +121,17 @@ class ChatReleaser:
 
     @staticmethod
     def _release_one(db: sqlite3.Connection, bus: RoomBus, message_id: int) -> bool:
-        """쓰기 잠금 안에서 부른다. 숨기지 않았으면 그 안에서 알린다."""
+        """쓰기 잠금 안에서 부른다. 마지막 행이 `post`이고 숨기지 않았으면 그 안에서 알린다.
+
+        그사이 승인제로 바뀌어 `hold`가 쌓였거나(먼저 커밋된 쪽이 이긴다, AC8) 이미 승인된 글이면 내보내지 않는다.
+        학생·프로젝터에게만 보낸다(`PUBLIC_ONLY`): 운영 화면은 글을 받을 때 이미 가졌다.
+        """
         row = load_message(db, message_id)
-        if row is None or hidden(db, message_id):
+        if row is None or row["listing_kind"] not in (None, "post") or hidden(db, message_id):
             return False
-        event = {"type": "chat.message", "session_id": row["session_id"], "message": view(row, "public")}
+        event = {
+            "type": "chat.message", "to": PUBLIC_ONLY, "session_id": row["session_id"], "message": view(row, "public"),
+        }
         bus.publish(class_room(row["classroom_id"]), event)
         return True
 

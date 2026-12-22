@@ -33,7 +33,7 @@ from app.authz import Action, Granted
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
-from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, SCREENS_ONLY, class_room
+from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, PUBLIC_ONLY, SCREENS_ONLY, class_room
 from app.ws_heartbeat import heartbeat, stop
 
 router = APIRouter()
@@ -173,6 +173,8 @@ async def _pump(screen: Screen, sub) -> str:
             continue
         to = event.pop("to", None)
         if to == PROFESSOR_ONLY and screen.role != "professor":
+            continue
+        if to == PUBLIC_ONLY and screen.role not in ("student", "projector"):  # 공개 모양 글은 운영 화면이 따로 받는다(007)
             continue
         if to == SCREENS_ONLY and screen.role not in ("professor", "projector"):  # 교수 화면과 프로젝터만(005 응답 수)
             continue
