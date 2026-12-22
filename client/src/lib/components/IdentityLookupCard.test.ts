@@ -80,6 +80,19 @@ describe('회차의 학생 글 (AC24)', () => {
 		expect(screen.getByRole('radiogroup', { name: '1. 대상 글 (3회차)' })).toBe(messages()); // 어느 회차의 글인지
 	});
 
+	it('승인되지 않은 글에는 "미승인"이 아이콘과 글로 붙고 원문이 그대로 남아 고를 수 있다(007 AC12)', async () => {
+		api.fetchSessionChat.mockResolvedValue([
+			...ROWS,
+			{ id: 14, nickname: '노란새', at: '2026-12-05T05:05:00Z', body: '끝날 때까지 승인되지 않은 글', hidden: false, review: 'pending' }
+		]);
+		await ready();
+		const label = within(messages()).getByRole('radio', { name: /끝날 때까지 승인되지 않은 글/ }).closest('label')!;
+		const badge = within(label as HTMLElement).getByText('미승인').closest('.badge')!;
+		expect(badge.querySelector('svg')).toBeTruthy();
+		expect(label.textContent).toContain('끝날 때까지 승인되지 않은 글');
+		expect(within(messages()).getAllByText('미승인')).toHaveLength(1);
+	});
+
 	it('글은 하나만 고를 수 있다', async () => {
 		await ready();
 		await fireEvent.click(message('질문 있어요'));

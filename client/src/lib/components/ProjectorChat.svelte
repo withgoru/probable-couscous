@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { LiveChat } from '#lib/chat.js';
 
+	// 하단 문구는 중립이다(사용자 결정 2026-12-21, 007 T011): 교수·조교가 숨겼거나 아직 승인하지 않은 글이 있다는 구조를 알리되 어느 쪽인지는 말하지 않는다.
 	// 프로젝터 오른쪽 사이드바의 채팅(004 AC20, AC21). 퀴즈 카드 아래(없으면 사이드바 전체)를 채운다(출석코드는 배너, 010).
 	// - 공개된 글만 그린다. 프로젝터에는 서버가 공개되고 숨기지 않은 글만 보내지만, 숨긴 글과 내용 없는 항목은 여기서도 거른다.
 	// - 오래된 글이 위, 최근 글이 아래다. 목록은 아래에 붙고, 넘치면 오래된 글이 위로 밀려 잘린다(스크롤하지 않는다).
@@ -12,7 +13,8 @@
 
 	// 1080p에서도 한 번에 보이는 글은 열 개 남짓이다. 수백 개를 다 그리지 않고 최근 것만 그린다(리뷰)
 	const LIMIT = 50;
-	const shown = $derived(chat.messages.filter((m) => typeof m.body === 'string' && !m.hidden).slice(-LIMIT));
+	// 서버는 공개된 글만 보낸다. 승인 대기(review)와 숨긴 글, 내용 없는 항목은 여기서도 거른다(007: 미승인 글이 새어 나오지 않게)
+	const shown = $derived(chat.messages.filter((m) => typeof m.body === 'string' && !m.hidden && m.review !== 'pending').slice(-LIMIT));
 </script>
 
 <section
@@ -34,5 +36,5 @@
 			{/each}
 		</ol>
 	</div>
-	<p class="border-t border-border px-5 py-3 text-sm break-keep text-muted-foreground">닉네임으로만 표시됩니다. 교수님이 숨긴 글은 나오지 않습니다.</p>
+	<p class="border-t border-border px-5 py-3 text-sm break-keep text-muted-foreground">닉네임으로만 표시됩니다. 숨겨지거나 공개되지 않은 글은 나오지 않습니다.</p>
 </section>

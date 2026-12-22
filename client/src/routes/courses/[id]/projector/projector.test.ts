@@ -323,7 +323,7 @@ describe('슬라이드를 보일 수 없을 때', () => {
 describe('수업 시작이 취소되면 (AC56)', () => {
 	const CANCELLED = '수업 시작이 취소되었습니다. 이 창을 닫아도 됩니다.';
 	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
-	const CHAT: LiveChat = { read_only: false, on_projector: true, messages: [] };
+	const CHAT: LiveChat = { mode: 'free', on_projector: true, messages: [] };
 	const gone = (ended?: number[]) => snapshot({ state: null, liveSessionId: null, endedSessionIds: ended });
 	const sidebar = () => document.querySelector('aside[data-projector-sidebar]:not([inert])');
 	const banner = () => document.querySelector('[data-projector-code-banner]');
@@ -547,14 +547,14 @@ describe('출석코드 배너: 검증에서 더한 경우', () => {
 // 004 T022: 프로젝터의 채팅(AC20~AC22). 교수가 "프로젝터에 채팅 표시"를 켜면 오른쪽 사이드바에 보인다.
 // 출석 카드가 있으면 그 아래, 없으면 사이드바 전체. 공개된 글만, 최근 글이 아래(넘치는 옛 글은 위로 밀림). 프로젝터에는 켜고 끄는 조작이 없다
 describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
-	const NOTICE = '닉네임으로만 표시됩니다. 교수님이 숨긴 글은 나오지 않습니다.';
+	const NOTICE = '닉네임으로만 표시됩니다. 숨겨지거나 공개되지 않은 글은 나오지 않습니다.';
 	const WINDOW: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:20:00+00:00', closed_at: null };
 	const MESSAGES: ChatMessage[] = [
 		{ id: 1, author: 'student', nickname: '단단한 바위', body: '상태 코드 404는 서버 쪽 오류인가요?', at: '2026-03-04T05:01:00+00:00' },
 		{ id: 2, author: 'professor', body: '아래 요청에 서버가 어떤 응답을 돌려줄지 적어 보세요.', at: '2026-03-04T05:02:00+00:00' },
 		{ id: 3, author: 'student', nickname: '수줍은 여우', body: '<b>굵게</b> https://example.com', at: '2026-03-04T05:03:00+00:00' }
 	];
-	const chat = (over: Partial<LiveChat> = {}): LiveChat => ({ read_only: false, on_projector: true, messages: MESSAGES, ...over });
+	const chat = (over: Partial<LiveChat> = {}): LiveChat => ({ mode: 'free', on_projector: true, messages: MESSAGES, ...over });
 	const state = (c: LiveChat | undefined, window: AttendanceWindow | null = null): ClassSnapshot =>
 		snapshot({ state: { ...STATE, attendance: { window }, ...(c ? { chat: c } : {}) } });
 	async function code() {
@@ -569,6 +569,21 @@ describe('프로젝터의 채팅 (004 AC20, AC21, AC22)', () => {
 	beforeEach(() => {
 		attendance.ids = [];
 		attendance.listener = null;
+	});
+
+	it('승인된 글은 seq 순서대로 맨 아래에 붙고, 승인 대기·숨긴 글과 "미승인" 같은 표시는 나오지 않는다(007 AC4, AC12)', async () => {
+		const list: ChatMessage[] = [
+			{ id: 1, seq: 10, author: 'student', nickname: '단단한 바위', body: '먼저 공개된 글', at: '2026-03-04T05:01:00+00:00' },
+			{ id: 2, seq: 40, author: 'student', nickname: '수줍은 여우', body: '나중에 승인된 글', at: '2026-03-04T05:00:30+00:00' },
+			{ id: 3, seq: 20, author: 'student', nickname: '느긋한 고래', body: '승인 대기 글', at: '2026-03-04T05:02:00+00:00', review: 'pending' },
+			{ id: 4, seq: 30, author: 'student', nickname: '조용한 구름', body: '숨긴 글', at: '2026-03-04T05:03:00+00:00', hidden: true }
+		];
+		await open(state(chat({ messages: [list[0], list[1]] })));
+		expect(rows().map((r) => r.querySelector('[data-body]')?.textContent)).toEqual(['먼저 공개된 글', '나중에 승인된 글']);
+		await server(state(chat({ messages: list })));
+		expect(rows().map((r) => r.querySelector('[data-body]')?.textContent)).toEqual(['먼저 공개된 글', '나중에 승인된 글']);
+		expect(chatBox()!.textContent).not.toContain('승인 대기');
+		expect(chatBox()!.textContent).not.toContain('숨긴 글');
 	});
 
 	it('출석도 없고 채팅도 꺼져 있으면 사이드바가 없고 슬라이드가 화면 가득이다', async () => {
@@ -786,7 +801,7 @@ describe('프로젝터의 퀴즈 카드 (005 AC21~AC24, T022)', () => {
 			state: {
 				...STATE,
 				attendance: { window: o.window ?? null },
-				...(o.chat === null || o.chat === undefined ? {} : { chat: { read_only: false, on_projector: o.chat, messages: MESSAGES } }),
+				...(o.chat === null || o.chat === undefined ? {} : { chat: { mode: 'free', on_projector: o.chat, messages: MESSAGES } }),
 				quiz: { shown: o.quiz ?? null }
 			} as LiveState
 		});
@@ -951,7 +966,7 @@ describe('기본 숨김 사이드바 (010 T003)', () => {
 			state: {
 				...STATE,
 				...(o.current ? { current: o.current } : {}),
-				chat: { read_only: false, on_projector: o.chat ?? false, messages: o.messages ?? MESSAGES },
+				chat: { mode: 'free', on_projector: o.chat ?? false, messages: o.messages ?? MESSAGES },
 				quiz: { shown: o.quiz ?? null }
 			} as LiveState
 		});
@@ -1063,7 +1078,7 @@ describe('사이드바 숨기기·보이기 조작 (010 T004: AC9~AC12, AC25)', 
 			state: {
 				...STATE,
 				attendance: { window: null },
-				chat: { read_only: false, on_projector: o.chat === true, messages: [] },
+				chat: { mode: 'free', on_projector: o.chat === true, messages: [] },
 				quiz: { shown: o.quiz ?? null }
 			} as LiveState
 		});

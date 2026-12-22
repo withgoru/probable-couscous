@@ -2211,7 +2211,7 @@ describe('채팅 / 자료 탭 (004 AC1, 002 AC33)', () => {
 	const CHAT_STATE: LiveState = {
 		...STATE,
 		chat: {
-			read_only: false,
+			mode: 'free',
 			on_projector: false,
 			messages: [{ id: 1, author: 'student', nickname: '조용한 구름', body: '첫 질문', at: '2026-03-04T05:03:00+00:00' }]
 		}
@@ -2285,7 +2285,7 @@ describe('채팅 / 자료 탭 (004 AC1, 002 AC33)', () => {
 });
 
 describe('채팅 보내기 연결 (004 T016)', () => {
-	const CHAT_STATE: LiveState = { ...STATE, chat: { read_only: false, on_projector: false, messages: [] } };
+	const CHAT_STATE: LiveState = { ...STATE, chat: { mode: 'free', on_projector: false, messages: [] } };
 
 	it('보낸 글은 이 회차로 보내고, 받은 글을 수업 연결에 넣는다(목록에 바로 붙는다, AC2)', async () => {
 		const message = { id: 9, author: 'student' as const, nickname: '느긋한 고래', body: '질문', at: 't', mine: true, pending_until: 'p' };
@@ -2769,7 +2769,7 @@ describe('넓은 화면 배치 (010 AC15~AC20, T008)', () => {
 		mine: null
 	};
 	const OPEN: AttendanceWindow = { open: true, opened_at: '2026-03-04T05:00:00+00:00', closes_at: '2026-03-04T05:10:00+00:00', closed_at: null };
-	const CHAT = { read_only: false, on_projector: false, messages: [] };
+	const CHAT = { mode: 'free', on_projector: false, messages: [] };
 	const full = (over: Record<string, unknown> = {}) =>
 		snapshot({
 			state: {

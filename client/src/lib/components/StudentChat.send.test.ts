@@ -19,7 +19,7 @@ const SOON = '곧 모두에게 보입니다';
 const NOW = Date.parse('2026-03-04T05:00:00+00:00');
 const iso = (ms: number) => new Date(ms).toISOString();
 const chat = (over: Partial<LiveChat> = {}): LiveChat => ({
-	read_only: false,
+	mode: 'free',
 	on_projector: false,
 	messages: [],
 	server_now: iso(NOW),
@@ -211,6 +211,22 @@ describe('보내기 간격과 실패 (AC4, 오류 표)', () => {
 		expect(onPosted).not.toHaveBeenCalled();
 	});
 
+	it('승인 대기 5개를 채웠으면(429, 재시도 시각 없음) 안내가 보이고 글은 입력 줄에 남는다. 거절 처리(onRefused)도 3초 대기도 없다(007 AC3)', async () => {
+		const FULL = '승인 대기 중인 글이 많습니다. 잠시 뒤에 보내 주세요.';
+		api.postChat.mockRejectedValue(new ApiError(429, FULL));
+		const { onPosted, onRefused } = setup({ chat: chat({ mode: 'approval' }) });
+		await type('여섯 번째 글');
+		await press();
+		expect(screen.getByRole('alert').textContent).toContain(FULL);
+		expect(input().value).toBe('여섯 번째 글');
+		expect(onPosted).not.toHaveBeenCalled();
+		expect(onRefused).not.toHaveBeenCalled();
+		api.postChat.mockResolvedValueOnce(posted(9, '여섯 번째 글'));
+		await press(); // 3초를 기다리지 않아도 다시 눌러 볼 수 있다(서버가 판단한다)
+		expect(api.postChat).toHaveBeenCalledTimes(2);
+		expect(onPosted).toHaveBeenCalledTimes(1);
+	});
+
 	it('연결 문제로 보내지 못하면 안내를 보이고 글은 남으며, 다시 누르면 같은 누름 번호로 보낸다', async () => {
 		api.postChat.mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(posted(9, '다시'));
 		const { onPosted } = setup();
@@ -252,7 +268,7 @@ describe('보내기 간격과 실패 (AC4, 오류 표)', () => {
 
 describe('읽기 전용 (AC9, AC10)', () => {
 	it('읽기 전용이면 채팅 위에 안내가 보이고 입력과 보내기를 쓸 수 없다', async () => {
-		setup({ chat: chat({ read_only: true }) });
+		setup({ chat: chat({ mode: 'read_only' }) });
 		const notice = screen.getByText(READ_ONLY);
 		expect(notice.compareDocumentPosition(screen.getByRole('log', { name: '채팅' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(input().readOnly).toBe(true);
@@ -262,8 +278,8 @@ describe('읽기 전용 (AC9, AC10)', () => {
 	});
 
 	it('읽기 전용이 풀리면 안내가 사라지고 다시 쓸 수 있다', async () => {
-		const { rerender } = setup({ chat: chat({ read_only: true }) });
-		await rerender({ chat: chat({ read_only: false }) });
+		const { rerender } = setup({ chat: chat({ mode: 'read_only' }) });
+		await rerender({ chat: chat({ mode: 'free' }) });
 		expect(screen.queryByText(READ_ONLY)).toBeNull();
 		expect(input().readOnly).toBe(false);
 		expect(send().getAttribute('aria-disabled')).toBe('false');
@@ -475,7 +491,7 @@ describe('읽기 전용 거절 세부 (변형 검사, 리뷰)', () => {
 		const { rerender } = setup();
 		await type('글');
 		await press();
-		await rerender({ chat: chat({ read_only: false }) }); // 다시 받은 상태
+		await rerender({ chat: chat({ mode: 'free' }) }); // 다시 받은 상태
 		expect(screen.queryByText(READ_ONLY)).toBeNull();
 		expect(input().readOnly).toBe(false);
 		expect(send().getAttribute('aria-disabled')).toBe('false');
@@ -486,8 +502,8 @@ describe('읽기 전용 거절 세부 (변형 검사, 리뷰)', () => {
 		const { rerender } = setup();
 		await type('글');
 		await press();
-		await rerender({ chat: chat({ read_only: true }) });
-		await rerender({ chat: chat({ read_only: false }) });
+		await rerender({ chat: chat({ mode: 'read_only' }) });
+		await rerender({ chat: chat({ mode: 'free' }) });
 		expect(screen.queryByText(READ_ONLY)).toBeNull();
 	});
 
@@ -497,7 +513,7 @@ describe('읽기 전용 거절 세부 (변형 검사, 리뷰)', () => {
 				.split(' ')
 				.map((id) => document.getElementById(id)?.textContent ?? '')
 				.join(' ');
-		const { rerender } = setup({ chat: chat({ read_only: true }) });
+		const { rerender } = setup({ chat: chat({ mode: 'read_only' }) });
 		expect(describedText(send())).toContain(READ_ONLY);
 		expect(describedText(input())).toContain(READ_ONLY);
 		// 끊김 안내는 부모(맨 위)에 있다. 그 id를 받아 가리킨다

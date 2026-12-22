@@ -16,7 +16,7 @@ const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.z
 const LAPTOP = { width: 1280, height: 800 };
 const P720 = { width: 1280, height: 720 };
 const PHONE = { width: 390, height: 844 };
-const HIDDEN_NOTICE = '교수님이 이 글을 숨겼습니다.';
+const HIDDEN_NOTICE = '이 글이 숨겨졌습니다.';
 const READ_ONLY = '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.';
 
 let contexts: BrowserContext[] = [];
@@ -79,7 +79,8 @@ test('교수·프로젝터·학생 둘이 함께: 공개 대기, 교수 글, 대
 	const tlog = teacher.getByRole('log', { name: '채팅' });
 	const header = teacher.getByRole('banner');
 	const onProjector = header.getByRole('switch', { name: '프로젝터에 채팅 표시' });
-	const readOnly = header.getByRole('switch', { name: '채팅 읽기 전용' });
+	const readOnly = header.getByRole('radio', { name: '읽기 전용' });
+	const freeMode = header.getByRole('radio', { name: '자유' });
 	const card = projector.getByRole('region', { name: '출석코드' });
 	const pchat = projector.getByRole('region', { name: '채팅' });
 	const pbodies = pchat.locator('[data-body]');
@@ -193,7 +194,7 @@ test('교수·프로젝터·학생 둘이 함께: 공개 대기, 교수 글, 대
 	await teacherPost('읽기 전용 동안의 교수 안내');
 	await expect(blog).toContainText('읽기 전용 동안의 교수 안내', { timeout: 1_000 });
 	await expectNoAxeViolations(b, '학생 B(읽기 전용)');
-	await readOnly.click();
+	await freeMode.click();
 	await expect(b.getByText(READ_ONLY)).toBeHidden({ timeout: 1_000 });
 	await expect(bInput).not.toHaveAttribute('readonly');
 	await bInput.fill('다시 쓸 수 있음');

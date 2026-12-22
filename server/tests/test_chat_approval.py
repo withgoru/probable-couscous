@@ -75,7 +75,7 @@ def test_start_mode_takes_the_three_modes(world, mode):
     prof, cid = make_classroom(world)
     res = put_start_mode(prof, cid, mode=mode)
     assert res.status_code == 200, res.text
-    assert res.json() == {"chat_start_mode": mode, "chat_start_read_only": mode == "read_only"}
+    assert res.json() == {"chat_start_mode": mode}
     assert world.db().execute("SELECT chat_start_mode FROM classrooms WHERE id = ?", (cid,)).fetchone()[0] == mode
     assert prof.get(f"/api/classrooms/{cid}").json()["chat_start_mode"] == mode
 
@@ -102,14 +102,15 @@ def test_start_mode_changes_are_recorded_once_with_from_and_to(world):
     ]
 
 
-def test_old_read_only_request_still_works_and_keeps_approval(world):
+def test_old_read_only_request_is_refused_and_changes_nothing(world):
+    # 007 T010: 호환 기간이 끝났다. `{read_only}`는 422이고 값은 그대로다(C18)
     prof, cid = make_classroom(world)
-    assert put_start_mode(prof, cid, read_only=True).json() == {"chat_start_mode": "read_only", "chat_start_read_only": True}
-    assert put_start_mode(prof, cid, read_only=False).json() == {"chat_start_mode": "free", "chat_start_read_only": False}
     put_start_mode(prof, cid, mode="approval")
-    res = put_start_mode(prof, cid, read_only=False)  # 승인제를 자유로 덮어쓰지 않는다(호환 기간)
-    assert res.json() == {"chat_start_mode": "approval", "chat_start_read_only": False}
-    assert put_start_mode(prof, cid, mode="free", read_only=True).status_code == 422  # 둘을 함께 보내지 않는다
+    for body in ({"read_only": True}, {"read_only": False}, {}):
+        res = prof.put(f"/api/classrooms/{cid}/chat-start-mode", json=body, headers=ORIGIN)
+        assert (res.status_code, res.json()["detail"]) == (422, BAD_MODE)
+    assert world.db().execute("SELECT chat_start_mode FROM classrooms WHERE id = ?", (cid,)).fetchone()[0] == "approval"
+    assert "chat_start_read_only" not in prof.get(f"/api/classrooms/{cid}").json()
 
 
 def test_starting_a_class_copies_the_start_mode_to_the_session(world):
@@ -121,7 +122,8 @@ def test_starting_a_class_copies_the_start_mode_to_the_session(world):
     put_start_mode(prof, cid, mode="read_only")
     assert session_mode(world, sid) == "approval"  # 이미 시작한 수업은 그대로
     live = prof.get(f"/api/class/{cid}/sessions/{sid}/live").json()["chat"]
-    assert (live["mode"], live["read_only"]) == ("approval", False)
+    assert live["mode"] == "approval"
+    assert "read_only" not in live
 
 
 def test_clone_copies_the_three_mode_start_mode(world):
@@ -141,17 +143,16 @@ def test_settings_take_mode_and_keep_the_old_read_only_request(world):
     res = put_settings(prof, cid, sid, mode="approval")
     assert res.status_code == 200, res.text
     body = res.json()
-    assert (body["mode"], body["read_only"], body["on_projector"]) == ("approval", False, False)
+    assert (body["mode"], body["on_projector"]) == ("approval", False)
+    assert "read_only" not in body
     assert session_mode(world, sid) == "approval"
-    assert put_settings(prof, cid, sid, read_only=True).json()["mode"] == "read_only"
-    assert put_settings(prof, cid, sid, read_only=False).json()["mode"] == "free"
-    set_mode(prof, cid, sid, "approval")
-    assert put_settings(prof, cid, sid, read_only=False).json()["mode"] == "approval"  # 승인제를 덮어쓰지 않는다
+    assert put_settings(prof, cid, sid, mode="read_only").json()["mode"] == "read_only"
+    assert put_settings(prof, cid, sid, mode="free").json()["mode"] == "free"
 
 
 @pytest.mark.parametrize(
     "body",
-    [{"mode": "paused"}, {"mode": None}, {"mode": 1}, {"mode": "free", "read_only": True}, {"mode": "free", "read_only": 1}],
+    [{"mode": "paused"}, {"mode": None}, {"mode": 1}, {"read_only": True}, {"read_only": False}],
 )
 def test_settings_refuse_bad_modes(world, body):
     prof, cid, sid, _ = live_class(world)
@@ -174,7 +175,7 @@ def test_mode_change_is_recorded_with_from_and_to_and_same_mode_changes_nothing(
     ]
     [(_, settings)] = types(rec, "chat.settings")
     assert settings == {
-        "type": "chat.settings", "session_id": sid, "mode": "approval", "read_only": False, "on_projector": False,
+        "type": "chat.settings", "session_id": sid, "mode": "approval", "on_projector": False,
         "version": first["version"],
     }
 

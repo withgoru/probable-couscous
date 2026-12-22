@@ -516,7 +516,7 @@ test('채팅을 보내면 내 글로 붙고, 읽기 전용이 되면 입력 줄�
 	await expect(box).toHaveValue('');
 	await expect(log.getByText('곧 모두에게 보입니다')).toHaveCount(0, { timeout: 10_000 }); // 5초 뒤 공개
 
-	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { read_only: true } });
+	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { mode: 'read_only' } });
 	expect(settings.ok()).toBe(true);
 	await expect(page.getByText('교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.')).toBeVisible();
 	await expect(box).toHaveAttribute('readonly', '');
@@ -547,16 +547,16 @@ test('숨긴 내 글은 안내로 바뀌었다 돌아오고, 수업이 끝나면
 	const moderate = (action: string) => room.api.post(`/api/classrooms/${room.id}/sessions/${session.id}/chat/${first.id}/${action}`);
 	expect((await moderate('hide')).ok()).toBe(true);
 	const mine = log.locator('li[data-kind="mine"]');
-	await expect(mine.first()).toContainText('교수님이 이 글을 숨겼습니다.');
+	await expect(mine.first()).toContainText('이 글이 숨겨졌습니다.');
 	await expect(log).not.toContainText('숨겨질 글');
 	await expectNoAxeViolations(page, '숨긴 내 글');
 	await page.reload(); // 다시 받아도 같다
-	await expect(page.getByRole('log', { name: '채팅' }).locator('li[data-kind="mine"]').first()).toContainText('교수님이 이 글을 숨겼습니다.');
+	await expect(page.getByRole('log', { name: '채팅' }).locator('li[data-kind="mine"]').first()).toContainText('이 글이 숨겨졌습니다.');
 	expect((await moderate('restore')).ok()).toBe(true);
 	await expect(page.getByRole('log', { name: '채팅' })).toContainText('숨겨질 글');
 
 	expect((await moderate('hide')).ok()).toBe(true); // 숨긴 채로 끝낸다
-	await expect(page.getByRole('log', { name: '채팅' })).toContainText('교수님이 이 글을 숨겼습니다.');
+	await expect(page.getByRole('log', { name: '채팅' })).toContainText('이 글이 숨겨졌습니다.');
 	// 끝나기 직전에 쓴 글: 공개 대기 중에 수업이 끝나도 5초 뒤 공개되면 다시 보기에 나타난다(리뷰)
 	await page.getByRole('textbox', { name: '채팅 입력' }).fill('남을 글');
 	await page.getByRole('textbox', { name: '채팅 입력' }).press('Enter');
@@ -566,7 +566,7 @@ test('숨긴 내 글은 안내로 바뀌었다 돌아오고, 수업이 끝나면
 	const replay = page.getByRole('region', { name: '채팅' });
 	await expect(replay).toContainText('남을 글', { timeout: 10_000 });
 	await expect(replay).not.toContainText('숨겨질 글');
-	await expect(replay).not.toContainText('교수님이 이 글을 숨겼습니다.'); // 다시 보기에는 숨긴 글이 없다
+	await expect(replay).not.toContainText('이 글이 숨겨졌습니다.'); // 다시 보기에는 숨긴 글이 없다
 	await expect(page.getByRole('textbox', { name: '채팅 입력' })).toHaveCount(0);
 	await expectNoAxeViolations(page, '다시 보기의 채팅');
 	await expectNoHorizontalScroll(page);

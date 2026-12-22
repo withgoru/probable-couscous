@@ -2,8 +2,10 @@
 	import { ApiError, enterClassroom } from '#lib/api.js';
 	import Icon, { type IconName } from '#lib/components/Icon.svelte';
 	import NicknameCard from '#lib/components/NicknameCard.svelte';
+	import { CHAT_NOTICE_LINES } from '#lib/chat.js';
 
-	// 학생 입장 3: 채팅 이용 안내와 '확인하고 입장'(AC27, AC28). 안내 3줄은 AC27 문장 그대로 쓰고 '익명'이라는 말은 쓰지 않는다(C10)
+	// 학생 입장 3: 채팅 이용 안내와 '확인하고 입장'(AC27, AC28). 안내 3줄은 007 AC13 문장 그대로다(조교의 채팅 관리 포함).
+	// '익명'이라는 말은 쓰지 않는다(C10)
 	let {
 		token,
 		classroom,
@@ -20,11 +22,8 @@
 		onNeedLogin: (message: string) => void; // 그사이 로그인이 끊겼거나 끝났다
 	} = $props();
 
-	const LINES: { icon: IconName; text: string }[] = [
-		{ icon: 'eye-closed', text: '다른 학생에게는 닉네임으로만 보입니다.' },
-		{ icon: 'key', text: '교수님은 심각한 사안에 한해 사유를 기록하고 작성자를 확인할 수 있습니다.' },
-		{ icon: 'shield-check', text: '채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.' }
-	];
+	const ICONS: IconName[] = ['eye-closed', 'key', 'shield-check'];
+	const LINES = CHAT_NOTICE_LINES.map((text, i) => ({ icon: ICONS[i], text }));
 
 	let entering = $state(false);
 	let problem = $state<string | null>(null);

@@ -147,7 +147,6 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
         # 004: 채팅 모드와 글 목록. 보는 사람마다 다르다(학생 본인 글, 프로젝터의 공개 보기, 교수의 대기·숨김)
         "chat": {
             "mode": row["chat_mode"],  # 007: free / approval / read_only
-            "read_only": row["chat_mode"] == "read_only",  # 호환 기간(T010 전까지): 파생 값
             "on_projector": bool(row["chat_on_projector"]),
             **_chat_messages(db, classroom_id, session_id, chat_viewer, now, granted.actor.membership_id if student else None),
             "server_now": now.isoformat(),

@@ -12,7 +12,7 @@ const SHOTS = fileURLToPath(new URL('../../docs/specs/004-chat-identity/notes/T0
 const LAPTOP = { width: 1280, height: 800 };
 const P720 = { width: 1280, height: 720 };
 const P1080 = { width: 1920, height: 1080 };
-const NOTICE = '닉네임으로만 표시됩니다. 교수님이 숨긴 글은 나오지 않습니다.';
+const NOTICE = '닉네임으로만 표시됩니다. 숨겨지거나 공개되지 않은 글은 나오지 않습니다.';
 
 let contexts: BrowserContext[] = [];
 test.afterEach(async () => {

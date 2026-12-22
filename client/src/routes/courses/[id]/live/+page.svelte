@@ -17,7 +17,7 @@
 	import ProfessorQuiz from '#lib/components/ProfessorQuiz.svelte';
 	import { isProfessorQuiz } from '#lib/quiz.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
-	import type { LiveChat } from '#lib/chat.js';
+	import { pendingCount, type LiveChat } from '#lib/chat.js';
 	import { connectDeck, type DeckBridge, type DeckSnapshot, type Position } from '#lib/deckBridge.js';
 	import { nextPosition, prevPosition } from '#lib/slides.js';
 	import type { PageProps } from './$types';
@@ -61,7 +61,7 @@
 	// 연결이 끊기면 넘겨도 반영되지 않으니 흐린다(누른 척하지 않는다, 오류 동작 "교수 연결이 끊김")
 	const offline = $derived(snapshot?.status === 'reconnecting');
 	// 오른쪽 카드의 탭(004 AC12). 채팅 정보가 없는 상태(이전 서버)면 빈 목록이다
-	const NO_CHAT: LiveChat = { read_only: false, on_projector: false, messages: [] };
+	const NO_CHAT: LiveChat = { mode: 'free', on_projector: false, messages: [] };
 	const chat = $derived(liveState?.chat ?? NO_CHAT);
 	// 탭 이름의 N: 이 회차의 글 수(공개 대기와 숨긴 글을 포함, 채팅 탭 목록과 같은 기준)
 	const chatCount = $derived(chat.messages.filter((m) => typeof m.body === 'string').length);
@@ -70,6 +70,44 @@
 	const professorQuiz = $derived(liveState?.quiz && isProfessorQuiz(liveState.quiz) ? liveState.quiz : undefined);
 	// 공개 대기 남은 초가 쓰는 서버 시각 차이. 화면이 다시 그려져도 처음 잰 값을 쓴다
 	const chatClock: { serverNow: string | null; offset: number } = { serverNow: null, offset: 0 };
+	// 다른 탭을 볼 때 채팅 탭 옆 `대기 N`(007 AC11): 승인 대기 글과 공개 시각이 오지 않은 자유 글. 숨긴 글은 세지 않는다.
+	// 공개 시각은 서버 시각과의 차이(chatClock)로 재고, 가장 이른 공개 시각에 한 번만 깨어 다시 센다(매초 갱신하지 않는다, AC31).
+	// 채팅 탭에서 새로 온 server_now를 ProfessorChat이 먼저 재도록 같은 값을 쓴다(둘 중 먼저 오는 쪽이 잰다).
+	let clockNow = $state(Date.now());
+	$effect.pre(() => {
+		const sent = chat.server_now ?? null;
+		if (sent === chatClock.serverNow) return;
+		const server = sent ? Date.parse(sent) : NaN;
+		chatClock.serverNow = sent;
+		chatClock.offset = Number.isFinite(server) ? server - Date.now() : 0;
+		clockNow = Date.now();
+	});
+	$effect.pre(() => {
+		void chat.messages;
+		clockNow = Date.now();
+	});
+	const waiting = $derived(pendingCount(chat.messages, clockNow + chatClock.offset));
+	$effect(() => {
+		const now = Date.now() + chatClock.offset;
+		const next = Math.min(
+			...chat.messages
+				.map((m) => (m.pending_until && !m.hidden ? Date.parse(m.pending_until) : NaN))
+				.filter((at) => at > now)
+		);
+		if (!Number.isFinite(next)) return;
+		const timer = setTimeout(() => (clockNow = Date.now()), next - now + 1);
+		return () => clearTimeout(timer);
+	});
+	const waitingAway = $derived(sideTab === 'chat' ? 0 : waiting);
+	// 배지(aria-live 끔)는 읽히지 않는다. 0건에서 1건 이상이 될 때 별도 상태 영역이 한 번만 알린다. 숫자가 바뀌어도 다시 읽지 않는다
+	let waitingNotice = $state('');
+	let wasWaiting = false;
+	$effect(() => {
+		const count = waitingAway;
+		if (count === 0) waitingNotice = '';
+		else if (!wasWaiting) waitingNotice = `대기 중인 글이 ${count}건 있습니다.`;
+		wasWaiting = count > 0;
+	});
 	let switchProblem = $state<{ title: string; hint?: string } | null>(null);
 	// 기다리는 동안은 흐리게만 하고(초점을 잃지 않게) 처음과 끝에서만 누를 수 없게 한다
 	const busy = $derived(moving || !settled || offline);
@@ -527,11 +565,16 @@
 			     (학생 화면과 같다) -->
 			<section class="card pt-2" aria-label="채팅·퀴즈·보내기">
 				{#key liveState.session.id}
+					<!-- 대기 N 알림: 0건에서 생길 때 한 번만 읽는다(배지 자체는 낭독하지 않는다, AC31) -->
+					<div data-pending-notice role="status" class="sr-only">{waitingNotice}</div>
 					<Tabs.Root bind:value={sideTab} class="card-content gap-3">
 						<!-- 좁은 폭에서 탭 글자가 줄바꿈되지 않도록 글자 길이대로 나누고 작은 화면에서는 아이콘을 뺀다 -->
 						<Tabs.List class="w-full">
 							<Tabs.Trigger value="chat" class="flex-auto px-2 whitespace-nowrap">
 								<Icon name="chat-bubble" class="size-4 max-sm:hidden" />채팅 <span class="tabular-nums">{chatCount}</span>
+								{#if waitingAway > 0}
+									<span data-pending-badge aria-live="off" class="badge badge-warning ml-1 gap-1 whitespace-nowrap"><Icon name="clock" class="size-3.5" />대기 <span class="tabular-nums">{waitingAway}</span></span>
+								{/if}
 							</Tabs.Trigger>
 							<Tabs.Trigger value="quiz" class="flex-auto px-2 whitespace-nowrap"><Icon name="help-circle" class="size-4 max-sm:hidden" />퀴즈</Tabs.Trigger>
 							<Tabs.Trigger value="send" class="flex-auto px-2 whitespace-nowrap"><Icon name="send" class="size-4 max-sm:hidden" />메시지·자료 보내기</Tabs.Trigger>

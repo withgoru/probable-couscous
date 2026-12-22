@@ -741,7 +741,7 @@ describe('채팅 (004 T014)', () => {
 		at: at(id),
 		...extra
 	});
-	const CHAT = { read_only: false, on_projector: false, messages: [msg(1), msg(3)], server_now: at(10) };
+	const CHAT = { mode: 'free', on_projector: false, messages: [msg(1), msg(3)], server_now: at(10) };
 	const withChat = (role: 'professor' | 'projector' | 'student' = 'student', chat: Record<string, unknown> = CHAT) =>
 		setup({ role, server: { live: { ...structuredClone(LIVE), chat: structuredClone(chat) } as LiveState } });
 	const ids = (s: ClassSnapshot) => s.state?.chat?.messages.map((m) => m.id);
@@ -826,19 +826,19 @@ describe('채팅 (004 T014)', () => {
 	it('chat.settings는 바로 다음 version이면 적용하고 낡은 것은 버린다', async () => {
 		const { now } = withChat();
 		await ready();
-		last().push({ type: 'chat.settings', session_id: 5, read_only: true, on_projector: true, version: 4 });
-		expect(now().state?.chat).toMatchObject({ read_only: true, on_projector: true });
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'read_only', on_projector: true, version: 4 });
+		expect(now().state?.chat).toMatchObject({ mode: 'read_only', on_projector: true });
 		expect(now().state?.session.version).toBe(4);
-		last().push({ type: 'chat.settings', session_id: 5, read_only: false, on_projector: false, version: 4 });
-		last().push({ type: 'chat.settings', session_id: 5, read_only: false, on_projector: false, version: 2 });
-		expect(now().state?.chat).toMatchObject({ read_only: true, on_projector: true });
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'free', on_projector: false, version: 4 });
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'free', on_projector: false, version: 2 });
+		expect(now().state?.chat).toMatchObject({ mode: 'read_only', on_projector: true });
 	});
 
 	it('chat.settings가 version을 건너뛰면 통째로 다시 받는다', async () => {
 		const { fetchFn } = withChat();
 		await ready();
 		const calls = fetchFn.mock.calls.length;
-		last().push({ type: 'chat.settings', session_id: 5, read_only: true, on_projector: false, version: 6 });
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'read_only', on_projector: false, version: 6 });
 		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
@@ -847,8 +847,8 @@ describe('채팅 (004 T014)', () => {
 		const { now, fetchFn } = withChat();
 		await ready();
 		const calls = fetchFn.mock.calls.length;
-		last().push({ type: 'chat.settings', session_id: 5, read_only: 'yes', on_projector: false, version: 4 });
-		expect(now().state?.chat?.read_only).toBe(false);
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'paused', on_projector: false, version: 4 });
+		expect(now().state?.chat?.mode).toBe('free');
 		await flush();
 		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
 	});
@@ -859,7 +859,7 @@ describe('채팅 (004 T014)', () => {
 		const before = now().state;
 		last().push({ type: 'chat.message', session_id: 6, message: msg(2) });
 		last().push({ type: 'chat.hidden', session_id: 6, message_id: 1 });
-		last().push({ type: 'chat.settings', session_id: 6, read_only: true, on_projector: true, version: 4 });
+		last().push({ type: 'chat.settings', session_id: 6, mode: 'read_only', on_projector: true, version: 4 });
 		expect(now().state).toBe(before);
 	});
 
@@ -894,17 +894,17 @@ describe('채팅 (004 T014)', () => {
 		const { now, server } = withChat();
 		await ready();
 		last().push({ type: 'chat.message', session_id: 5, message: msg(2) });
-		(server.live as LiveState).chat = { read_only: true, on_projector: false, messages: [msg(3)] };
+		(server.live as LiveState).chat = { mode: 'read_only', on_projector: false, messages: [msg(3)] };
 		last().push({ type: 'resync' });
 		await flush();
-		expect(now().state?.chat).toEqual({ read_only: true, on_projector: false, messages: [msg(3)] });
+		expect(now().state?.chat).toEqual({ mode: 'read_only', on_projector: false, messages: [msg(3)] });
 	});
 
 	it('다시 연결되면 채팅 목록을 통째로 바꿔 끼운다(끊긴 동안 놓친 글·숨김, C12)', async () => {
 		const { now, server } = withChat();
 		await ready();
 		last().drop();
-		(server.live as LiveState).chat = { read_only: false, on_projector: false, messages: [msg(3), msg(5)] };
+		(server.live as LiveState).chat = { mode: 'free', on_projector: false, messages: [msg(3), msg(5)] };
 		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
 		await ready();
 		expect(ids(now())).toEqual([3, 5]);
@@ -997,7 +997,7 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 	});
 	const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
 	const chatOf = (list: number[], has_more: boolean) => ({
-		read_only: false,
+		mode: 'free',
 		on_projector: false,
 		messages: list.map((id) => msg(id)),
 		has_more,
@@ -1303,7 +1303,7 @@ describe('최근 30개와 이전 글 (004 T031)', () => {
 				live: {
 					...structuredClone(LIVE),
 					chat: {
-						read_only: false,
+						mode: 'free',
 						on_projector: false,
 						messages: [withSeq(10, 41), withSeq(11, 50)],
 						has_more: true,
@@ -1838,5 +1838,176 @@ describe('half-open 연결 감지와 heartbeat watchdog (T054, 이슈 #11)', () 
 		expect(vi.getTimerCount()).toBe(0);
 		await vi.advanceTimersByTimeAsync(120_000);
 		expect(FakeSocket.all).toHaveLength(1);
+	});
+});
+
+
+describe('승인제 채팅 (007 T010)', () => {
+	const at = (s: number) => `2026-03-01T09:00:${String(s).padStart(2, '0')}+00:00`;
+	const msg = (id: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+		id,
+		seq: id * 10,
+		author: 'student',
+		nickname: `학생${id}`,
+		body: `글${id}`,
+		at: at(id),
+		...extra
+	});
+	const chatOf = (messages: ChatMessage[], extra: Record<string, unknown> = {}) => ({
+		mode: 'free',
+		on_projector: false,
+		messages,
+		server_now: at(30),
+		...extra
+	});
+	const withChat = (role: 'professor' | 'projector' | 'student', chat: Record<string, unknown>) =>
+		setup({ role, server: { live: { ...structuredClone(LIVE), chat: structuredClone(chat) } as LiveState } });
+	const ids = (s: ClassSnapshot) => s.state?.chat?.messages.map((m) => m.id);
+
+	it('chat.settings: 3단 mode를 반영한다(승인제, 읽기 전용, 자유)', async () => {
+		const { now } = withChat('student', chatOf([]));
+		await ready();
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'approval', on_projector: false, version: 4 });
+		expect(now().state?.chat?.mode).toBe('approval');
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'read_only', on_projector: true, version: 5 });
+		expect(now().state?.chat).toMatchObject({ mode: 'read_only', on_projector: true });
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'free', on_projector: true, version: 6 });
+		expect(now().state?.chat?.mode).toBe('free');
+	});
+
+	it('옛 read_only만 있는 설정 알림은 모르는 모양이라 통째로 다시 받는다(C18)', async () => {
+		const { now, fetchFn } = withChat('student', chatOf([]));
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.settings', session_id: 5, read_only: true, on_projector: false, version: 4 });
+		expect(now().state?.chat?.mode).toBe('free');
+		await flush();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('chat.held: 교수 화면은 공개 대기 글을 승인 대기로 바꾼다(공개 시각 표시는 지운다)', async () => {
+		const prof = chatOf([msg(1), msg(2, { hidden: false, pending_until: at(33) }), msg(3, { hidden: false, pending_until: at(34) })]);
+		const { now } = withChat('professor', prof);
+		await ready();
+		last().push({ type: 'chat.held', session_id: 5, message_ids: [2, 3] });
+		const [, two, three] = now().state!.chat!.messages;
+		expect(two).toMatchObject({ id: 2, review: 'pending' });
+		expect(three).toMatchObject({ id: 3, review: 'pending' });
+		expect('pending_until' in two || 'pending_until' in three).toBe(false);
+		expect(now().state?.chat?.messages[0].review).toBeUndefined();
+	});
+
+	it('chat.held: 교수 화면이 모르는 글이 있으면 통째로 다시 받는다', async () => {
+		const { fetchFn } = withChat('professor', chatOf([msg(1, { hidden: false })]));
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.held', session_id: 5, message_ids: [1, 99] });
+		await flush();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('chat.held: 학생은 내 글만 승인 대기로 바꾸고 남의 글 번호는 무시한다(다시 받지도 않는다)', async () => {
+		const student = chatOf([msg(1), msg(2, { mine: true, pending_until: at(33) }), msg(3, { mine: true, pending_until: at(34) })]);
+		const { now, fetchFn } = withChat('student', student);
+		await ready();
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.held', session_id: 5, message_ids: [2, 77] });
+		const [one, two, three] = now().state!.chat!.messages;
+		expect(two).toMatchObject({ id: 2, mine: true, review: 'pending' });
+		expect('pending_until' in two).toBe(false);
+		expect(three.pending_until).toBe(at(34));
+		expect(one).toEqual(msg(1));
+		await flush();
+		expect(fetchFn.mock.calls.length).toBe(calls);
+	});
+
+	it('chat.held: 프로젝터는 아무것도 바꾸지 않는다', async () => {
+		const { now } = withChat('projector', chatOf([msg(1)]));
+		await ready();
+		const before = now().state;
+		last().push({ type: 'chat.held', session_id: 5, message_ids: [1] });
+		expect(now().state).toBe(before);
+	});
+
+	it('chat.held: 다른 회차 알림과 모양이 틀린 알림은 다르게 다룬다(다른 회차 무시, 틀린 모양은 다시 받기)', async () => {
+		const { now, fetchFn } = withChat('professor', chatOf([msg(1, { hidden: false })]));
+		await ready();
+		const before = now().state;
+		last().push({ type: 'chat.held', session_id: 6, message_ids: [1] });
+		expect(now().state).toBe(before);
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'chat.held', session_id: 5, message_ids: 'x' });
+		await flush();
+		expect(fetchFn.mock.calls.length).toBeGreaterThan(calls);
+	});
+
+	it('chat.created: 같은 번호의 글을 승인 대기·승인됨으로 바꾼다. 승인된 글은 새 seq 자리(맨 아래)로 옮긴다', async () => {
+		const prof = chatOf([msg(1, { hidden: false, review: 'pending' }), msg(2, { hidden: false })]);
+		const { now } = withChat('professor', prof);
+		await ready();
+		last().push({ type: 'chat.created', session_id: 5, message: msg(1, { seq: 90, hidden: false, review: 'approved' }) });
+		expect(ids(now())).toEqual([2, 1]);
+		expect(now().state?.chat?.messages[1]).toMatchObject({ id: 1, seq: 90, review: 'approved' });
+	});
+
+	it('chat.created가 공개 시각 없이 와도 이전의 공개 시각을 되살리지 않는다', async () => {
+		const prof = chatOf([msg(1, { hidden: false, pending_until: at(33) })]);
+		const { now } = withChat('professor', prof);
+		await ready();
+		last().push({ type: 'chat.created', session_id: 5, message: msg(1, { hidden: false, review: 'pending' }) });
+		expect(now().state?.chat?.messages[0]).not.toHaveProperty('pending_until');
+	});
+
+	it('chat.message: 승인된 글은 seq 순서로 맨 아래에 들어가고, 내 글이면 mine을 지키며 승인 대기 표시가 없어진다', async () => {
+		const student = chatOf([msg(2, { seq: 20 }), msg(4, { mine: true, seq: 40, review: 'pending' }), msg(5, { seq: 50 })]);
+		const { now } = withChat('student', student);
+		await ready();
+		last().push({ type: 'chat.message', session_id: 5, message: msg(4, { seq: 60 }) });
+		expect(ids(now())).toEqual([2, 5, 4]);
+		const mine = now().state!.chat!.messages[2];
+		expect(mine).toMatchObject({ id: 4, mine: true, seq: 60 });
+		expect(mine).not.toHaveProperty('review');
+	});
+
+	it('chat.held가 다시 받는 중에 오면 받은 상태 위에 적용한다(놓치지 않는다)', async () => {
+		const prof = chatOf([msg(1, { hidden: false, pending_until: at(33) })]);
+		const { now, server } = withChat('professor', prof);
+		await ready();
+		server.live = {
+			...structuredClone(LIVE),
+			chat: chatOf([msg(1, { hidden: false, pending_until: at(33) }), msg(2, { hidden: false, pending_until: at(34) })])
+		} as LiveState;
+		last().push({ type: 'resync' });
+		last().push({ type: 'chat.held', session_id: 5, message_ids: [2] });
+		await flush();
+		expect(now().state?.chat?.messages.map((m) => [m.id, m.review])).toEqual([[1, undefined], [2, 'pending']]);
+	});
+
+	it('다시 받을 때 본인의 승인 대기·숨김 글이 온 그대로 남는다(AC10)', async () => {
+		const student = chatOf([msg(2, { mine: true, review: 'pending' }), { id: 3, seq: 31, hidden: true, mine: true }], { has_more: false });
+		const { now } = withChat('student', student);
+		await ready();
+		expect(now().state?.chat?.messages).toEqual([msg(2, { mine: true, review: 'pending' }), { id: 3, seq: 31, hidden: true, mine: true }]);
+	});
+
+	it('window_seq가 있으면 그것이 이전 글 경계다: 예외로 붙은 본인 글(작은 seq)이 경계를 낮추지 않는다(AC10, T008 노트)', async () => {
+		const recent = Array.from({ length: 30 }, (_, k) => msg(41 + k, { seq: 410 + k }));
+		const exception = msg(5, { seq: 50, mine: true, review: 'pending' });
+		let asked = '';
+		const { live, now } = setup({
+			role: 'student',
+			server: {
+				live: { ...structuredClone(LIVE), chat: chatOf([exception, ...recent], { has_more: true, window_seq: 410 }) } as LiveState,
+				older: (url: string) => {
+					asked = url;
+					return Promise.resolve(Response.json({ messages: [], has_more: false }));
+				}
+			}
+		});
+		await ready();
+		expect(now().state?.chat?.floor).toBe(410);
+		expect(now().state?.chat).not.toHaveProperty('window_seq');
+		await live.loadOlder();
+		expect(asked).toContain('before=410');
 	});
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, archiveClassroom, deleteClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS, RequestTimeoutError, REQUEST_TIMEOUT_MS, uploadPdf, fetchPublishCard, startPublish, startUnpublish, fetchPdfInfo } from './api';
+import { ApiError, archiveClassroom, deleteClassroom, changeAttendance, downloadAttendanceCsv, fetchAttendanceTable, checkInAttendance, saveAttendanceMinutes, requestAttendance, controlAttendance, decideAttendanceRequest, fetchAttendanceRequests, createSession, deleteSession, endSession, fetchClassLive, fetchDeckNotes, retractItem, sendItem, removeDeck, setDeckVisibility, resumeSession, startSession, uploadDeck, fetchSessions, renameSession, cloneClassroom, createClassroom, fetchClassroom, fetchClassrooms, fetchMe, fetchMySummary, fetchRoster, addStudent, importRoster, fetchInvite, regenerateInvite, logout, openInvite, submitJoinEmail, requestAccess, verifyCode, resendCode, notifyProfessor, fetchJoinState, enterClassroom, removeStudent, revokeStudentLogin , postChat, hideChat, restoreChat, approveChat, saveChatSettings, saveChatStartMode, fetchChatReplay, fetchOlderChat, fetchSessionChat, lookupAuthor, fetchLookups, LOOKUP_REASONS, RequestTimeoutError, REQUEST_TIMEOUT_MS, uploadPdf, fetchPublishCard, startPublish, startUnpublish, fetchPdfInfo } from './api';
 
 const json = (status: number, body: unknown) =>
 	Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
@@ -743,19 +743,32 @@ describe('채팅 (004 T014)', () => {
 		expect(call(fetch2)[0]).toBe('/api/classrooms/7/sessions/5/chat/3/restore');
 	});
 
+	it('approveChat: 승인 경로로 보내고 바뀐 글을 돌려준다(007 AC4)', async () => {
+		const shaped = { ...MSG, review: 'approved' };
+		const fetch = vi.fn(() => json(200, { message: shaped }));
+		expect(await approveChat(7, 5, 3, fetch)).toEqual(shaped);
+		expect(call(fetch)[0]).toBe('/api/classrooms/7/sessions/5/chat/3/approve');
+		expect(call(fetch)[1]).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+	});
+
+	it('approveChat: 끝난 수업이면 409 안내를 올린다(AC12)', async () => {
+		const err = await approveChat(7, 5, 3, () => json(409, { detail: '진행 중인 수업에서만 승인할 수 있습니다.' })).catch((e) => e);
+		expect([err.status, err.message]).toEqual([409, '진행 중인 수업에서만 승인할 수 있습니다.']);
+	});
+
 	it('hideChat: 없는 글이면 404 안내를 올린다', async () => {
 		const err = await hideChat(7, 5, 3, () => json(404, { detail: '찾을 수 없는 글입니다.' })).catch((e) => e);
 		expect([err.status, err.message]).toEqual([404, '찾을 수 없는 글입니다.']);
 	});
 
 	it('saveChatSettings: 바꿀 값만 보내고 회차의 설정과 version을 돌려준다', async () => {
-		const result = { read_only: true, on_projector: false, version: 9 };
+		const result = { mode: 'read_only', on_projector: false, version: 9 };
 		const fetch = vi.fn(() => json(200, result));
-		expect(await saveChatSettings(7, 5, { read_only: true }, fetch)).toEqual(result);
+		expect(await saveChatSettings(7, 5, { mode: 'read_only' }, fetch)).toEqual(result);
 		const [url, init] = call(fetch);
 		expect(url).toBe('/api/classrooms/7/sessions/5/chat-settings');
 		expect(init.method).toBe('PUT');
-		expect(JSON.parse(String(init.body))).toEqual({ read_only: true });
+		expect(JSON.parse(String(init.body))).toEqual({ mode: 'read_only' });
 	});
 
 	it('saveChatSettings: 진행 중이 아니면 409 안내를 올린다', async () => {
@@ -765,16 +778,16 @@ describe('채팅 (004 T014)', () => {
 	});
 
 	it('saveChatStartMode: 강좌의 시작 모드를 보내고 저장된 값을 돌려준다(AC11)', async () => {
-		const fetch = vi.fn(() => json(200, { chat_start_read_only: true }));
-		expect(await saveChatStartMode(7, true, fetch)).toBe(true);
+		const fetch = vi.fn(() => json(200, { chat_start_mode: 'read_only' }));
+		expect(await saveChatStartMode(7, 'read_only', fetch)).toBe('read_only');
 		const [url, init] = call(fetch);
 		expect(url).toBe('/api/classrooms/7/chat-start-mode');
 		expect(init.method).toBe('PUT');
-		expect(JSON.parse(String(init.body))).toEqual({ read_only: true });
+		expect(JSON.parse(String(init.body))).toEqual({ mode: 'read_only' });
 	});
 
 	it('saveChatStartMode: 보낸 값이 아니라 서버가 저장한 값을 돌려준다', async () => {
-		expect(await saveChatStartMode(7, false, () => json(200, { chat_start_read_only: true }))).toBe(true);
+		expect(await saveChatStartMode(7, 'free', () => json(200, { chat_start_mode: 'approval' }))).toBe('approval');
 	});
 
 	it('fetchChatReplay: 끝난 회차 다시 보기 목록(AC8)', async () => {

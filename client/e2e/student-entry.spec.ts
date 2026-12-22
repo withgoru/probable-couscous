@@ -42,6 +42,9 @@ test('초대 링크에서 입장 완료까지: 이메일 → 코드 → 채팅 �
 	const notice = page.getByRole('region', { name: '채팅 이용 안내' });
 	await expect(notice).toBeVisible();
 	await expect(notice.getByText('다른 학생에게는 닉네임으로만 보입니다.')).toBeVisible();
+	// 007 AC13: 조교의 채팅 관리를 포함한 정확한 문장 3줄
+	await expect(notice.getByText('교수님과 조교가 채팅을 관리하며, 작성자 확인은 심각한 사안에 한해 교수님만 사유를 기록하고 할 수 있습니다.')).toBeVisible();
+	await expect(notice.getByText('채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.')).toBeVisible();
 	await expect(page.locator('body')).not.toContainText('익명');
 	const nickname = (await page.getByText('이 수업에서 쓰는 닉네임').locator('xpath=following-sibling::*[1]').textContent())?.trim();
 	expect(nickname).toBeTruthy();

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { flushSync, tick } from 'svelte';
 	import type { ApiError } from '#lib/api.js';
-	import type { ChatMessage, LiveChat } from '#lib/chat.js';
+	import { CHAT_NOTICE_LINES, type ChatMessage, type LiveChat } from '#lib/chat.js';
 	import type { OlderResult } from '#lib/classLive.js';
 	import { clockTime } from '#lib/time.js';
 	import ChatInput from './ChatInput.svelte';
@@ -11,7 +11,7 @@
 	// 내 글은 오른쪽·primary 색·"(나)", 교수 글은 "교수" 이름·정보색으로 다른 학생 글과 구분한다(색만이 아니라 이름과 위치로도).
 	// 글은 쓴 그대로 보인다: 글자로만 넣고 링크·HTML로 바꾸지 않는다(AC3).
 	// 목록은 role="log". 채팅 탭이 열려 있을 때만 새 글을 읽는다(plan 위험 6).
-	// 숨긴 내 글(T017, AC17)은 그 자리에 "교수님이 이 글을 숨겼습니다."로 남는다. 남의 숨긴 글은 목록에서 빠져 온다(chat.ts).
+	// 숨긴 내 글(T017, AC17, 007 AC6)은 그 자리에 "이 글이 숨겨졌습니다."로 남는다. 승인제에서 내 글은 승인될 때까지 "승인 대기 중"이 붙는다(007 AC2). 남의 숨긴 글은 목록에서 빠져 온다(chat.ts).
 	// 다시 보기(T017, AC8, `replay`): 끝난 회차라 읽기만 한다. 입력 줄·읽기 전용·공개 대기 안내가 없고, 새 글 낭독 자리도 아니다.
 	// 이전 글 더 보기(T032, AC34): 더 오래된 글이 있을 때(`has_more`) 목록 맨 위의 버튼으로 30개씩 위에 붙인다.
 	// 불러오기는 부모가 준 onLoadOlder(classLive.loadOlder)가 하고, 이 컴포넌트는 스크롤·포커스·낭독만 맞춘다.
@@ -59,8 +59,7 @@
 	} = $props();
 	const uid = $props.id();
 
-	const NOTICE =
-		'다른 학생에게는 닉네임으로만 보입니다. 교수님은 심각한 사안에 한해 사유를 기록하고 작성자를 확인할 수 있습니다. 채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.';
+	const NOTICE = CHAT_NOTICE_LINES.join(' '); // 007 AC13, C10
 	// 아래 끝에서 이만큼 안이면 "맨 아래를 보는 중"으로 본다. 그때만 새 글로 따라 내려간다(위 글을 읽는 중이면 두다)
 	const READ_ONLY = '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.';
 	const STICK_PX = 48;
@@ -72,7 +71,7 @@
 
 	// 내용 없는 항목(숨긴 내 글)은 T017에서 안내로 그린다
 	const shown = $derived(chat.messages.filter((m) => typeof m.body === 'string' || (m.hidden && m.mine)));
-	const HIDDEN = '교수님이 이 글을 숨겼습니다.';
+	const HIDDEN = '이 글이 숨겨졌습니다.'; // 교수와 조교 어느 쪽이 숨겨도 같은 문구(007 AC6)
 
 	let box = $state<HTMLElement | null>(null);
 	let atBottom = true;
@@ -187,7 +186,7 @@
 		void chat;
 		refusedReadOnly = false;
 	});
-	const readOnly = $derived(chat.read_only || refusedReadOnly);
+	const readOnly = $derived(chat.mode === 'read_only' || refusedReadOnly);
 	// 보내기와 입력이 막힌 이유(위 안내)를 화면 낭독기에서도 이어 읽게 한다(리뷰)
 	const blockedBy = $derived([readOnly && `${uid}-read-only`, offline && offlineNotice].filter(Boolean).join(' ') || undefined);
 	function refused(e: ApiError): boolean {
@@ -255,7 +254,10 @@
 						{:else}
 							<p data-body class="max-w-[17.5rem] rounded-2xl px-3.5 py-2.5 text-sm break-words whitespace-pre-wrap {BUBBLE[kind]}">{m.body}</p>
 						{/if}
-						{#if !replay && kind === 'mine' && isPending(m)}
+						{#if !replay && kind === 'mine' && m.review === 'pending' && !m.hidden}
+							<!-- 승인제(007 AC2): 교수·조교가 승인하면 사라진다. 색만이 아니라 아이콘과 글로(AC31) -->
+							<span data-review class="flex items-center gap-1 text-xs font-medium text-warning-text"><Icon name="clock" class="size-3.5" />승인 대기 중</span>
+						{:else if !replay && kind === 'mine' && isPending(m)}
 							<span class="flex items-center gap-1 text-xs text-muted-foreground"><Icon name="clock" class="size-3.5" />곧 모두에게 보입니다</span>
 						{/if}
 					</li>
