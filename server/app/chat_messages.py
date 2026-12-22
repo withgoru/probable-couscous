@@ -280,16 +280,16 @@ def hold_waiting(
     쓰기 잠금 안에서 부른다. `visible_at <= now`인 글은 이미 공개 상태(정각 포함)라 건드리지 않는다.
     숨겨 둔 글도 쌓는다(복원하면 승인 대기로 돌아가야 한다, AC7).
     """
-    waiting = [
-        r["id"]
-        for r in db.execute(
-            "SELECT m.id FROM chat_messages m WHERE m.classroom_id = ? AND m.session_id = ? AND m.author_kind = 'student' "
-            "AND julianday(m.visible_at) > julianday(?) "
-            "AND (SELECT l.kind FROM chat_listing l WHERE l.message_id = m.id ORDER BY l.id DESC LIMIT 1) = 'post' "
-            "ORDER BY m.id",
-            (classroom_id, session_id, now.isoformat()),
-        )
-    ]
+    # SQLite 3.45 이하의 julianday()는 1ms 단위라 1µs 경계(예: 4.999999초)에서 파이썬 시각 비교와 어긋난다.
+    # SQL에서는 1초 여유로 좁히고, 정확한 경계 판정은 chat_state와 같은 datetime.fromisoformat 비교로 맞춘다.
+    rows = db.execute(
+        "SELECT m.id, m.visible_at FROM chat_messages m WHERE m.classroom_id = ? AND m.session_id = ? "
+        "AND m.author_kind = 'student' AND julianday(m.visible_at) >= julianday(?) - (1.0 / 86400.0) "
+        "AND (SELECT l.kind FROM chat_listing l WHERE l.message_id = m.id ORDER BY l.id DESC LIMIT 1) = 'post' "
+        "ORDER BY m.id",
+        (classroom_id, session_id, now.isoformat()),
+    ).fetchall()
+    waiting = [r["id"] for r in rows if datetime.fromisoformat(r["visible_at"]) > now]
     for message_id in waiting:
         insert_listing(db, classroom_id, session_id, message_id, "hold", "professor", actor_ref, now)
     return waiting

@@ -59,17 +59,23 @@ class ChatReleaser:
         now = self._clock.now()
         db = self._open_db()
         try:
+            # SQLite 3.45 이하의 julianday()는 1ms 단위라 1초 여유로 읽고 파이썬에서 정확히 거른다
             rows = db.execute(
-                "SELECT m.id, m.visible_at FROM chat_messages m WHERE julianday(m.visible_at) > julianday(?) "
+                "SELECT m.id, m.visible_at FROM chat_messages m "
+                "WHERE julianday(m.visible_at) >= julianday(?) - (1.0 / 86400.0) "
                 "AND coalesce((SELECT l.kind FROM chat_listing l WHERE l.message_id = m.id ORDER BY l.id DESC LIMIT 1), "
                 "'post') = 'post' ORDER BY m.id",
                 (now.isoformat(),),
             ).fetchall()
         finally:
             db.close()
+        loaded = 0
         for row in rows:
-            self.schedule(row["id"], datetime.fromisoformat(row["visible_at"]))
-        return len(rows)
+            visible_at = datetime.fromisoformat(row["visible_at"])
+            if visible_at > now:
+                self.schedule(row["id"], visible_at)
+                loaded += 1
+        return loaded
 
     def pending(self) -> int:
         with self._lock:
