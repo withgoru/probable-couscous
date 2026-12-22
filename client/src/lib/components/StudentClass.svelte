@@ -62,7 +62,7 @@
 	let tab = $state<'chat' | 'materials'>('chat');
 	let unreadMaterials = $state(0);
 	// 채팅 정보가 없는 수업 상태(채팅 이전 서버)는 빈 목록으로 보인다
-	const NO_CHAT: LiveChat = { read_only: false, on_projector: false, messages: [] };
+	const NO_CHAT: LiveChat = { mode: 'free', on_projector: false, messages: [] };
 	let past = $state<ClassSessionSummary[] | null>(null);
 	// 미리 볼 수 있는 회차: 공개 묶음이 있는 예정 회차(AC49). 서버가 회차 순서로 준다
 	let previews = $state<ClassSessionSummary[]>([]);

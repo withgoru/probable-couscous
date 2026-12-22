@@ -12,7 +12,7 @@
  */
 
 import { fetchOlderChat } from './api';
-import { hideMessage, mergeOlder, putInWindow, windowed, type ChatMessage, type LiveChat } from './chat';
+import { hideMessage, holdMessages, isChatMode, mergeOlder, putInWindow, windowed, type ChatMessage, type LiveChat } from './chat';
 import type { Position } from './deckBridge';
 import { isProfessorQuiz, type LiveQuiz, type MyAnswer, type Quiz, type QuizResult, type ShownQuiz } from './quiz';
 
@@ -313,12 +313,27 @@ export function connectClass(classroomId: number, options: Options) {
 	 * - `chat.created`: 교수 화면만(대기 중 글, 공개 전 복원). 서버도 교수에게만 보낸다.
 	 * - `chat.message`: 공개, 교수 글, 공개 뒤 복원.
 	 * - `chat.hidden`: 교수 화면이 모르는 글이면 놓친 것이 있으니 다시 받는다.
+	 * - `chat.held`(007): 자유 → 승인제 전환으로 공개 대기 글이 승인 대기가 됐다. 번호만 온다.
+	 * - 승인·복원은 `chat.message`(학생·프로젝터, 새 `seq` 자리)와 `chat.created`(교수, 같은 번호 교체)로 온다.
 	 */
 	function applyChat(event: Incoming) {
 		const state = snapshot.state;
 		if (!state || event.session_id !== state.session.id) return;
 		if (event.type === 'chat.created' && role !== 'professor') return;
 		olderEvents?.push(event);
+		if (event.type === 'chat.held') {
+			// 자유 → 승인제 전환(007 AC8). 글 번호만 온다. version이 없어 글 알림처럼 받은 대로 적용한다
+			const ids = event.message_ids;
+			if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'number')) return reload();
+			return setChat(state, (chat) => {
+				const messages = holdMessages(chat.messages, ids as number[], role);
+				if (messages === null) {
+					reload(); // 교수 화면이 모르는 글이 있다: 놓친 것이 있다
+					return chat;
+				}
+				return messages === chat.messages ? chat : { ...chat, messages };
+			});
+		}
 		if (event.type === 'chat.hidden') {
 			const id = event.message_id;
 			if (typeof id !== 'number') return reload();
@@ -489,7 +504,12 @@ export function connectClass(classroomId: number, options: Options) {
 			return applyQuizNotice(event);
 		if (event.type === 'attendance.tally') return applyTally(event);
 		if (event.type === 'attendance.mine') return applyMine(event);
-		if (event.type === 'chat.created' || event.type === 'chat.message' || event.type === 'chat.hidden')
+		if (
+			event.type === 'chat.created' ||
+			event.type === 'chat.message' ||
+			event.type === 'chat.hidden' ||
+			event.type === 'chat.held'
+		)
 			return applyChat(event);
 		const state = snapshot.state;
 		const sessionEvent =
@@ -520,10 +540,10 @@ export function connectClass(classroomId: number, options: Options) {
 			if (window !== null && !isWindow(window)) return reload();
 			setState({ ...state, session, attendance: { ...state.attendance, window: window ? { ...window } : null } });
 		} else if (event.type === 'chat.settings') {
-			// 읽기 전용·프로젝터 표시(004 AC9, AC20). 회차 version을 올린 값이라 낡은 것은 위에서 버렸다
-			const { read_only, on_projector } = event;
-			if (!state.chat || typeof read_only !== 'boolean' || typeof on_projector !== 'boolean') return reload();
-			setState({ ...state, session, chat: { ...state.chat, read_only, on_projector } });
+			// 3단 모드·프로젝터 표시(004 AC9, AC20, 007 AC1). 회차 version을 올린 값이라 낡은 것은 위에서 버렸다
+			const { mode, on_projector } = event;
+			if (!state.chat || !isChatMode(mode) || typeof on_projector !== 'boolean') return reload();
+			setState({ ...state, session, chat: { ...state.chat, mode, on_projector } });
 		} else if (role === 'professor') {
 			reload(); // 교수 목록은 거둔 시각까지 보여 주므로 다시 받는다
 		} else if (event.type === 'item.created') {

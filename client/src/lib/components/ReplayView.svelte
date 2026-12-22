@@ -318,7 +318,7 @@
 				{:else if !chatMessages}
 					<p class="text-sm text-muted-foreground">채팅을 불러오는 중…</p>
 				{:else}
-					<StudentChat chat={{ read_only: true, on_projector: false, messages: chatMessages }} active replay />
+					<StudentChat chat={{ mode: 'read_only', on_projector: false, messages: chatMessages }} active replay />
 				{/if}
 			</div>
 			<MaterialsPanel items={replayState.items} />

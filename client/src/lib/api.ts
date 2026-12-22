@@ -1,5 +1,5 @@
 import type { AttendanceWindow, LiveState } from './classLive';
-import type { ChatMessage, OlderChat } from './chat';
+import type { ChatMessage, ChatMode, OlderChat } from './chat';
 import type { MyAnswer, Quiz, ShownQuiz } from './quiz';
 
 
@@ -79,8 +79,8 @@ export type Classroom = {
 	created_at: string;
 	/** 003 출석 받는 시간(분, 5·10·15). 다음에 시작하는 수업부터 쓰인다(AC1). */
 	attendance_minutes?: number;
-	/** 004 채팅 시작 모드. 참이면 새 수업이 읽기 전용으로 시작한다(AC11). */
-	chat_start_read_only?: boolean;
+	/** 채팅 시작 모드(004 AC11, 007 AC1). 새 수업이 이 모드로 시작한다. 서버가 주지 않으면 자유. */
+	chat_start_mode?: ChatMode;
 	/** 보관된 강좌를 다시 열 수 있는가(보관 후 6개월 안, 001 AC52·AC53). 서버가 주지 않으면 없다. */
 	can_unarchive?: boolean;
 	/** 삭제할 수 없는 이유(서버 문구 그대로, 001 AC60·AC64). 삭제할 수 있으면 null. */
@@ -873,7 +873,7 @@ async function moderateChat(
 	classroomId: number,
 	sessionId: number,
 	messageId: number,
-	action: 'hide' | 'restore',
+	action: 'hide' | 'restore' | 'approve',
 	fetchFn: FetchFn
 ): Promise<ChatMessage> {
 	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/chat/${messageId}/${action}`;
@@ -887,29 +887,33 @@ export function hideChat(classroomId: number, sessionId: number, messageId: numb
 	return moderateChat(classroomId, sessionId, messageId, 'hide', fetchFn);
 }
 
+/** 승인 대기 글 승인(007 AC4). 이미 승인됐거나 숨겼으면 변화 없이 현재 상태를 돌려준다. 진행 중인 수업에서만 된다(409). */
+export function approveChat(classroomId: number, sessionId: number, messageId: number, fetchFn: FetchFn = fetch) {
+	return moderateChat(classroomId, sessionId, messageId, 'approve', fetchFn);
+}
+
 /** 숨긴 글 복원(AC18). */
 export function restoreChat(classroomId: number, sessionId: number, messageId: number, fetchFn: FetchFn = fetch) {
 	return moderateChat(classroomId, sessionId, messageId, 'restore', fetchFn);
 }
 
-export type ChatSettings = { read_only: boolean; on_projector: boolean; version: number };
+export type ChatSettings = { mode: ChatMode; on_projector: boolean; version: number };
 
-/** 읽기 전용·프로젝터 표시(AC9, AC20). 바꿀 값만 보낸다. 진행 중인 수업이 아니면 409. */
+/** 채팅 모드(자유·승인제·읽기 전용)·프로젝터 표시(AC9, AC20, 007 AC1). 바꿀 값만 보낸다. 진행 중인 수업이 아니면 409. */
 export function saveChatSettings(
 	classroomId: number,
 	sessionId: number,
-	change: { read_only?: boolean; on_projector?: boolean },
+	change: { mode?: ChatMode; on_projector?: boolean },
 	fetchFn: FetchFn = fetch
 ): Promise<ChatSettings> {
 	const url = `/api/classrooms/${classroomId}/sessions/${sessionId}/chat-settings`;
 	return sendJson<ChatSettings>(fetchFn, url, 'PUT', change);
 }
 
-/** 강좌의 채팅 시작 모드(AC11). 다음에 시작하는 수업부터 쓰인다. 저장된 값을 돌려준다. */
-export async function saveChatStartMode(classroomId: number, readOnly: boolean, fetchFn: FetchFn = fetch): Promise<boolean> {
+/** 강좌의 채팅 시작 모드(AC11, 007 AC1). 다음에 시작하는 수업부터 쓰인다. 저장된 값을 돌려준다. */
+export async function saveChatStartMode(classroomId: number, mode: ChatMode, fetchFn: FetchFn = fetch): Promise<ChatMode> {
 	const url = `/api/classrooms/${classroomId}/chat-start-mode`;
-	return (await sendJson<{ chat_start_read_only: boolean }>(fetchFn, url, 'PUT', { read_only: readOnly }))
-		.chat_start_read_only;
+	return (await sendJson<{ chat_start_mode: ChatMode }>(fetchFn, url, 'PUT', { mode })).chat_start_mode;
 }
 
 /** 끝난 회차 다시 보기의 채팅(AC8). 공개되고 숨기지 않은 글, 내 글은 `mine`. */
@@ -932,7 +936,8 @@ export function fetchOlderChat(
 }
 
 /** 관리 페이지의 회차 글 한 줄(AC24). 닉네임만 있고 학번·이름은 없다(C7). */
-export type SessionChatRow = { id: number; nickname: string; at: string; body: string; hidden: boolean };
+/** `review: 'pending'`은 아직 승인되지 않은 글이다(007 AC12). 자유 모드 글에는 없다. */
+export type SessionChatRow = { id: number; nickname: string; at: string; body: string; hidden: boolean; review?: 'pending' | 'approved' };
 
 /** 관리 페이지의 회차 글 목록(학생 글만, 쓴 순서, AC24). 작성자 확인에서 글 하나를 고른다. */
 export async function fetchSessionChat(

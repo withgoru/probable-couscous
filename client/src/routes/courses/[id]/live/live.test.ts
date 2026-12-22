@@ -1304,7 +1304,7 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 	const CHAT: LiveState = {
 		...STATE,
 		chat: {
-			read_only: false,
+			mode: 'free',
 			on_projector: false,
 			server_now: '2026-03-04T05:10:00+00:00',
 			messages: [
@@ -1401,23 +1401,23 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		expect(document.getElementById('offline-notice')).toBeTruthy();
 	});
 
-	it('위쪽 줄에 채팅 읽기 전용과 프로젝터에 채팅 표시 스위치가 있고, 이 강좌·이 회차로 바꾼다(AC9, AC20)', async () => {
+	it('위쪽 줄에 채팅 모드 3단(자유·승인제·읽기 전용)과 프로젝터에 채팅 표시 스위치가 있고, 이 강좌·이 회차로 바꾼다(AC9, AC20)', async () => {
 		api.saveChatSettings.mockReturnValue(new Promise(() => {}));
 		await open(snapshot({ state: CHAT }));
 		const header = screen.getByRole('banner');
-		const readOnly = within(header).getByRole('switch', { name: '채팅 읽기 전용' });
+		const readOnly = within(header).getByRole('radio', { name: '읽기 전용' });
 		const projector = within(header).getByRole('switch', { name: '프로젝터에 채팅 표시' });
 		expect(projector.getAttribute('aria-checked')).toBe('false'); // 처음에는 꺼져 있다
 		await fireEvent.click(readOnly);
-		expect(api.saveChatSettings).toHaveBeenCalledWith(7, 5, { read_only: true });
+		expect(api.saveChatSettings).toHaveBeenCalledWith(7, 5, { mode: 'read_only' });
 		await fireEvent.click(projector);
 		expect(api.saveChatSettings).toHaveBeenCalledWith(7, 5, { on_projector: true });
 	});
 
 	it('다른 화면에서 바뀐 설정(chat.settings)을 스위치와 모드 줄이 따른다', async () => {
 		await open(snapshot({ state: CHAT }));
-		await server(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, read_only: true, on_projector: true } } }));
-		expect(screen.getByRole('switch', { name: '채팅 읽기 전용' }).getAttribute('aria-checked')).toBe('true');
+		await server(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, mode: 'read_only', on_projector: true } } }));
+		expect(screen.getByRole('radio', { name: '읽기 전용' }).getAttribute('aria-checked')).toBe('true');
 		expect(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' }).getAttribute('aria-checked')).toBe('true');
 		expect((document.querySelector('[data-chat-mode]') as HTMLElement).textContent).toContain('읽기 전용');
 	});
@@ -1425,10 +1425,10 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 	it('스위치를 바꾸지 못하면 위쪽 줄 밖에 이유를 보이고, 회차가 바뀌면 안내와 바꾸던 값을 새로 시작한다', async () => {
 		api.saveChatSettings.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockReturnValue(new Promise(() => {}));
 		await open(snapshot({ state: CHAT }));
-		await fireEvent.click(screen.getByRole('switch', { name: '채팅 읽기 전용' }));
+		await fireEvent.click(screen.getByRole('radio', { name: '읽기 전용' }));
 		await act(() => Promise.resolve());
 		const notice = await pageAlert();
-		expect(notice.textContent).toContain('읽기 전용을 바꾸지 못했습니다.');
+		expect(notice.textContent).toContain('채팅 모드를 바꾸지 못했습니다.');
 		expect(screen.getByRole('banner').contains(notice)).toBe(false);
 		await fireEvent.click(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' })); // 응답이 오지 않는다
 		expect(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' }).getAttribute('aria-checked')).toBe('true');
@@ -1437,21 +1437,42 @@ describe('채팅 탭 (004 AC12, AC19)', () => {
 		expect(screen.getByRole('switch', { name: '프로젝터에 채팅 표시' }).getAttribute('aria-checked')).toBe('false');
 	});
 
+	it('위쪽 줄의 3단 모드에서 승인제를 고르면 이 강좌·이 회차로 승인제만 보내고, 모드 줄이 승인제를 따른다(007 AC1)', async () => {
+		api.saveChatSettings.mockReturnValue(new Promise(() => {}));
+		await open(snapshot({ state: CHAT }));
+		const group = within(screen.getByRole('banner')).getByRole('radiogroup', { name: '채팅 모드' });
+		expect(within(group).getAllByRole('radio').map((r) => r.textContent?.trim())).toEqual(['자유', '승인제', '읽기 전용']);
+		await fireEvent.click(within(group).getByRole('radio', { name: '승인제' }));
+		expect(api.saveChatSettings).toHaveBeenCalledWith(7, 5, { mode: 'approval' });
+		await server(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, mode: 'approval' } } }));
+		expect((document.querySelector('[data-chat-mode]') as HTMLElement).textContent).toContain('승인제');
+	});
+
+	it('모드 선택에서 화살표 키는 슬라이드를 넘기지 않는다(radiogroup은 화살표를 제 동작으로 쓴다)', async () => {
+		await open(snapshot({ state: CHAT }));
+		const free = screen.getByRole('radio', { name: '자유' });
+		free.focus();
+		live.goto.mockClear();
+		await fireEvent.keyDown(free, { key: 'ArrowRight' });
+		await fireEvent.keyDown(screen.getByRole('radio', { name: '승인제' }), { key: 'ArrowRight' });
+		expect(live.goto).not.toHaveBeenCalled();
+	});
+
 	it('끝난 수업에는 채팅 스위치가 없다', async () => {
 		await open(snapshot({ state: { ...CHAT, session: { ...CHAT.session, status: 'ended' } }, liveSessionId: null }));
-		expect(screen.queryByRole('switch', { name: '채팅 읽기 전용' })).toBeNull();
+		expect(screen.queryByRole('radiogroup', { name: '채팅 모드' })).toBeNull();
 		expect(screen.queryByRole('switch', { name: '프로젝터에 채팅 표시' })).toBeNull();
 	});
 
 	it('연결이 끊긴 동안 스위치는 맨 위의 끊김 안내를 가리킨다', async () => {
 		await open(snapshot({ state: CHAT, status: 'reconnecting' }));
-		const readOnly = screen.getByRole('switch', { name: '채팅 읽기 전용' });
+		const readOnly = screen.getByRole('radio', { name: '읽기 전용' });
 		expect(readOnly.getAttribute('aria-disabled')).toBe('true');
 		expect(readOnly.getAttribute('aria-describedby')).toContain('offline-notice');
 	});
 
 	it('모드 줄과 AC19 안내가 있다', async () => {
-		await open(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, read_only: true } } }));
+		await open(snapshot({ state: { ...CHAT, chat: { ...CHAT.chat!, mode: 'read_only' } } }));
 		expect((document.querySelector('[data-chat-mode]') as HTMLElement).textContent).toContain('읽기 전용');
 		expect(screen.getByText('학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.')).toBeTruthy();
 	});
@@ -1608,5 +1629,106 @@ describe('퀴즈 탭 (005 AC7, AC8)', () => {
 		await openQuiz();
 		await fireEvent.click(screen.getByRole('button', { name: '열기' }));
 		await waitFor(() => expect(live.reload).toHaveBeenCalled());
+	});
+});
+
+// --- 007 T011: 다른 탭을 볼 때 채팅 탭 옆 `대기 N` 배지(AC11, AC31) ----------------------------------------
+
+describe('대기 N 배지 (007 AC11, AC31)', () => {
+	const NOW = Date.parse('2026-03-04T05:10:00+00:00');
+	const student = (id: number, over: Record<string, unknown> = {}) => ({
+		id,
+		seq: id,
+		author: 'student' as const,
+		nickname: '조용한 구름',
+		body: `글${id}`,
+		at: '2026-03-04T05:03:00+00:00',
+		hidden: false,
+		...over
+	});
+	const withMessages = (messages: unknown[], mode: 'free' | 'approval' | 'read_only' = 'approval'): LiveState =>
+		({ ...STATE, chat: { mode, on_projector: false, server_now: '2026-03-04T05:10:00+00:00', messages } }) as unknown as LiveState;
+	const chatTab = () => tab('채팅');
+	const badge = () => chatTab().querySelector('[data-pending-badge]');
+	const notice = () => document.querySelector('[data-pending-notice]') as HTMLElement;
+	const openQuiz = async () => {
+		await fireEvent.mouseDown(tab('퀴즈'));
+		await fireEvent.click(tab('퀴즈'));
+	};
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		vi.setSystemTime(NOW);
+	});
+	afterEach(() => vi.useRealTimers());
+
+	it('채팅 탭을 보는 동안에는 대기 글이 있어도 배지가 없다', async () => {
+		await open(snapshot({ state: withMessages([student(1, { review: 'pending' })]) }));
+		expect(badge()).toBeNull();
+	});
+
+	it('퀴즈 탭을 보면 채팅 탭 옆에 "대기 N"이 아이콘과 글로 보인다(승인 대기 + 공개 전 자유 글, 숨긴 글·공개된 글은 세지 않는다)', async () => {
+		const messages = [
+			student(1, { review: 'pending' }),
+			student(2, { pending_until: '2026-03-04T05:10:03+00:00' }),
+			student(3, { review: 'pending', hidden: true }),
+			student(4, { review: 'approved' }),
+			student(5)
+		];
+		await open(snapshot({ state: withMessages(messages) }));
+		await openQuiz();
+		expect(badge()?.textContent?.replace(/\s+/g, ' ').trim()).toBe('대기 2');
+		expect(badge()?.querySelector('svg')).toBeTruthy();
+		expect(chatTab().textContent?.replace(/\s+/g, ' ').trim()).toBe('채팅 5 대기 2');
+	});
+
+	it('대기 글이 0건이면 배지가 없다. 채팅 탭으로 돌아오면 사라진다', async () => {
+		await open(snapshot({ state: withMessages([student(1), student(2, { review: 'approved' })]) }));
+		await openQuiz();
+		expect(badge()).toBeNull();
+		await server(snapshot({ state: withMessages([student(1, { review: 'pending' })]) }));
+		expect(badge()?.textContent).toContain('대기 1');
+		await fireEvent.mouseDown(chatTab());
+		await fireEvent.click(chatTab());
+		expect(badge()).toBeNull();
+	});
+
+	it('승인제에서 자유로 바꾼 뒤 남은 미승인 글(chat.settings 뒤 review 유지)도 센다', async () => {
+		await open(snapshot({ state: withMessages([student(1, { review: 'pending' })], 'free') }));
+		await openQuiz();
+		expect(badge()?.textContent).toContain('대기 1');
+	});
+
+	it('공개 시각이 지나면 시각 신호만으로 줄어든다(다시 받지 않는다)', async () => {
+		await open(snapshot({ state: withMessages([student(1, { pending_until: '2026-03-04T05:10:03+00:00' })], 'free') }));
+		await openQuiz();
+		expect(badge()?.textContent).toContain('대기 1');
+		await act(() => vi.advanceTimersByTime(2_000));
+		expect(badge()?.textContent).toContain('대기 1');
+		await act(() => vi.advanceTimersByTime(1_500));
+		expect(badge()).toBeNull();
+	});
+
+	it('배지 자체는 낭독 알림 자리가 아니다(aria-live 끔)', async () => {
+		await open(snapshot({ state: withMessages([student(1, { review: 'pending' })]) }));
+		await openQuiz();
+		const el = badge() as HTMLElement;
+		expect(el.closest('[aria-live]:not([aria-live="off"])')).toBeNull();
+		expect(el.getAttribute('aria-live')).toBe('off');
+		expect(el.closest('[role="status"], [role="alert"], [role="log"]')).toBeNull();
+	});
+
+	it('별도 상태 영역은 0건에서 1건 이상이 될 때 한 번만 알리고, 그 뒤 숫자가 바뀌어도 다시 알리지 않는다', async () => {
+		await open(snapshot({ state: withMessages([student(1)]) }));
+		await openQuiz();
+		const status = () => document.querySelector('[data-pending-notice]') as HTMLElement;
+		expect(status().getAttribute('role')).toBe('status');
+		expect(status().textContent?.trim()).toBe('');
+		await server(snapshot({ state: withMessages([student(1), student(2, { review: 'pending' })]) }));
+		expect(status().textContent).toContain('대기 중인 글이 1건 있습니다.');
+		await server(snapshot({ state: withMessages([student(1), student(2, { review: 'pending' }), student(3, { review: 'pending' })]) }));
+		expect(status().textContent).toContain('대기 중인 글이 1건 있습니다.'); // 같은 글 그대로(2건이 됐다고 다시 읽지 않는다)
+		await server(snapshot({ state: withMessages([student(1)]) }));
+		expect(status().textContent?.trim()).toBe('');
 	});
 });

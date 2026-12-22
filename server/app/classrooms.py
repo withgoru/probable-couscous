@@ -54,10 +54,10 @@ def _clock(request: Request) -> Clock:
 
 ClockDep = Annotated[Clock, Depends(_clock)]
 
-# 007 T006: 응답은 3단 `chat_start_mode`와, 호환 기간(T010 전까지)에는 파생 `chat_start_read_only`(불리언)를 함께 싣는다
+# 007: 채팅 시작 모드는 3단 `chat_start_mode`(free/approval/read_only) 하나로 싣는다
 _ITEM_SQL = f"""
 SELECT c.id, c.name, c.section_name, c.status, c.archived_at, c.created_at, c.attendance_minutes,
-       c.chat_start_mode, c.chat_start_mode = 'read_only' AS chat_start_read_only,
+       c.chat_start_mode,
        (SELECT COUNT(*) FROM roster_entries r
          WHERE r.classroom_id = c.id AND r.removed_at IS NULL) AS student_count,
        (SELECT COUNT(*) FROM class_sessions s
@@ -150,11 +150,10 @@ def _can_unarchive(status: str, archived_at: str | None, now: datetime) -> bool:
 
 
 def _shape(row: sqlite3.Row, now: datetime) -> dict:
-    """강좌 한 줄의 응답. 채팅 시작 모드는 참·거짓으로 보낸다(DB는 0·1). 삭제할 수 없는 이유와 다시 열 수 있는지를 함께 보낸다.
+    """강좌 한 줄의 응답. 삭제할 수 없는 이유와 다시 열 수 있는지를 함께 보낸다.
     보관 시각은 싣지 않는다."""
     item = dict(row)
     item["can_unarchive"] = _can_unarchive(item["status"], item.pop("archived_at"), now)
-    item["chat_start_read_only"] = bool(item["chat_start_read_only"])
     item["delete_blocked_reason"] = _delete_blocked(
         item["status"], bool(item.pop("started")), bool(item.pop("publishing"))
     )

@@ -76,7 +76,7 @@
 		{#key classroom.id}
 			<div class="grid gap-4 lg:grid-cols-2">
 				<AttendanceSettings classroomId={classroom.id} minutes={classroom.attendance_minutes} {archived} />
-				<ChatStartModeSettings classroomId={classroom.id} readOnly={classroom.chat_start_read_only} {archived} />
+				<ChatStartModeSettings classroomId={classroom.id} mode={classroom.chat_start_mode} {archived} />
 			</div>
 		{/key}
 

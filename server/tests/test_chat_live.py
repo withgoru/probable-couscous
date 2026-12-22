@@ -61,7 +61,8 @@ def scene(world):
 def test_student_sees_public_messages_and_their_own_pending_one(world):
     _, cid, sid, a, _b, a_public, _b_hidden, p_msg, a_pending = scene(world)
     chat = live_chat(a, cid, sid)
-    assert chat["read_only"] is False
+    assert chat["mode"] == "free"
+    assert "read_only" not in chat
     assert chat["on_projector"] is False
     assert chat["messages"] == [
         {  # 공개된 내 글: mine, 공개 시각은 없다
@@ -173,7 +174,7 @@ def test_live_reports_the_session_chat_mode(world):
     db.commit()
     for client, view in ((a, None), (prof, None), (prof, "projector")):
         chat = live_chat(client, cid, sid, view)
-        assert (chat["read_only"], chat["on_projector"]) == (True, True)
+        assert (chat["mode"], chat["on_projector"]) == ("read_only", True)
 
 
 def test_unknown_view_is_the_callers_own_view(world):
@@ -261,7 +262,7 @@ def test_read_only_and_projector_flags_are_not_mixed_up(world):
         db.commit()
         for client, view in ((a, None), (prof, None), (prof, "projector")):
             chat = live_chat(client, cid, sid, view)
-            assert (chat["read_only"], chat["on_projector"]) == (bool(read_only), bool(on_projector))
+            assert (chat["mode"], chat["on_projector"]) == ("read_only" if read_only else "free", bool(on_projector))
 
 
 def test_replay_right_after_the_end_leaves_out_messages_still_waiting(world):

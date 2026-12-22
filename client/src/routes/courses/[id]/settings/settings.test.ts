@@ -19,7 +19,7 @@ import Page from './+page.svelte';
 
 const COURSE: Classroom = {
 	id: 7, name: '자료구조', section_name: 'A분반', status: 'active', student_count: 3, session_count: 1, created_at: '',
-	attendance_minutes: 15, chat_start_read_only: true
+	attendance_minutes: 15, chat_start_mode: 'read_only'
 };
 const data = (over: Partial<Classroom> = {}) => ({ me: { id: 1, name: '교수' }, classroom: { ...COURSE, ...over }, sessions: [], sessionsFailed: false, notice: null });
 const show = (over: Partial<Classroom> = {}) => render(Page, { data: data(over) } as never);

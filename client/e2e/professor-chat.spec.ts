@@ -86,7 +86,7 @@ test('학생 글이 저장되는 순간 교수 채팅 탭에 나타나고 공개
 	await teacher.screenshot({ path: `${SHOTS}professor-1280x800-attendance-closed.png` });
 
 	// 읽기 전용으로 바꾸면 모드 줄이 경고색이 된다
-	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { read_only: true } });
+	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { mode: 'read_only' } });
 	expect(settings.ok()).toBe(true);
 	await expect(teacher.locator('[data-chat-mode]')).toContainText('읽기 전용');
 	await expectNoAxeViolations(teacher, '교수 채팅 탭(읽기 전용)');
@@ -162,7 +162,7 @@ test('교수가 숨기면 다른 학생 화면에서 바로 사라지고, 대기
 	await expect(tlog).toContainText(`숨김 처리됨 · ${first.nickname}`);
 	await expect(tlog).toContainText('학생에게 보이지 않습니다. 원문은 보존됩니다.');
 	await expect(vlog).not.toContainText('먼저 쓴 글', { timeout: 1_000 }); // 1초 안에 사라진다(AC16)
-	await expect(alog).toContainText('교수님이 이 글을 숨겼습니다.', { timeout: 1_000 }); // 쓴 학생에게는 안내(AC17)
+	await expect(alog).toContainText('이 글이 숨겨졌습니다.', { timeout: 1_000 }); // 쓴 학생에게는 안내(AC17)
 
 	// 2) 공개 대기 중에 숨긴 글은 다른 학생에게 한 번도 나타나지 않는다(AC16)
 	await post('대기 중 숨길 글');
@@ -270,7 +270,7 @@ test('교수가 입력 줄로 쓴 글은 "교수"로 공개 대기 없이 학생
 	expect(posts).toBe(before);
 
 	// 4) 읽기 전용에서도 교수는 쓸 수 있다. 학생 입력 줄은 막힌다
-	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { read_only: true } });
+	const settings = await room.api.put(`/api/classrooms/${room.id}/sessions/${session.id}/chat-settings`, { data: { mode: 'read_only' } });
 	expect(settings.ok()).toBe(true);
 	await expect(teacher.locator('[data-chat-mode]')).toContainText('읽기 전용');
 	await expect(pupil.getByRole('textbox', { name: '채팅 입력' })).toHaveAttribute('readonly', '');
@@ -296,8 +296,10 @@ test('교수가 위쪽 줄 스위치로 채팅을 읽기 전용으로 바꾸고 
 	const teacher = await (await browser.newContext({ viewport: LAPTOP })).newPage();
 	await openLive(teacher, room.id);
 	const header = teacher.getByRole('banner');
-	const readOnly = header.getByRole('switch', { name: '채팅 읽기 전용' });
+	const readOnly = header.getByRole('radio', { name: '읽기 전용' });
+	const freeMode = header.getByRole('radio', { name: '자유' });
 	const projector = header.getByRole('switch', { name: '프로젝터에 채팅 표시' });
+	await expect(freeMode).toHaveAttribute('aria-checked', 'true'); // 처음은 자유
 	await expect(readOnly).toHaveAttribute('aria-checked', 'false');
 	await expect(projector).toHaveAttribute('aria-checked', 'false'); // 처음에는 꺼져 있다
 
@@ -316,14 +318,14 @@ test('교수가 위쪽 줄 스위치로 채팅을 읽기 전용으로 바꾸고 
 	const READ_ONLY = '교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.';
 
 	// 1) 키보드로 읽기 전용을 켠다: 학생 화면에 1초 안에 안내, 입력 줄이 막힌다. 모드 줄도 바뀐다
-	await readOnly.focus();
+	await readOnly.focus(); // 화살표는 초점만 옮기고 Space로 고른다
 	await teacher.keyboard.press('Space');
 	await expect(readOnly).toHaveAttribute('aria-checked', 'true');
 	await expect(readOnly).toBeFocused();
 	await expect(pupil.getByText(READ_ONLY)).toBeVisible({ timeout: 1_000 });
 	await expect(pupilInput).toHaveAttribute('readonly', '');
 	await expect(teacher.locator('[data-chat-mode]')).toContainText('읽기 전용');
-	expect((await live()).read_only).toBe(true);
+	expect((await live()).mode).toBe('read_only');
 
 	// 2) 프로젝터 표시를 켠다: 서버에 기록되고 다른 교수 화면이 따라온다
 	await teacher.keyboard.press('Tab');
@@ -336,12 +338,13 @@ test('교수가 위쪽 줄 스위치로 채팅을 읽기 전용으로 바꾸고 
 	await expectNoAxeViolations(teacher, '교수 수업 화면(채팅 스위치 켬)');
 
 	// 3) 글자를 눌러 읽기 전용을 끈다: 학생 화면의 안내가 사라지고 다시 쓸 수 있다
-	await header.getByText('채팅 읽기 전용').click();
+	await header.getByText('자유', { exact: true }).click();
 	await expect(readOnly).toHaveAttribute('aria-checked', 'false');
+	await expect(freeMode).toHaveAttribute('aria-checked', 'true');
 	await expect(pupil.getByText(READ_ONLY)).toBeHidden({ timeout: 1_000 });
 	await expect(pupilInput).not.toHaveAttribute('readonly');
 	await expect(teacher.locator('[data-chat-mode]')).toContainText('자유 모드');
-	expect(await live()).toMatchObject({ read_only: false, on_projector: true });
+	expect(await live()).toMatchObject({ mode: 'free', on_projector: true });
 });
 
 // 출석을 받는 동안(위쪽 줄이 가장 붐빌 때) 스위치가 들어간 위쪽 줄
@@ -352,7 +355,7 @@ test('출석을 받는 동안에도 위쪽 줄에 채팅 스위치가 보인다 
 	const teacher = await (await browser.newContext({ viewport: LAPTOP })).newPage();
 	await openLive(teacher, room.id);
 	const header = teacher.getByRole('banner');
-	await expect(header.getByRole('switch', { name: '채팅 읽기 전용' })).toBeVisible();
+	await expect(header.getByRole('radiogroup', { name: '채팅 모드' })).toBeVisible();
 	await expect(header.getByRole('switch', { name: '프로젝터에 채팅 표시' })).toBeVisible();
 	await teacher.screenshot({ path: `${SHOTS_T021}professor-1280x800-attendance-open.png` });
 	await expectNoAxeViolations(teacher, '교수 수업 화면(출석 받는 중, 채팅 스위치)');

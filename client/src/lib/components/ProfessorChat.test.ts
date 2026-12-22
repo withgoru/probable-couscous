@@ -7,11 +7,12 @@ import type { ChatMessage, LiveChat } from '#lib/chat.js';
 import { clockTime } from '#lib/time.js';
 import ProfessorChat from './ProfessorChat.svelte';
 
-const api = vi.hoisted(() => ({ hideChat: vi.fn(), restoreChat: vi.fn(), postChat: vi.fn() }));
+const api = vi.hoisted(() => ({ hideChat: vi.fn(), restoreChat: vi.fn(), approveChat: vi.fn(), postChat: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	hideChat: api.hideChat,
 	restoreChat: api.restoreChat,
+	approveChat: api.approveChat,
 	postChat: api.postChat
 }));
 
@@ -30,7 +31,7 @@ const student = (id: number, body = `글${id}`, over: Partial<ChatMessage> = {})
 });
 const professor = (id: number, body = '교수 공지', over: Partial<ChatMessage> = {}): ChatMessage => ({ id, author: 'professor', body, at: iso(NOW), ...over });
 const chat = (messages: ChatMessage[], over: Partial<LiveChat> = {}): LiveChat => ({
-	read_only: false,
+	mode: 'free',
 	on_projector: false,
 	messages,
 	server_now: iso(NOW),
@@ -53,6 +54,7 @@ const rows = () => within(log()).getAllByRole('listitem');
 beforeEach(() => {
 	api.hideChat.mockReset();
 	api.restoreChat.mockReset();
+	api.approveChat.mockReset();
 	api.postChat.mockReset();
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 	vi.setSystemTime(NOW);
@@ -251,12 +253,25 @@ describe('모드 줄 (AC12)', () => {
 	});
 
 	it('읽기 전용은 경고색, 아이콘과 글', () => {
-		setup(chat([], { read_only: true }));
+		setup(chat([], { mode: 'read_only' }));
 		const mode = document.querySelector('[data-chat-mode]') as HTMLElement;
 		expect(mode.className).toContain('alert-warning');
 		expect(mode.textContent).toContain('읽기 전용');
 		expect(mode.textContent).toContain('학생은 새 글을 쓸 수 없고 기존 글만 볼 수 있습니다');
 		expect(mode.querySelector('svg')).toBeTruthy();
+	});
+
+	it('승인제는 경고색, 자유·읽기 전용과 다른 아이콘과 글', () => {
+		setup(chat([], { mode: 'approval' }));
+		const mode = document.querySelector('[data-chat-mode]') as HTMLElement;
+		expect(mode.className).toContain('alert-warning');
+		expect(mode.textContent).toContain('승인제');
+		expect(mode.textContent).toContain('승인한 글만 다른 학생과 프로젝터에 보입니다');
+		expect(mode.querySelector('svg')).toBeTruthy();
+		cleanup();
+		setup(chat([], { mode: 'read_only' }));
+		const readOnly = document.querySelector('[data-chat-mode]') as HTMLElement;
+		expect(readOnly.querySelector('svg')!.outerHTML).not.toBe(mode.querySelector('svg')!.outerHTML); // 아이콘으로도 구분
 	});
 
 	it('모드 줄은 목록 위에 있다', () => {
@@ -632,7 +647,7 @@ describe('입력 줄 (AC14)', () => {
 
 	it('읽기 전용에서도 쓸 수 있다(입력 줄이 막히지 않는다)', async () => {
 		api.postChat.mockResolvedValue(mine(9, '읽기 전용 중 공지'));
-		const { onPosted } = setup(chat([], { read_only: true }));
+		const { onPosted } = setup(chat([], { mode: 'read_only' }));
 		expect(input().readOnly).toBe(false);
 		expect(send().getAttribute('aria-disabled')).toBe('false');
 		await type('읽기 전용 중 공지');
@@ -708,4 +723,87 @@ describe('입력 줄: 보낸 회차 (리뷰)', () => {
 		expect(onPosted).toHaveBeenCalledWith(expect.objectContaining({ id: 9 }), 3);
 	});
 
+});
+
+describe('승인 대기와 승인 (007 AC2, AC4, AC5, AC7)', () => {
+	const held = (id: number, over: Partial<ChatMessage> = {}) => student(id, `글${id}`, { seq: id * 10, review: 'pending', ...over });
+	const approveButton = (id: number) => within(rows()[id]).queryByRole('button', { name: /^승인:/ });
+
+	it('승인 대기 글에 "승인 대기" 표시(아이콘과 글)와 승인·숨김 버튼이 함께 보인다', () => {
+		setup(chat([held(1)], { mode: 'approval' }));
+		const row = rows()[0];
+		const label = row.querySelector('[data-review]') as HTMLElement;
+		expect(label.textContent).toContain('승인 대기');
+		expect(label.querySelector('svg')).toBeTruthy();
+		const approve = within(row).getByRole('button', { name: '승인: 조용한 구름, 글1' });
+		expect(approve.textContent).toContain('승인');
+		expect(approve.querySelector('svg')).toBeTruthy();
+		expect(within(row).getByRole('button', { name: /^숨김:/ })).toBeTruthy();
+		expect(row.textContent).not.toContain('초 뒤 공개');
+	});
+
+	it('승인된 글·공개 전 자유 글·교수 글에는 승인 버튼이 없다', () => {
+		setup(chat([student(1, '글1', { review: 'approved' }), student(2, '글2', { pending_until: iso(NOW + 3_000) }), professor(3)]));
+		expect(approveButton(0)).toBeNull();
+		expect(approveButton(1)).toBeNull();
+		expect(approveButton(2)).toBeNull();
+		expect(screen.queryByText('승인 대기')).toBeNull();
+	});
+
+	it('승인을 누르면 확인 없이 바로 요청하고 승인 대기·승인 버튼이 사라진다. 초점은 같은 줄의 숨김으로 간다', async () => {
+		api.approveChat.mockReturnValue(new Promise(() => {}));
+		setup(chat([held(1)], { mode: 'approval' }));
+		await fireEvent.click(screen.getByRole('button', { name: '승인: 조용한 구름, 글1' }));
+		await tick();
+		expect(api.approveChat).toHaveBeenCalledWith(7, 3, 1);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		const row = rows()[0];
+		expect(row.querySelector('[data-review]')).toBeNull();
+		expect(within(row).queryByRole('button', { name: /^승인:/ })).toBeNull();
+		expect(document.activeElement).toBe(within(row).getByRole('button', { name: /^숨김:/ }));
+	});
+
+	it('승인 요청이 실패하면 승인 대기로 되돌리고 이유를 보인다(C12)', async () => {
+		api.approveChat.mockRejectedValue(new ApiError(409, '진행 중인 수업에서만 승인할 수 있습니다.'));
+		setup(chat([held(1)], { mode: 'approval' }));
+		await fireEvent.click(screen.getByRole('button', { name: '승인: 조용한 구름, 글1' }));
+		await tick();
+		await tick();
+		expect(rows()[0].textContent).toContain('진행 중인 수업에서만 승인할 수 있습니다.');
+		expect(rows()[0].querySelector('[data-review]')).toBeTruthy();
+		expect(screen.getByRole('button', { name: '승인: 조용한 구름, 글1' })).toBeTruthy();
+	});
+
+	it('서버가 승인을 알려 오면(chat.created, 새 seq) 같은 번호 글이 맨 아래로 가고 표시가 없다', async () => {
+		const { rerender } = setup(chat([held(1), held(2)], { mode: 'approval' }));
+		await rerender(chat([held(2), student(1, '글1', { seq: 90, review: 'approved' })], { mode: 'approval' }));
+		expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('글2'), expect.stringContaining('글1')]);
+		expect(rows()[1].querySelector('[data-review]')).toBeNull();
+		expect(within(rows()[1]).queryByRole('button', { name: /^승인:/ })).toBeNull();
+	});
+
+	it('승인 대기 글을 숨기면 숨김 문구와 복원이 보이고 승인 버튼은 없다', async () => {
+		api.hideChat.mockReturnValue(new Promise(() => {}));
+		setup(chat([held(1)], { mode: 'approval' }));
+		await fireEvent.click(screen.getByRole('button', { name: '숨김: 조용한 구름, 글1' }));
+		await tick();
+		const row = rows()[0];
+		expect(row.textContent).toContain('숨김 처리됨 · 조용한 구름');
+		expect(row.textContent).toContain('학생에게 보이지 않습니다. 원문은 보존됩니다.');
+		expect(within(row).getByRole('button', { name: /^복원:/ })).toBeTruthy();
+		expect(within(row).queryByRole('button', { name: /^승인:/ })).toBeNull();
+	});
+
+	it('승인 대기 상태에서 숨긴 글을 복원하면 승인 대기·승인 버튼이 다시 보인다(AC7)', async () => {
+		const { rerender } = setup(chat([held(1, { hidden: true })], { mode: 'free' }));
+		expect(rows()[0].querySelector('[data-review]')).toBeNull();
+		await rerender(chat([held(1, { hidden: false })], { mode: 'free' }));
+		expect(rows()[0].querySelector('[data-review]')).toBeTruthy();
+		expect(within(rows()[0]).getByRole('button', { name: /^승인:/ })).toBeTruthy();
+	});
+
+	it('승인 대기 글 승인 버튼도 44px 이상이다(C14)', () => {
+		setup(chat([held(1)]));
+		expect(screen.getByRole('button', { name: /^승인:/ }).className).toMatch(/\bbtn\b/);
+	});
 });

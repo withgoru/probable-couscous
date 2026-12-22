@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { ApiError, hideChat, restoreChat } from '#lib/api.js';
+	import { ApiError, approveChat, hideChat, restoreChat } from '#lib/api.js';
 	import type { ChatMessage, LiveChat } from '#lib/chat.js';
 	import { clockTime } from '#lib/time.js';
 	import ChatInput from './ChatInput.svelte';
@@ -13,6 +13,8 @@
 	// 공개 시각까지 "N초 뒤 공개"를 단다. 남은 초는 1초마다 바뀌므로 낭독 자리 밖에 두고, 대기 중이라는 것만 글로 한 번 읽힌다(AC33).
 	// 글에는 닉네임만 그린다. 학번·이름·이메일은 받지도 그리지도 않는다(AC19, C7).
 	// 학생 글마다 숨김, 숨긴 글에는 숨김 표시와 복원·원문 펼치기(T019, AC15, AC16, AC18). 스위치는 T021.
+	// 승인제(007): 승인 대기 글(review='pending')에는 "승인 대기" 표시와 승인 버튼이 숨김과 함께 보인다(AC2, AC4).
+	// 승인은 확인 없이 바로 바꿔 보이고, 서버가 승인을 알리면(chat.created, 새 seq) 같은 번호 글이 맨 아래로 옮겨진다.
 	// 입력 줄(T020, AC14)은 학생과 같은 ChatInput이다. 교수 글은 서버가 "교수"로 공개 대기 없이 바로 모두에게 보내고,
 	// 속도 제한·읽기 전용을 적용하지 않는다. 그래서 여기서는 읽기 전용이어도 막지 않는다.
 	let {
@@ -54,19 +56,24 @@
 	const busy = new SvelteMap<number, true>();
 	const failed = new SvelteMap<number, { title: string; hint?: string }>();
 	const opened = new SvelteMap<number, true>(); // 원문을 펼친 숨긴 글
+	// 바꿔 보인 승인(AC4). 그 글이 서버에서 새로 오면(승인 알림, 다시 받기) 지운다
+	const approved = new SvelteMap<number, { base: ChatMessage | undefined }>();
 
 	const messages = $derived(
 		chat.messages
 			.filter((m) => typeof m.body === 'string')
 			.map((m) => {
 				const want = wanted.get(m.id);
-				return want ? { ...m, hidden: want.hidden } : m;
+				const shown = want ? { ...m, hidden: want.hidden } : m;
+				return approved.has(m.id) && shown.review === 'pending' ? { ...shown, review: 'approved' as const } : shown;
 			})
 	);
 	$effect.pre(() => {
 		for (const m of chat.messages) {
 			const want = wanted.get(m.id);
 			if (want && (m !== want.base || want.hidden === (m.hidden === true))) wanted.delete(m.id);
+			const ok = approved.get(m.id);
+			if (ok && m !== ok.base) approved.delete(m.id);
 		}
 	});
 
@@ -104,6 +111,28 @@
 				e instanceof ApiError && e.status < 500
 					? { title: e.message }
 					: { title: hide ? '숨기지 못했습니다.' : '복원하지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' }
+			);
+			void focusAction(m.id, true);
+		} finally {
+			busy.delete(m.id);
+		}
+	}
+
+	async function approve(m: ChatMessage) {
+		if (busy.has(m.id)) return;
+		busy.set(m.id, true);
+		failed.delete(m.id);
+		approved.set(m.id, { base: chat.messages.find((x) => x.id === m.id) });
+		void focusAction(m.id); // 승인 버튼이 사라지므로 같은 줄의 숨김으로 초점을 옮긴다(C14)
+		try {
+			await approveChat(classroomId, sessionId, m.id);
+		} catch (e) {
+			approved.delete(m.id);
+			failed.set(
+				m.id,
+				e instanceof ApiError && e.status < 500
+					? { title: e.message }
+					: { title: '승인하지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' }
 			);
 			void focusAction(m.id, true);
 		} finally {
@@ -178,8 +207,13 @@
 </script>
 
 <div class="flex flex-col gap-3">
-	<!-- 모드 줄(AC12): 자유=정보색, 읽기 전용=경고색. 색만이 아니라 아이콘과 글로 -->
-	{#if chat.read_only}
+	<!-- 모드 줄(AC12, 007 AC1): 자유=정보색, 승인제·읽기 전용=경고색. 색만이 아니라 아이콘과 글로 -->
+	{#if chat.mode === 'approval'}
+		<div data-chat-mode class="alert alert-warning">
+			<Icon name="shield-check" />
+			<div class="flex flex-col gap-0.5"><span class="font-medium">승인제</span><span class="break-keep">교수·조교가 승인한 글만 다른 학생과 프로젝터에 보입니다</span></div>
+		</div>
+	{:else if chat.mode === 'read_only'}
 		<div data-chat-mode class="alert alert-warning">
 			<Icon name="lock" />
 			<div class="flex flex-col gap-0.5"><span class="font-medium">읽기 전용</span><span class="break-keep">학생은 새 글을 쓸 수 없고 기존 글만 볼 수 있습니다</span></div>
@@ -260,6 +294,10 @@
 										{#if m.at}<span aria-hidden="true">·</span><time datetime={m.at}>{clockTime(m.at)}</time>{/if}
 									</span>
 									<p data-body class="max-w-full rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap {BUBBLE[kind]}">{m.body}</p>
+									{#if kind === 'student' && m.review === 'pending'}
+										<!-- 승인 대기(007 AC2): 색만이 아니라 아이콘과 글로. 공개 시각 카운트다운은 없다 -->
+										<span data-review class="flex items-center gap-1 text-xs font-medium text-warning-text"><Icon name="clock" class="size-3.5" />승인 대기</span>
+									{/if}
 									{#if left > 0}
 										<span data-pending class="flex items-center gap-1 text-xs text-muted-foreground">
 											<span class="sr-only">공개 대기</span>
@@ -268,6 +306,18 @@
 									{/if}
 								</div>
 								{#if kind === 'student'}
+								<div class="flex shrink-0 flex-col items-stretch gap-1">
+								{#if m.review === 'pending'}
+									<!-- 승인(007 AC4): 확인 없이 바로. 승인 대기 글에만 -->
+									<button
+										type="button"
+										data-approve
+										class="btn btn-outline shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+										aria-label={`승인: ${label(m)}`}
+										aria-disabled={busy.has(m.id) || undefined}
+										onclick={() => approve(m)}><Icon name="check" class="size-4" />승인</button
+									>
+								{/if}
 									<!-- 숨김(AC15): 확인 없이 바로. 교수 글에는 없다 -->
 									<button
 										type="button"
@@ -277,6 +327,7 @@
 										aria-disabled={busy.has(m.id) || undefined}
 										onclick={() => moderate(m, true)}><Icon name="eye-closed" class="size-4" />숨김</button
 									>
+								</div>
 								{/if}
 							</div>
 						{/if}

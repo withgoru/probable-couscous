@@ -9,8 +9,9 @@
 /**
  * 보는 사람마다 모양이 다르다(서버 `chat_messages.view`).
  * - 학생 글 `{id, author: 'student', nickname, body, at}`, 교수 글 `{id, author: 'professor', body, at}`.
- * - 쓴 학생 본인: `mine`, 공개 전이면 `pending_until`. 숨겨진 내 글은 `{id, hidden: true, mine: true}`(내용 없음, AC17).
- * - 교수 화면: 학생 글에 `pending_until`과 `hidden`.
+ * - 쓴 학생 본인: `mine`, 공개 전이면 `pending_until`, 승인 대기면 `review: 'pending'`(`pending_until` 없음).
+ *   숨겨진 내 글은 `{id, seq, hidden: true, mine: true}`(내용 없음, AC17).
+ * - 교수 화면: 학생 글에 `pending_until`(자유 모드 공개 대기)·`hidden`·`review`(`pending` 승인 대기, `approved` 승인됨).
  */
 export type ChatMessage = {
 	id: number;
@@ -25,8 +26,13 @@ export type ChatMessage = {
 	hidden?: boolean;
 	review?: 'pending' | 'approved';
 };
+/** 채팅 모드(007 AC1): 자유 · 승인제 · 읽기 전용. 서버 `class_sessions.chat_mode`와 같은 값이다. */
+export type ChatMode = 'free' | 'approval' | 'read_only';
+export const CHAT_MODES: readonly ChatMode[] = ['free', 'approval', 'read_only'];
+export const isChatMode = (value: unknown): value is ChatMode => CHAT_MODES.includes(value as ChatMode);
+
 export type LiveChat = {
-	read_only: boolean;
+	mode: ChatMode;
 	on_projector: boolean;
 	messages: ChatMessage[];
 	/**
@@ -40,12 +46,27 @@ export type LiveChat = {
 	 * `has_more`가 참일 때만 뜻이 있다(`windowed`, `mergeOlder`가 정한다).
 	 */
 	floor?: number;
+	/**
+	 * 서버가 주는 값(학생, 007 T008): 본인의 승인 대기·숨김 글이 최근 30개 바깥에서 목록 앞에 함께 올 때, 진짜 최근 30개의
+	 * 가장 작은 `seq`. 이전 글 경계(`floor`)는 목록의 가장 작은 `seq`가 아니라 이 값이다(`windowed`가 옮기고 지운다).
+	 */
+	window_seq?: number;
 	/** 서버 시각. 공개까지 남은 초를 셀 때 쓴다. */
 	server_now?: string;
 };
 /** 이전 글 한 쪽(`chat/older`, AC34). */
 export type OlderChat = { messages: ChatMessage[]; has_more: boolean };
 export type ChatRole = 'professor' | 'projector' | 'student';
+
+/**
+ * 채팅 이용 안내(007 AC13, C10). 입장 안내(`NoticeStep`)가 줄마다, 학생 채팅 아래 안내가 이어서 쓴다.
+ * 조교의 역할을 포함해 실제 구조를 그대로 알린다. '익명'이라는 말은 쓰지 않는다.
+ */
+export const CHAT_NOTICE_LINES = [
+	'다른 학생에게는 닉네임으로만 보입니다.',
+	'교수님과 조교가 채팅을 관리하며, 작성자 확인은 심각한 사안에 한해 교수님만 사유를 기록하고 할 수 있습니다.',
+	'채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.'
+] as const;
 
 /** 글 길이 상한(AC3). 서버 `chat_core.MAX_BODY`와 같다. */
 export const CHAT_MAX = 200;
@@ -92,7 +113,8 @@ export function putMessage(list: ChatMessage[], incoming: ChatMessage, role: Cha
 	if (before?.mine) item.mine = true;
 	if (role === 'professor' && incoming.author === 'student') {
 		item.hidden = incoming.hidden ?? false;
-		const pending = incoming.pending_until ?? before?.pending_until;
+		// 승인 대기·승인됨으로 오는 글(chat.created)은 공개 시각이 없는 것이 맞다. 이전 값을 되살리지 않는다(007)
+		const pending = incoming.review === undefined ? (incoming.pending_until ?? before?.pending_until) : undefined;
 		if (pending !== undefined) item.pending_until = pending;
 	}
 	return place(list, item);
@@ -114,6 +136,40 @@ export function hideMessage(list: ChatMessage[], id: number, role: ChatRole): Ch
 }
 
 /**
+ * 자유 → 승인제 전환으로 공개 대기 글이 승인 대기가 됐다(`chat.held`, 007 AC8). 번호만 온다.
+ * - 교수: 목록의 그 글을 `review: 'pending'`으로 바꾸고 공개 시각을 지운다. 목록에 없는 번호가 있으면 놓친 것이 있으니 `null`
+ *   (호출한 쪽이 다시 받는다). 숨긴 글은 숨긴 채로 둔다.
+ * - 학생: 내 글만 같게 바꾼다. 남의 글(공개 전이라 목록에 없다)은 무시한다. 바뀐 것이 없으면 같은 배열.
+ * - 프로젝터: 공개된 글만 있으니 바꿀 것이 없다.
+ */
+export function holdMessages(list: ChatMessage[], ids: number[], role: ChatRole): ChatMessage[] | null {
+	if (role === 'projector') return list;
+	const held = new Set(ids);
+	if (role === 'professor' && ids.some((id) => !list.some((m) => m.id === id))) return null;
+	let changed = false;
+	const next = list.map((m) => {
+		if (!held.has(m.id) || (role === 'student' && !m.mine)) return m;
+		changed = true;
+		const { pending_until: _gone, ...rest } = m;
+		return { ...rest, review: 'pending' as const };
+	});
+	return changed ? next : list;
+}
+
+/**
+ * 교수 채팅 탭 옆 `대기 N`(AC11): 승인 대기 글과 공개 시각이 아직 오지 않은 자유 글. 숨긴 글은 세지 않는다.
+ * 공개 시각은 `<= now`면 공개다(서버 경계와 같다). `nowMs`는 서버 시각과의 차이를 더한 기기 시각이다.
+ */
+export function pendingCount(list: ChatMessage[], nowMs: number): number {
+	let count = 0;
+	for (const m of list) {
+		if (m.author !== 'student' || m.hidden || typeof m.body !== 'string') continue;
+		if (m.review === 'pending' || (m.pending_until !== undefined && Date.parse(m.pending_until) > nowMs)) count++;
+	}
+	return count;
+}
+
+/**
  * 알림의 글을 목록에 넣는다(004 T031, 007 T005). 새 글은 30개를 넘어도 쌓인다(AC35).
  * 더 오래된 글이 남아 있을 때(`has_more`) 경계(`seq`)보다 작은 모르는 글(복원)은 넣지 않는다. 맨 위에 끼우면
  * 그 사이의 글이 빠진 채 이어져 보이기 때문이다. 그 글은 '이전 글 더 보기'로 받을 때 그때의 상태로 온다.
@@ -124,10 +180,12 @@ export function putInWindow(chat: LiveChat, incoming: ChatMessage, role: ChatRol
 	return { ...chat, messages: putMessage(chat.messages, incoming, role) };
 }
 
-/** 서버에서 통째로 받은 목록에 경계(`seq`)를 정한다(처음 열기, 새로 고침, 다시 연결). 가장 작은 `seq`다. */
+/** 서버에서 통째로 받은 목록에 경계(`seq`)를 정한다(처음 열기, 새로 고침, 다시 연결). `window_seq`가 없으면 가장 작은 `seq`다. */
 export function windowed(chat: LiveChat): LiveChat {
-	const { floor: _old, ...rest } = chat;
-	return chat.has_more && chat.messages.length > 0 ? { ...rest, floor: Math.min(...chat.messages.map(orderOf)) } : rest;
+	const { floor: _old, window_seq: windowSeq, ...rest } = chat;
+	if (!chat.has_more || chat.messages.length === 0) return rest;
+	// 본인 승인 대기·숨김 글이 앞에 붙어 있으면 목록의 가장 작은 seq가 아니라 서버가 알려 준 경계다(007 T008)
+	return { ...rest, floor: windowSeq ?? Math.min(...chat.messages.map(orderOf)) };
 }
 
 /** 이전 글 한 쪽을 위에 붙인다(AC34). 이미 있는 글 번호는 지금 목록 쪽(더 새 `seq`/상태)을 지킨다. */

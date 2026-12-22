@@ -864,15 +864,26 @@ test.describe('004 채팅 (AC33)', () => {
 		await prof.keyboard.press('ArrowLeft');
 		await expect(chatTab).toHaveAttribute('aria-selected', 'true');
 
-		// 스위치(AC9, AC20): Space로 켜고 끈다. 읽기 전용 모드도 아이콘과 글
-		const readOnly = header.getByRole('switch', { name: '채팅 읽기 전용' });
-		await tabTo(prof, readOnly, issues);
+		// 3단 모드(007 AC1, AC31)와 스위치(AC9, AC20): 화살표로 초점을 옮기고 Space로 고른다. 승인제·읽기 전용 모드도 아이콘과 글
+		const freeMode = header.getByRole('radio', { name: '자유' });
+		const approval = header.getByRole('radio', { name: '승인제' });
+		const readOnly = header.getByRole('radio', { name: '읽기 전용' });
+		await tabTo(prof, freeMode, issues);
+		await prof.keyboard.press('ArrowRight');
+		await expect(approval).toBeFocused();
+		await expect(freeMode).toHaveAttribute('aria-checked', 'true'); // 지나가는 것만으로 바뀌지 않는다
+		await prof.keyboard.press('Space');
+		await expect(approval).toHaveAttribute('aria-checked', 'true');
+		await expectIconAndText(prof.locator('[data-chat-mode]'), '승인제');
+		await expectNoAxeViolations(prof, '승인제인 교수 수업 화면');
+		await prof.keyboard.press('ArrowRight');
 		await prof.keyboard.press('Space');
 		await expect(readOnly).toHaveAttribute('aria-checked', 'true');
 		await expectIconAndText(prof.locator('[data-chat-mode]'), '읽기 전용');
 		await expectNoAxeViolations(prof, '읽기 전용인 교수 수업 화면');
+		await prof.keyboard.press('Home');
 		await prof.keyboard.press('Space');
-		await expect(readOnly).toHaveAttribute('aria-checked', 'false');
+		await expect(freeMode).toHaveAttribute('aria-checked', 'true');
 		const onProjector = header.getByRole('switch', { name: '프로젝터에 채팅 표시' });
 		await tabTo(prof, onProjector, issues);
 		await prof.keyboard.press('Space');
@@ -896,6 +907,9 @@ test.describe('004 채팅 (AC33)', () => {
 		await expectNoAxeViolations(prof, '채팅 시작 모드가 있는 설정 탭');
 		const startMode = prof.getByRole('region', { name: '채팅 시작 모드' });
 		await tabTo(prof, startMode.getByRole('radio', { name: '자유' }), issues);
+		await prof.keyboard.press('ArrowRight'); // 승인제
+		await expect(startMode.getByRole('radio', { name: '승인제' })).toBeChecked();
+		await expect(startMode.getByRole('status')).toHaveText('저장했습니다.');
 		await prof.keyboard.press('ArrowRight');
 		await expect(startMode.getByRole('radio', { name: '읽기 전용' })).toBeChecked();
 		await expect(startMode.getByRole('status')).toHaveText('저장했습니다.');
@@ -996,11 +1010,11 @@ test.describe('004 채팅 (AC33)', () => {
 		const id = listed.find((m) => m.body === '키보드로 쓴 학생 글')?.id;
 		expect(id, '숨길 학생 글을 찾았다').toBeTruthy();
 		expect((await room.api.post(`${room.base}/chat/${id}/hide`)).ok()).toBe(true);
-		await expectIconAndText(log.locator('[data-hidden]'), '교수님이 이 글을 숨겼습니다.');
+		await expectIconAndText(log.locator('[data-hidden]'), '이 글이 숨겨졌습니다.');
 		await expect(log.locator('[data-hidden] > span > svg')).toHaveCount(1);
 
 		// 읽기 전용(AC9): 안내는 상태 알림 자리에 아이콘과 글, 입력과 보내기는 막힌다
-		expect((await room.api.put(`${room.base}/chat-settings`, { data: { read_only: true } })).ok()).toBe(true);
+		expect((await room.api.put(`${room.base}/chat-settings`, { data: { mode: 'read_only' } })).ok()).toBe(true);
 		const notice = phone.getByText('교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.');
 		await expectIconAndText(phone.getByRole('status').locator('p', { hasText: '읽기 전용' }), '읽기 전용');
 		expect(await notice.evaluate((el) => !!el.closest('[role="status"]')), '읽기 전용 안내는 상태 알림 자리에 있다').toBe(true);

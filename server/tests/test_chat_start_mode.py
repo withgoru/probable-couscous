@@ -24,9 +24,8 @@ BAD_MODE = "채팅 시작 모드는 자유, 승인제, 읽기 전용 중에서 �
 
 
 def put_mode(client, classroom_id, read_only):
-    return client.put(
-        f"/api/classrooms/{classroom_id}/chat-start-mode", json={"read_only": read_only}, headers=ORIGIN
-    )
+    mode = "read_only" if read_only is True else "free" if read_only is False else read_only
+    return client.put(f"/api/classrooms/{classroom_id}/chat-start-mode", json={"mode": mode}, headers=ORIGIN)
 
 
 def mode_in_db(world, classroom_id):
@@ -52,22 +51,22 @@ def mode_events(world, classroom_id):
 
 def test_new_classroom_starts_free_and_reports_it(world):
     prof, cid = make_classroom(world)
-    assert prof.get(f"/api/classrooms/{cid}").json()["chat_start_read_only"] is False
+    assert prof.get(f"/api/classrooms/{cid}").json()["chat_start_mode"] == "free"
     listed = prof.get("/api/classrooms").json()["classrooms"]
-    assert [c["chat_start_read_only"] for c in listed] == [False]
-    assert all(c["chat_start_read_only"] is False for c in listed)
+    assert [c["chat_start_mode"] for c in listed] == ["free"]
+    assert all("chat_start_read_only" not in c for c in listed)
 
 
-def test_lists_and_my_page_report_the_mode_as_true_or_false(world):
-    # 목록과 마이페이지도 0·1이 아니라 참·거짓으로 보낸다
+def test_lists_and_my_page_report_the_three_level_mode(world):
+    # 목록과 마이페이지도 3단 모드 하나로 보낸다(옛 `chat_start_read_only`는 없다, 007 T010)
     prof, free = make_classroom(world)
     _, locked = make_classroom(world, name="자료구조")
     put_mode(prof, locked, True)
-    listed = {c["id"]: c["chat_start_read_only"] for c in prof.get("/api/classrooms").json()["classrooms"]}
-    summary = {c["id"]: c["chat_start_read_only"] for c in prof.get("/api/me/summary").json()["active_classrooms"]}
+    listed = {c["id"]: c["chat_start_mode"] for c in prof.get("/api/classrooms").json()["classrooms"]}
+    summary = {c["id"]: c["chat_start_mode"] for c in prof.get("/api/me/summary").json()["active_classrooms"]}
     for shown in (listed, summary):
-        assert shown[free] is False
-        assert shown[locked] is True
+        assert shown[free] == "free"
+        assert shown[locked] == "read_only"
 
 
 @pytest.mark.parametrize("read_only", [True, False])
@@ -75,10 +74,9 @@ def test_owner_saves_the_start_mode(world, read_only):
     prof, cid = make_classroom(world)
     res = put_mode(prof, cid, read_only)
     assert res.status_code == 200, res.text
-    assert res.json() == {"chat_start_mode": "read_only" if read_only else "free", "chat_start_read_only": read_only}
-    assert res.json()["chat_start_read_only"] is read_only
+    assert res.json() == {"chat_start_mode": "read_only" if read_only else "free"}
     assert mode_in_db(world, cid) == int(read_only)
-    assert prof.get(f"/api/classrooms/{cid}").json()["chat_start_read_only"] is read_only
+    assert prof.get(f"/api/classrooms/{cid}").json()["chat_start_mode"] == ("read_only" if read_only else "free")
 
 
 @pytest.mark.parametrize("bad", [1, 0, "true", "읽기 전용", None, [True], {"x": 1}])
@@ -196,7 +194,7 @@ def test_clone_keeps_the_start_mode(world):
     put_mode(prof, cid, True)
     res = prof.post(f"/api/classrooms/{cid}/clone", json={"section_name": "화목반"}, headers=ORIGIN)
     assert res.status_code == 201, res.text
-    assert res.json()["chat_start_read_only"] is True
+    assert res.json()["chat_start_mode"] == "read_only"
     assert mode_in_db(world, res.json()["id"]) == 1
 
 

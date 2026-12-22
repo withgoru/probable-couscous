@@ -51,32 +51,18 @@ MODES = ("free", "approval", "read_only")
 
 
 class ChatStartMode(BaseModel):
-    # 형식 검사는 직접 해서 한국어 안내를 준다. `read_only`는 호환 기간(T010 전까지)의 옛 요청이다
+    # 형식 검사는 직접 해서 한국어 안내를 준다
     mode: object = None
-    read_only: object = None
 
 
-def _wanted_mode(body: ChatStartMode, current: str, error: str) -> str:
-    """요청이 바라는 모드. `mode`(3단)가 정식이고, 옛 `read_only`(불리언)도 받는다. 둘을 함께 보내면 422.
-
-    옛 요청은 읽기 전용 여부만 다루므로 승인제를 자유로 덮어쓰지 않는다(`read_only: false`이고 지금 승인제면 그대로).
-    """
-    sent = body.model_fields_set
-    if "mode" in sent and "read_only" in sent:
+def _wanted_mode(body: ChatStartMode, error: str) -> str:
+    """요청이 바라는 모드. 3단 `mode`(`free`/`approval`/`read_only`)만 받는다. 옛 `{read_only}`는 422(007 T010, C18)."""
+    if "mode" not in body.model_fields_set:
         raise HTTPException(status_code=422, detail=error)
-    if "mode" in sent:
-        mode = body.mode
-        if type(mode) is not str or mode not in MODES:
-            raise HTTPException(status_code=422, detail=error)
-        return mode
-    if "read_only" in sent:
-        read_only = body.read_only
-        if type(read_only) is not bool:  # 1·0, "true"는 받지 않는다
-            raise HTTPException(status_code=422, detail=error)
-        if read_only:
-            return "read_only"
-        return current if current != "read_only" else "free"
-    raise HTTPException(status_code=422, detail=error)
+    mode = body.mode
+    if type(mode) is not str or mode not in MODES:
+        raise HTTPException(status_code=422, detail=error)
+    return mode
 
 
 @router.put("/api/classrooms/{classroom_id}/chat-start-mode")
@@ -86,7 +72,7 @@ def set_chat_start_mode(body: ChatStartMode, granted: ManageGuard, db: Db, reque
     now = request.app.state.clock.now()
     with transaction(db):
         (before,) = db.execute("SELECT chat_start_mode FROM classrooms WHERE id = ?", (classroom_id,)).fetchone()
-        mode = _wanted_mode(body, before, BAD_MODE)
+        mode = _wanted_mode(body, BAD_MODE)
         if before != mode:
             db.execute("UPDATE classrooms SET chat_start_mode = ? WHERE id = ?", (mode, classroom_id))
             # 강좌 설정이라 회차 번호가 없다(plan 데이터 모델)
@@ -100,7 +86,7 @@ def set_chat_start_mode(body: ChatStartMode, granted: ManageGuard, db: Db, reque
                 {"from": before, "to": mode},
                 now,
             )
-    return {"chat_start_mode": mode, "chat_start_read_only": mode == "read_only"}
+    return {"chat_start_mode": mode}
 
 
 # --- 글 보내기(AC2~AC6, AC10, AC14, T005) ------------------------------------------------------
@@ -435,9 +421,8 @@ SETTINGS_NOT_LIVE = "진행 중인 수업에서만 채팅 설정을 바꿀 수 �
 
 
 class ChatSettings(BaseModel):
-    # 형식 검사는 직접 해서 한국어 안내를 준다. 보내지 않은 값은 그대로 둔다. `read_only`는 호환 기간의 옛 요청이다
+    # 형식 검사는 직접 해서 한국어 안내를 준다. 보내지 않은 값은 그대로 둔다
     mode: object = None
-    read_only: object = None
     on_projector: object = None
 
 
@@ -452,15 +437,11 @@ def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuar
     - 승인제 → 자유: 기존 `hold`는 그대로다. 읽기 전용은 새 글만 막고 대기 글은 그대로 남는다(AC9).
     """
     sent = body.model_fields_set
-    if "mode" in sent and "read_only" in sent:
-        raise HTTPException(status_code=422, detail=BAD_SETTINGS)
     if "mode" in sent and (type(body.mode) is not str or body.mode not in MODES):
-        raise HTTPException(status_code=422, detail=BAD_SETTINGS)
-    if "read_only" in sent and type(body.read_only) is not bool:  # 1·0, "true", null은 받지 않는다
         raise HTTPException(status_code=422, detail=BAD_SETTINGS)
     if "on_projector" in sent and type(body.on_projector) is not bool:
         raise HTTPException(status_code=422, detail=BAD_SETTINGS)
-    if not sent & {"mode", "read_only", "on_projector"}:
+    if not sent & {"mode", "on_projector"}:
         raise HTTPException(status_code=422, detail=BAD_SETTINGS)
     classroom_id = granted.resource.id
     held: list[int] = []
@@ -479,8 +460,6 @@ def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuar
             after = before
             if "mode" in sent:
                 after = body.mode
-            elif "read_only" in sent:
-                after = "read_only" if body.read_only else ("free" if before == "read_only" else before)
             projector = bool(row["chat_on_projector"])
             wanted_projector = body.on_projector if "on_projector" in sent else projector
             version = row["version"]
@@ -514,7 +493,7 @@ def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuar
                 )
                 version += 1
         result = {
-            "mode": after, "read_only": after == "read_only", "on_projector": wanted_projector, "version": version,
+            "mode": after, "on_projector": wanted_projector, "version": version,
         }
         if changed:
             publish_class(request, classroom_id, "chat.settings", session_id=session_id, **result)

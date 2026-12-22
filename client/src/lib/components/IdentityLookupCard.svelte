@@ -149,6 +149,7 @@
 								<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
 									<span>{row.nickname} · <time datetime={row.at}>{clockTime(row.at)}</time></span>
 									{#if row.hidden}<span class="badge badge-outline">숨김</span>{/if}
+									{#if row.review === 'pending'}<span class="badge badge-warning"><Icon name="clock" />미승인</span>{/if}
 								</span>
 								<span class="text-sm break-words whitespace-pre-wrap">{row.body}</span>
 							</span>

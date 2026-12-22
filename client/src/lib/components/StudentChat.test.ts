@@ -7,14 +7,15 @@ import type { OlderResult } from '#lib/classLive.js';
 import { clockTime } from '#lib/time.js';
 import StudentChat from './StudentChat.svelte';
 
+// 007 AC13의 정확한 문장(C10: 조교의 채팅 관리 포함, '익명' 없음)
 const NOTICE =
-	'다른 학생에게는 닉네임으로만 보입니다. 교수님은 심각한 사안에 한해 사유를 기록하고 작성자를 확인할 수 있습니다. 채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.';
+	'다른 학생에게는 닉네임으로만 보입니다. 교수님과 조교가 채팅을 관리하며, 작성자 확인은 심각한 사안에 한해 교수님만 사유를 기록하고 할 수 있습니다. 채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.';
 const at = (m: number) => `2026-03-04T05:${String(m).padStart(2, '0')}:00+00:00`;
 const other = (id: number, body = `글${id}`): ChatMessage => ({ id, author: 'student', nickname: '조용한 구름', body, at: at(id) });
 const mine = (id: number): ChatMessage => ({ ...other(id, '내 질문'), nickname: '느긋한 고래', mine: true });
 const prof = (id: number): ChatMessage => ({ id, author: 'professor', body: '교수 공지', at: at(id) });
 const BASE = { classroomId: 7, sessionId: 5 };
-const chat = (messages: ChatMessage[]): LiveChat => ({ read_only: false, on_projector: false, messages });
+const chat = (messages: ChatMessage[]): LiveChat => ({ mode: 'free', on_projector: false, messages });
 
 function setup(messages: ChatMessage[], active = true) {
 	const view = render(StudentChat, { ...BASE, chat: chat(messages), active });
@@ -153,11 +154,11 @@ describe('목록 구조와 스크롤 (리뷰 뒤 추가)', () => {
 });
 
 // 004 T017: 숨긴 내 글(AC17)과 끝난 회차 다시 보기의 채팅(AC8)
-const HIDDEN = '교수님이 이 글을 숨겼습니다.';
+const HIDDEN = '이 글이 숨겨졌습니다.';
 const hiddenMine = (id: number): ChatMessage => ({ id, hidden: true, mine: true });
 
 describe('숨긴 내 글 (AC17)', () => {
-	it('내 글이 숨겨지면 그 자리에 "교수님이 이 글을 숨겼습니다."가 보이고 내용은 보이지 않는다', async () => {
+	it('내 글이 숨겨지면 그 자리에 "이 글이 숨겨졌습니다."가 보이고 내용은 보이지 않는다', async () => {
 		const { rerender } = setup([other(1), mine(2), other(3)]);
 		await rerender([other(1), hiddenMine(2), other(3)]);
 		const [, second] = rows();
@@ -227,7 +228,7 @@ describe('다시 보기의 채팅 (AC8)', () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 		try {
 			const soon = new Date(Date.now() + 5_000).toISOString();
-			render(StudentChat, { chat: { ...chat([{ ...mine(2), pending_until: soon }]), read_only: true }, active: true, replay: true });
+			render(StudentChat, { chat: { ...chat([{ ...mine(2), pending_until: soon }]), mode: 'read_only' }, active: true, replay: true });
 			expect(screen.queryByText('교수님이 채팅을 읽기 전용으로 바꿨습니다. 새 글은 쓸 수 없습니다.')).toBeNull();
 			expect(screen.queryByText('곧 모두에게 보입니다')).toBeNull();
 			expect(vi.getTimerCount()).toBe(0);
@@ -591,5 +592,43 @@ describe('채우기 모드 (010 AC16, T007)', () => {
 			expect(screen.getByRole('button', { name: '이전 글 더 보기' })).toBeTruthy();
 		}
 		void more;
+	});
+});
+
+describe('승인제 (007 AC2, AC4, AC6)', () => {
+	const held = (id: number): ChatMessage => ({ ...mine(id), seq: id * 10, review: 'pending' });
+
+	it('내 승인 대기 글 아래에 "승인 대기 중"이 아이콘과 글로 보이고, "곧 모두에게 보입니다"는 없다', () => {
+		setup([other(1), held(2)]);
+		const row = rows()[1];
+		const badge = row.querySelector('[data-review]')!;
+		expect(badge.textContent).toContain('승인 대기 중');
+		expect(badge.querySelector('svg')).toBeTruthy();
+		expect(row.textContent).not.toContain('곧 모두에게 보입니다');
+		expect(rows()[0].querySelector('[data-review]')).toBeNull();
+	});
+
+	it('승인되면(review 없는 같은 글) 표시가 사라지고 항목은 새 글로 다시 읽히지 않게 같은 자리 항목이다', async () => {
+		const { rerender } = setup([held(2)]);
+		await rerender([{ ...mine(2), seq: 90 }]);
+		expect(rows()[0].querySelector('[data-review]')).toBeNull();
+		expect(rows()[0].textContent).toContain('내 질문');
+	});
+
+	it('승인 대기 중에 숨겨지면 "이 글이 숨겨졌습니다."로 바뀌고 승인 대기 표시는 없다', async () => {
+		const { rerender } = setup([held(2)]);
+		await rerender([hiddenMine(2)]);
+		expect(rows()[0].textContent).toContain(HIDDEN);
+		expect(rows()[0].querySelector('[data-review]')).toBeNull();
+	});
+
+	it('다시 보기에는 승인 대기 표시가 없다', () => {
+		render(StudentChat, { ...BASE, chat: chat([held(2)]), active: true, replay: true });
+		expect(screen.queryByText('승인 대기 중')).toBeNull();
+	});
+
+	it('승인제 모드는 입력을 막지 않는다(읽기 전용만 막는다)', () => {
+		render(StudentChat, { ...BASE, chat: { mode: 'approval', on_projector: false, messages: [] }, active: true });
+		expect((screen.getByRole('textbox', { name: '채팅 입력' }) as HTMLInputElement).readOnly).toBe(false);
 	});
 });

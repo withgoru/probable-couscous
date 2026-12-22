@@ -74,11 +74,11 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
     assert settings.status_code == 200, settings.text
     looked = prof.post(f"/api/classrooms/{cid}/identity-lookups", json={"message_id": kept["id"], "reason": "threat"})
     assert looked.status_code == 201, looked.text
-    assert prof.put(f"/api/classrooms/{cid}/chat-start-mode", json={"read_only": True}).status_code == 200
+    assert prof.put(f"/api/classrooms/{cid}/chat-start-mode", json={"mode": "read_only"}).status_code == 200
     waiting = say(s1, cid, sid, "죽기 직전에 보낸 글", "k3")  # 공개 대기 중에 죽인다
     held = say(s2, cid, sid, "대기 중에 숨긴 글", "k4")
     assert prof.post(f"/api/classrooms/{cid}/sessions/{sid}/chat/{held['id']}/hide").status_code == 200
-    settings = prof.put(f"/api/classrooms/{cid}/sessions/{sid}/chat-settings", json={"read_only": True})
+    settings = prof.put(f"/api/classrooms/{cid}/sessions/{sid}/chat-settings", json={"mode": "read_only"})
     version = settings.json()["version"]
     before_prof = live(prof, cid, sid)["chat"]["messages"]  # 교수 보기: 모든 글의 내용·닉네임·시각·숨김
 
@@ -104,7 +104,7 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
     assert -1 <= waiting_left <= 0.1  # 공개 시각이 지나고 1초 안에 나왔다(plan 위험 3)
 
     chat = live(prof, cid, sid)["chat"]
-    assert (chat["read_only"], chat["on_projector"]) == (True, True)
+    assert (chat["mode"], chat["on_projector"]) == ("read_only", True)
     assert chat["messages"] == before_prof
     assert live(prof, cid, sid)["session"]["version"] == version
     other = [m["id"] for m in live(s1, cid, sid)["chat"]["messages"]]
@@ -116,7 +116,7 @@ def test_c13_chat_survives_a_killed_process(servers, tmp_path):  # noqa: F811
     assert (res.status_code, res.json()["detail"]) == (409, READ_ONLY)
     assert {"id": held["id"], "seq": held["seq"], "hidden": True, "mine": True} in live(s2, cid, sid)["chat"]["messages"]
     mine = next(c for c in prof.get("/api/classrooms").json()["classrooms"] if c["id"] == cid)
-    assert mine["chat_start_read_only"] is True
+    assert mine["chat_start_mode"] == "read_only"
     with sqlite3.connect(db) as conn:
         actions = conn.execute("SELECT message_id, action FROM chat_moderation ORDER BY id").fetchall()
     assert actions == [(hidden["id"], "hide"), (kept["id"], "hide"), (kept["id"], "restore"), (held["id"], "hide")]
@@ -160,7 +160,8 @@ def test_c13_approval_mode_and_held_messages_survive_a_killed_process(servers, t
 
     time.sleep(6)  # 전환 전의 공개 시각이 한참 지났다: 자동 공개되면 안 된다
     chat = live(prof, cid, sid)["chat"]
-    assert (chat["mode"], chat["read_only"]) == ("approval", False)
+    assert chat["mode"] == "approval"
+    assert "read_only" not in chat
     assert live(prof, cid, sid)["session"]["version"] == version
     assert chat["messages"] == before_prof
     public = [m["id"] for m in live(prof, cid, sid, "projector")["chat"]["messages"]]

@@ -125,16 +125,16 @@ describe('sidebarInput: 수업 상태에서 입력을 뽑는다', () => {
 	it('프로젝터가 받는 퀴즈 shown과 채팅 표시를 읽는다', () => {
 		const state = live({
 			quiz: { shown: { id: 3, result_shown: true } as never },
-			chat: { read_only: false, on_projector: true, messages: [] }
+			chat: { mode: 'free', on_projector: true, messages: [] }
 		});
 		expect(sidebarInput(state)).toEqual({ quiz: '3:true', chat: true });
 	});
 	it('채팅 표시가 꺼져 있으면 채팅은 내용이 아니다(글이 있어도)', () => {
-		const state = live({ chat: { read_only: false, on_projector: false, messages: [{ id: 1 }] as never } });
+		const state = live({ chat: { mode: 'free', on_projector: false, messages: [{ id: 1 }] as never } });
 		expect(sidebarInput(state).chat).toBe(false);
 	});
 	it('채팅을 켠 동안은 글이 없어도 내용이다 (AC7)', () => {
-		const state = live({ chat: { read_only: false, on_projector: true, messages: [] } });
+		const state = live({ chat: { mode: 'free', on_projector: true, messages: [] } });
 		expect(sidebarInput(state).chat).toBe(true);
 	});
 	it('교수 모양의 퀴즈 상태(quizzes)는 shown을 같은 방식으로 읽는다', () => {

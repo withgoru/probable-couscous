@@ -8,12 +8,14 @@ vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ent
 import { ApiError } from '#lib/api.js';
 import NoticeStep from './NoticeStep.svelte';
 
-// AC27의 안내 3줄(문장 그대로, 존댓말 끝맺음)
+// 007 AC13의 안내 3줄(문장 그대로, 존댓말 끝맺음). 조교의 채팅 관리를 포함해 실제 구조를 알린다(C10)
 const LINES = [
 	'다른 학생에게는 닉네임으로만 보입니다.',
-	'교수님은 심각한 사안에 한해 사유를 기록하고 작성자를 확인할 수 있습니다.',
+	'교수님과 조교가 채팅을 관리하며, 작성자 확인은 심각한 사안에 한해 교수님만 사유를 기록하고 할 수 있습니다.',
 	'채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.'
 ];
+const AC13 =
+	'다른 학생에게는 닉네임으로만 보입니다. 교수님과 조교가 채팅을 관리하며, 작성자 확인은 심각한 사안에 한해 교수님만 사유를 기록하고 할 수 있습니다. 채팅 내용은 참여 점수에 반영되지 않고 공개되지 않습니다.';
 const props = () => ({
 	token: 'tok',
 	classroom: '웹 프로그래밍 · 월수반',
@@ -42,6 +44,14 @@ describe('채팅 이용 안내 (AC27, AC29)', () => {
 		const section = screen.getByRole('region', { name: '채팅 이용 안내' });
 		const items = Array.from(section.querySelectorAll('li')).map((li) => li.textContent?.trim());
 		expect(items).toEqual(LINES);
+	});
+
+	it('안내 3줄을 이으면 007 AC13의 문장과 정확히 같다(조교 포함, 옛 문장 없음)', () => {
+		render(NoticeStep, props());
+		const section = screen.getByRole('region', { name: '채팅 이용 안내' });
+		const items = Array.from(section.querySelectorAll('li')).map((li) => li.textContent?.trim());
+		expect(items.join(' ')).toBe(AC13);
+		expect(section.textContent).not.toContain('교수님은 심각한 사안에');
 	});
 
 	it("'익명'이라는 말은 어디에도 없다", () => {
