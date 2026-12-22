@@ -112,7 +112,3 @@ def is_hidden(actions: Iterable[str]) -> bool:
             raise ValueError(f"모르는 관리 기록입니다: {action!r}")
     return hidden
 
-
-def screen_message(body: str) -> str | None:
-    """저장하기 전에 부르는 필터 자리(C15). 거절하면 화면에 보일 이유, 통과하면 None. 005에서 채운다."""
-    return None

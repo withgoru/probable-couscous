@@ -227,6 +227,24 @@ describe('보내기 간격과 실패 (AC4, 오류 표)', () => {
 		expect(onPosted).toHaveBeenCalledTimes(1);
 	});
 
+	it('금칙어가 들어 있으면(422) 서버 문구가 보이고 글은 입력 줄에 남으며, 거절 처리(onRefused)도 3초 대기도 없다(007 AC16)', async () => {
+		const REFUSED = "보낼 수 없는 표현('바보')이 들어 있습니다. 내용을 고쳐 다시 보내 주세요.";
+		api.postChat.mockRejectedValueOnce(new ApiError(422, REFUSED)).mockResolvedValueOnce(posted(9, '고친 글'));
+		const { onPosted, onRefused } = setup();
+		await type('바보 같아요');
+		await press();
+		expect(screen.getByRole('alert').textContent).toContain(REFUSED);
+		expect(input().value).toBe('바보 같아요');
+		expect(input().getAttribute('aria-invalid')).toBe('true');
+		expect(onPosted).not.toHaveBeenCalled();
+		expect(onRefused).not.toHaveBeenCalled();
+		await type('고친 글'); // 고치면 안내가 사라지고 바로 다시 보낼 수 있다
+		expect(screen.getByRole('alert').textContent?.trim()).toBe('');
+		await press();
+		expect(onPosted).toHaveBeenCalledTimes(1);
+		expect(keyOf(1)).not.toBe(keyOf(0)); // 고친 글은 새 누름 번호다
+	});
+
 	it('연결 문제로 보내지 못하면 안내를 보이고 글은 남으며, 다시 누르면 같은 누름 번호로 보낸다', async () => {
 		api.postChat.mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(posted(9, '다시'));
 		const { onPosted } = setup();

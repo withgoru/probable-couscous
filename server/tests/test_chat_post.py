@@ -426,11 +426,11 @@ def test_refusals_inside_the_three_seconds_say_what_is_wrong(world):
 def test_filter_refusal_is_shown_and_does_not_use_up_the_three_seconds(world, monkeypatch):
     # 필터 자리(C15, 005): 거절하면 그 이유로 422, 저장하지 않고 3초도 쓰지 않는다
     _, cid, sid, (s1,) = live_class(world)
-    monkeypatch.setattr(chat_module, "screen_message", lambda body: "이 글은 보낼 수 없습니다.")
+    monkeypatch.setattr(chat_module, "screen_message", lambda db, classroom_id, body: "이 글은 보낼 수 없습니다.")
     res = post(s1, cid, sid, key="a")
     assert (res.status_code, res.json()["detail"]) == (422, "이 글은 보낼 수 없습니다.")
     assert rows(world, sid) == []
-    monkeypatch.setattr(chat_module, "screen_message", lambda body: None)
+    monkeypatch.setattr(chat_module, "screen_message", lambda db, classroom_id, body: None)
     assert post(s1, cid, sid, key="b").status_code == 201
 
 

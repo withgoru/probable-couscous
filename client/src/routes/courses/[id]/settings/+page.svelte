@@ -5,6 +5,7 @@
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
 	import ChatStartModeSettings from '#lib/components/ChatStartModeSettings.svelte';
+	import ChatWordsSettings from '#lib/components/ChatWordsSettings.svelte';
 	import DeleteClassroomDialog from '#lib/components/DeleteClassroomDialog.svelte';
 	import ClassroomForm from '#lib/components/ClassroomForm.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
@@ -77,6 +78,7 @@
 			<div class="grid gap-4 lg:grid-cols-2">
 				<AttendanceSettings classroomId={classroom.id} minutes={classroom.attendance_minutes} {archived} />
 				<ChatStartModeSettings classroomId={classroom.id} mode={classroom.chat_start_mode} {archived} />
+				<ChatWordsSettings classroomId={classroom.id} {archived} />
 			</div>
 		{/key}
 
