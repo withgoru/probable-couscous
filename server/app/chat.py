@@ -16,7 +16,8 @@ from pydantic import BaseModel
 
 from app import events, identity
 from app.authz import Action, Granted
-from app.chat_core import BodyError, clean_body, screen_message
+from app.chat_core import BodyError, clean_body
+from app.chat_filter import screen_message
 from app.chat_messages import (
     ListViewer,
     chat_state,
@@ -171,7 +172,7 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
                 text = clean_body(body.body)
             except BodyError as err:
                 raise HTTPException(status_code=422, detail=str(err)) from None
-            refused = screen_message(text)
+            refused = screen_message(db, classroom_id, text) if is_student else None  # 교수 글은 면제(AC17)
             if refused is not None:
                 raise HTTPException(status_code=422, detail=refused)
             if is_student:

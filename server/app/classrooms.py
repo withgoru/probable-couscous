@@ -19,6 +19,7 @@ from app import events, identity, purge
 from app.attendance_notify import publish_live_tally
 from app.authz import Action, ClassroomRef, Granted, classroom_ref, guard, guard_account
 from app.challenges import supersede_classroom
+from app.chat_filter import copy_chat_words
 from app.classroom_usage import PUBLISHING_SQL, STARTED_SQL
 from app.clock import Clock
 from app.db import get_db, transaction
@@ -226,6 +227,7 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
     def fill(conn: sqlite3.Connection, classroom_id: int) -> None:
         new_id[:] = [classroom_id]
         copy_sessions(conn, store, granted.resource.id, classroom_id, now, copied)
+        copy_chat_words(conn, granted.resource.id, classroom_id)
 
     try:
         return _insert_classroom(

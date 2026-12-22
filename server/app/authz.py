@@ -39,6 +39,7 @@ class Action(StrEnum):
     CHAT_POST = "chat.post"  # 글쓰기. 입장한 학생 또는 소유 교수, 진행 중인 강좌만(AC14, AC31)
     CHAT_MODERATE = "chat.moderate"  # 숨김·복원, 읽기 전용, 프로젝터 표시. 소유 교수, 진행 중인 강좌만(AC30)
     CHAT_MANAGE = "chat.manage"  # 채팅 시작 모드, 관리 페이지 글 목록. 소유 교수, 보관된 강좌도 된다(AC11, AC24)
+    CHAT_WORDS = "chat.words"  # 채팅 금칙어 목록·추가·삭제(007). 소유 교수만. 보관된 강좌는 읽기만 되고 쓰기 409는 처리기가 거절한다(AC14)
     IDENTITY_LOOKUP = "identity.lookup"  # 작성자 확인과 조회 기록. 소유 교수만, 따로 판단한다(C9)
     # 005 퀴즈. 학생이 퀴즈 상태를 읽는 것은 class.view를 쓴다
     QUIZ_MANAGE = "quiz.manage"  # 만들기·고치기·지우기, 목록과 실제 숫자 결과. 소유 교수, 보관된 강좌도 된다(AC25, AC27)
@@ -114,6 +115,7 @@ _SESSION_OWNER_ONLY = {
     Action.ATTENDANCE_MANAGE,
     Action.CHAT_MODERATE,
     Action.CHAT_MANAGE,
+    Action.CHAT_WORDS,
     Action.QUIZ_MANAGE,
     Action.QUIZ_RUN,
     Action.PUBLISH_READ,

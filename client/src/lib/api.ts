@@ -916,6 +916,30 @@ export async function saveChatStartMode(classroomId: number, mode: ChatMode, fet
 	return (await sendJson<{ chat_start_mode: ChatMode }>(fetchFn, url, 'PUT', { mode })).chat_start_mode;
 }
 
+/** 채팅 금칙어 한 개(007 AC14). */
+export type ChatWord = { id: number; word: string };
+
+/** 강좌의 금칙어 목록(등록 순서). 교수 전용이고 보관된 강좌도 읽을 수 있다. */
+export async function fetchChatWords(classroomId: number, fetchFn: FetchFn = fetch): Promise<ChatWord[]> {
+	return (await getJson<{ words: ChatWord[] }>(fetchFn, `/api/classrooms/${classroomId}/chat-words`)).words;
+}
+
+/** 금칙어 추가(AC14). 2~50자 아니면 422, 중복·100개 초과·보관된 강좌는 409다. 서버 안내를 ApiError로 올린다. */
+export async function addChatWord(classroomId: number, word: string, fetchFn: FetchFn = fetch): Promise<ChatWord> {
+	return (await sendJson<{ word: ChatWord }>(fetchFn, `/api/classrooms/${classroomId}/chat-words`, 'POST', { word })).word;
+}
+
+/** 금칙어 삭제(AC17: 바로 적용). 이미 지웠거나 없으면 404다. */
+export async function removeChatWord(classroomId: number, wordId: number, fetchFn: FetchFn = fetch) {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/chat-words/${wordId}`, {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { id: number; removed: true };
+}
+
 /** 끝난 회차 다시 보기의 채팅(AC8). 공개되고 숨기지 않은 글, 내 글은 `mine`. */
 export async function fetchChatReplay(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<ChatMessage[]> {
 	return (await getJson<{ messages: ChatMessage[] }>(fetchFn, `/api/class/${classroomId}/sessions/${sessionId}/chat`))

@@ -82,7 +82,7 @@
 					<input
 						type="radio"
 						name="chat-start-mode-{classroomId}"
-						class="size-5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring"
+						class="size-6 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring"
 						value={value}
 						checked={chosen === value}
 						disabled={busy && chosen !== value}

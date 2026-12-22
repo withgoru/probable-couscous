@@ -7,7 +7,8 @@ const api = vi.hoisted(() => ({
 	saveChatStartMode: vi.fn(),
 	archiveClassroom: vi.fn(),
 	cloneClassroom: vi.fn(),
-	deleteClassroom: vi.fn()
+	deleteClassroom: vi.fn(),
+	fetchChatWords: vi.fn()
 }));
 const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
@@ -27,6 +28,7 @@ const show = (over: Partial<Classroom> = {}) => render(Page, { data: data(over) 
 beforeEach(() => {
 	for (const f of Object.values(api)) f.mockReset();
 	api.saveAttendanceMinutes.mockImplementation(async (_c: number, m: number) => m);
+	api.fetchChatWords.mockResolvedValue([{ id: 1, word: '바보' }]); // 금칙어 카드(007 T014)
 });
 afterEach(() => {
 	cleanup();
@@ -223,5 +225,14 @@ describe('강좌 삭제 (설정 탭, AC58·AC60·AC61·AC62)', () => {
 		await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '강좌 삭제' })));
 		expect(api.deleteClassroom).not.toHaveBeenCalled();
+	});
+});
+
+describe('채팅 금칙어 카드 (007 AC14)', () => {
+	it('설정 탭에 채팅 금칙어 카드가 있고 이 강좌의 목록을 받아 보인다', async () => {
+		show();
+		expect(await screen.findByRole('region', { name: '채팅 금칙어' })).toBeTruthy();
+		expect(api.fetchChatWords).toHaveBeenCalledWith(7);
+		expect(await screen.findByText('바보')).toBeTruthy();
 	});
 });

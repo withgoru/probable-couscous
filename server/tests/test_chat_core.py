@@ -17,7 +17,6 @@ from app.chat_core import (
     SendLimiter,
     clean_body,
     is_hidden,
-    screen_message,
 )
 
 T0 = datetime(2026, 3, 1, 9, tzinfo=UTC)
@@ -179,11 +178,3 @@ def test_hidden_state_is_the_last_moderation_record():
     assert is_hidden(iter(["restore"])) is False  # 차례대로 받는다(번호 순)
     with pytest.raises(ValueError):
         is_hidden(["hide", "delete"])
-
-
-# --- 필터 자리 (C15, 005) ---------------------------------------------------------------
-
-
-def test_screen_message_passes_everything_for_now():
-    for body in ("질문 있어요", "욕설처럼 보이는 글", "http://example.com"):
-        assert screen_message(body) is None
