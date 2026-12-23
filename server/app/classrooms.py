@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import events, identity, purge
+from app import assistant_challenges, events, identity, purge
 from app.attendance_notify import publish_live_tally
 from app.authz import Action, ClassroomRef, Granted, classroom_ref, guard, guard_account
 from app.challenges import supersede_classroom
@@ -256,14 +256,18 @@ LIVE_CANNOT_ARCHIVE = "{title} 수업이 진행 중입니다. 수업을 끝낸 �
 
 
 @router.post("/api/classrooms/{classroom_id}/archive")
-def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
+def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep, request: Request):
     """강좌 보관(AC9, AC10). 학생 입장을 닫고(로그인 유지 중이던 학생도 `student.enter`에서 막힌다) 기록한다.
 
     아직 쓰지 않은 코드는 모두 쓸 수 없게 해서 보내지 않은 코드 메일도 나가지 않는다. 기록은 그대로 볼 수 있다.
+    조교의 로그인도 모두 취소하고 쓸 수 있는 조교 코드를 대체한다(007 AC22). 같은 트랜잭션에서 하고, 커밋한 뒤에 수업 방에
+    `assistant_revoked`를 알려 열려 있는 조교 연결(대기 화면 포함)이 닫히게 한다.
     수업 중이면 보관하지 않는다(002 AC46). 보관 시각은 6개월 정리의 기준이라 다시 보관해도 바꾸지 않는다.
     """
     classroom_id = granted.resource.id
     now = clock.now()
+    signed_in: list[int] = []
+    gone_codes: list[int] = []
     with transaction(db):
         # 수업 중에는 보관하지 않는다(002 AC46). 보관하면 학생 로그인이 모두 끊겨 수업이 멈춘다.
         # 같은 쓰기 트랜잭션에서 보므로 시작·이어서 하기와 엇갈리지 않는다
@@ -278,6 +282,28 @@ def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
             ).rowcount
             if changed:
                 supersede_classroom(db, classroom_id)
+                # 알릴 대상은 취소하기 전에 읽는다: 로그인 중인 조교(조교마다 한 번)와, 교수 화면에 올라 있다가 사라지는 대기 코드
+                signed_in = [
+                    r["assistant_id"]
+                    for r in db.execute(
+                        "SELECT DISTINCT assistant_id FROM assistant_logins WHERE classroom_id = ? AND revoked_at IS NULL "
+                        "ORDER BY assistant_id",
+                        (classroom_id,),
+                    )
+                ]
+                gone_codes = [
+                    r["id"]
+                    for r in db.execute(
+                        "SELECT id FROM assistant_challenges WHERE classroom_id = ? AND status = 'active' "
+                        "AND professor_notified_at IS NOT NULL ORDER BY id",
+                        (classroom_id,),
+                    )
+                ]
+                db.execute(
+                    "UPDATE assistant_logins SET revoked_at = ? WHERE classroom_id = ? AND revoked_at IS NULL",
+                    (now.isoformat(), classroom_id),
+                )
+                assistant_challenges.supersede_classroom(db, classroom_id)
                 events.record_event(
                     db, classroom_id, "classroom_archived", "professor", granted.actor.github_id, None, {}, now
                 )
@@ -288,6 +314,10 @@ def archive_classroom(granted: ManageGuard, db: Db, clock: ClockDep):
         )
     if not changed:
         raise HTTPException(status_code=409, detail=ALREADY_ARCHIVED)
+    for challenge_id in gone_codes:  # 저장이 끝난 뒤에 알린다
+        publish_admin(request, classroom_id, "assistant_pending.updated", id=challenge_id)
+    for assistant_id in signed_in:
+        publish_class(request, classroom_id, "assistant_revoked", assistant_id=assistant_id, reason="assistant_signed_out")
     return _item(db, classroom_id, now)
 
 

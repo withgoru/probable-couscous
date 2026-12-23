@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.assistant_entry import router as assistant_entry_router
+from app.assistants import router as assistants_router
 from app.attendance import router as attendance_router
 from app.attendance_core import WrongCodeLimiter
 from app.auth import AuthProvider, GitHubProvider
@@ -207,6 +209,8 @@ def create_app(
     app.include_router(quizzes_router)
     app.include_router(identity_lookups_router)
     app.include_router(invites_router)
+    app.include_router(assistants_router)
+    app.include_router(assistant_entry_router)
     app.include_router(join_router)
     app.include_router(join_requests_router)
     app.include_router(pending_auth_router)

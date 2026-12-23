@@ -267,6 +267,11 @@ def test_c6_the_purge_is_recorded_as_a_system_event_with_counts_and_no_personal_
         "publish_attempts": 0,
         "publish_links": 0,
         "session_pdfs": 0,
+        # 007 금칙어·조교(T019). 이 강좌는 금칙어와 조교가 없어 0이다. 있는 강좌는 test_assistant_archive_purge.py가 본다
+        "chat_filter_words": 0,
+        "assistant_logins": 0,
+        "assistant_challenges": 0,
+        "classroom_assistants": 0,
     }
     assert "@" not in e["payload"]
 

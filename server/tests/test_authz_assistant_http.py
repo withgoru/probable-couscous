@@ -498,6 +498,7 @@ def test_c9_every_route_outside_the_allow_list_refuses_the_assistant_and_changes
     assert made_lookup.status_code in (200, 201), made_lookup.text
     actions = route_actions(world.app)
     swept = 0
+    swept_keys = set()
     for (method, path), action in sorted(actions.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         if action in ALLOWED_FOR_ASSISTANT or action in (Action.STUDENT_ENTER, Action.ASSISTANT_ENTER):
             continue
@@ -521,7 +522,11 @@ def test_c9_every_route_outside_the_allow_list_refuses_the_assistant_and_changes
                 assert (res.status_code, res.json().get("detail")) == (403, NO_PERMISSION), (method, path, res.status_code, res.text)
         assert snapshot(world) == before, (method, path)
         swept += 1
+        swept_keys.add((method, path))
     assert swept >= 60  # 라우트를 훑지 못하고 빈 표로 통과하는 일을 막는다
+    # 조교 관리 라우트(007 T017)는 조교에게 열리지 않은 행동이라 이 전수 검사에 빠짐없이 들어온다
+    managing = {key for key, action in actions.items() if action is Action.ASSISTANT_MANAGE}
+    assert len(managing) == 7 and managing <= swept_keys
 
 
 @pytest.mark.constitution
@@ -549,3 +554,29 @@ def test_c9_assistant_websocket_to_the_admin_screen_is_refused(world, room):
         f"ws://localhost:8000/ws/admin/{room.cid}?as=assistant", headers=WS_ORIGIN
     ):
         pass
+
+
+ASSISTANT_ROUTES = {
+    ("GET", CLASS + "/assistants"): Action.ASSISTANT_MANAGE,
+    ("POST", CLASS + "/assistants"): Action.ASSISTANT_MANAGE,
+    ("DELETE", CLASS + "/assistants/{assistant_id}"): Action.ASSISTANT_MANAGE,
+    ("POST", CLASS + "/assistants/{assistant_id}/logout"): Action.ASSISTANT_MANAGE,
+    ("GET", CLASS + "/assistants/invite"): Action.ASSISTANT_MANAGE,
+    ("POST", CLASS + "/assistants/invite/regenerate"): Action.ASSISTANT_MANAGE,
+    ("GET", CLASS + "/assistants/pending-codes"): Action.ASSISTANT_MANAGE,
+    **{
+        (method, "/api/assistant/{token}" + tail): Action.ASSISTANT_ENTER
+        for method, tail in (
+            ("GET", ""), ("POST", "/email"), ("POST", "/resend"), ("POST", "/notify-professor"), ("POST", "/code"), ("GET", "/me"),
+        )
+    },
+}
+
+
+def test_assistant_management_and_entry_routes_carry_exactly_one_matching_action(world):
+    actual = route_actions(world.app)
+    wrong = {key: (actual.get(key), want) for key, want in ASSISTANT_ROUTES.items() if actual.get(key) != want}
+    assert not wrong, wrong
+    # 이름에 assistants가 들어간 라우트가 이 표 밖에 없다(새 조교 라우트가 행동 없이 생기지 않는다)
+    named = {key for key in actual if "assistant" in key[1]}
+    assert named == set(ASSISTANT_ROUTES)

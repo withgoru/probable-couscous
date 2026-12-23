@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app import events
+from app import assistant_challenges, events
 from app.authz import Action, Granted, guard
 from app.challenges import code_for
 from app.classrooms import load_classroom
@@ -75,7 +75,7 @@ def list_pending(granted: ViewGuard, db: Db, request: Request):
 def waiting(granted: ViewGuard, db: Db, request: Request):
     """수강생 탭 이름 옆에 보일 대기 건수(009 AC12). 개수만 주고 코드·이메일·이름을 싣지 않는다.
 
-    `pending-auth` 목록은 코드를 보일 때마다 `code_revealed`를 기록하므로(C6, C9) 건수에는 쓸 수 없다.
+    `pending-auth` 목록은 코드를 보일 때마다 `code_revealed`를, 조교 `pending-codes` 목록은 `assistant_code_viewed`를 기록하므로(C6, C9) 건수에는 쓸 수 없다.
     이 API는 코드를 계산하지 않고 기록도 남기지 않는다. 대기 중인 인증은 목록과 같은 규칙(`_status`)으로 센다.
     """
     now = request.app.state.clock.now()
@@ -84,6 +84,11 @@ def waiting(granted: ViewGuard, db: Db, request: Request):
     join_requests = db.execute(
         "SELECT COUNT(*) FROM join_requests WHERE classroom_id = ? AND status = 'pending'", (classroom_id,)
     ).fetchone()[0]
+    # 조교가 '교수님께 알리기'를 누른 쓸 수 있는 코드(007 AC21). 계산하지 않고 기록도 남기지 않는다(열람은 pending-codes)
+    assistant_codes = sum(
+        1 for r in assistant_challenges.pending_rows(db, classroom_id) if assistant_challenges.pending_status(r, now) == "waiting"
+    )
     return JSONResponse(
-        {"join_requests": join_requests, "pending_auth": pending_auth}, headers={"Cache-Control": "no-store"}
+        {"join_requests": join_requests, "pending_auth": pending_auth, "assistant_codes": assistant_codes},
+        headers={"Cache-Control": "no-store"},
     )

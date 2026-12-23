@@ -14,7 +14,7 @@ def test_empty_classroom_has_zero_of_both(world):
     prof, cid, _token = join_classroom(world)
     res = waiting(prof, cid)
     assert res.status_code == 200
-    assert res.json() == {"join_requests": 0, "pending_auth": 0}
+    assert res.json() == {"join_requests": 0, "pending_auth": 0, "assistant_codes": 0}
     assert res.headers["cache-control"] == "no-store"
 
 
@@ -51,12 +51,12 @@ def test_a_used_code_is_not_counted(world):
     assert waiting(prof, cid).json()["pending_auth"] == 0
 
 
-def test_response_has_only_the_two_counts_and_no_code_or_email(world):
+def test_response_has_only_the_counts_and_no_code_or_email(world):
     prof, cid, token, _entry, student, code = student_with_code(world)
     notify(student, token)
     ask(world.client(), token, email="new@x.kr")
     res = waiting(prof, cid)
-    assert set(res.json()) == {"join_requests", "pending_auth"}
+    assert set(res.json()) == {"join_requests", "pending_auth", "assistant_codes"}
     assert code not in res.text and "kim@x.kr" not in res.text and "new@x.kr" not in res.text
 
 
@@ -78,7 +78,7 @@ def test_other_classrooms_are_not_counted(world):
     prof, cid, _token = join_classroom(world, "웹")
     other_prof, other, other_token = join_classroom(world, "데이터", owner="lee")
     ask(world.client(), other_token, email="o@x.kr")
-    assert waiting(prof, cid).json() == {"join_requests": 0, "pending_auth": 0}
+    assert waiting(prof, cid).json() == {"join_requests": 0, "pending_auth": 0, "assistant_codes": 0}
     assert waiting(other_prof, other).json()["join_requests"] == 1
 
 

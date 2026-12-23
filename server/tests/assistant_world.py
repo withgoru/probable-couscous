@@ -44,3 +44,70 @@ def assistant_client(world, classroom_id, token, *, role=True, origin=True, cook
     if origin:
         client.headers.update(ORIGIN)
     return client
+
+
+# --- 007 T017~T019: 조교 관리·입장 시험 도구 ----------------------------------------------------------------------
+
+
+def new_course(world, owner="kim", name="웹"):
+    """(교수 클라이언트, 강좌 번호). 교수 클라이언트는 변경 요청에 쓸 Origin을 이미 달고 있다."""
+    prof = world.client(owner)
+    prof.headers.update(ORIGIN)
+    return prof, prof.post("/api/classrooms", json={"name": name}).json()["id"]
+
+
+def register(prof, cid, name="이조교", email="ta@x.kr"):
+    res = prof.post(f"/api/classrooms/{cid}/assistants", json={"name": name, "email": email})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def assistant_link(prof, cid):
+    """교수가 만든 조교 입장 링크의 토큰."""
+    res = prof.post(f"/api/classrooms/{cid}/assistants/invite/regenerate")
+    assert res.status_code == 200, res.text
+    return res.json()["token"]
+
+
+def mailed_code(world, since=0):
+    """메일 작업자를 한 번 돌리고, `since`번째 이후에 보낸 마지막 메일의 6자리 코드."""
+    import re
+
+    world.app.state.mail_worker.process_due()
+    sent = world.app.state.mailer.sent
+    assert len(sent) > since, "메일이 나가지 않았습니다"
+    return re.search(r"\b(\d{6})\b", sent[-1].text).group(1)
+
+
+def enter_as_assistant(world, token, email="ta@x.kr", *, keep_login=True, client=None):
+    """실제 입장 API로 들어온 기기(조교 쿠키를 가진 클라이언트). 이메일 → 메일 코드 → 코드 확인."""
+    client = client or world.client()
+    client.headers.update(ORIGIN)
+    before = len(world.app.state.mailer.sent)
+    res = client.post(f"/api/assistant/{token}/email", json={"email": email})
+    assert res.status_code == 200, res.text
+    code = mailed_code(world, before)
+    done = client.post(f"/api/assistant/{token}/code", json={"email": email, "code": code, "keep_login": keep_login})
+    assert done.status_code == 200, done.text
+    client.headers.update(ASSISTANT_HEADER)
+    return client, done.json()["classroom_id"]
+
+
+def seed_challenge(world, cid, assistant_id, *, notified=True, status="active", minutes=10, device_id=None):
+    """DB에 바로 심은 조교 인증 챌린지. (챌린지 번호, 6자리 코드)."""
+    from datetime import timedelta
+
+    from app import challenges
+
+    now = world.clock.now()
+    with world.db() as db:
+        if device_id is None:
+            device_id = db.execute("INSERT INTO devices(token_hash, first_seen_at) VALUES (?, ?)", (f"c{secrets.token_hex(4)}", NOW)).lastrowid
+        cid_ = db.execute(
+            "INSERT INTO assistant_challenges(classroom_id, assistant_id, device_id, nonce, created_at, expires_at, status, "
+            "professor_notified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (cid, assistant_id, device_id, secrets.token_hex(8), now.isoformat(), (now + timedelta(minutes=minutes)).isoformat(),
+             status, now.isoformat() if notified else None),
+        ).lastrowid
+        nonce = db.execute("SELECT nonce FROM assistant_challenges WHERE id = ?", (cid_,)).fetchone()[0]
+    return cid_, challenges.compute_code(world.settings.server_secret, cid_, nonce)
