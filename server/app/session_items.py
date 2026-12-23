@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app.authz import Action, Granted, guard
+from app.authz import Action, Granted, actor_ref, guard
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
 from app.events import record_event
@@ -41,7 +41,7 @@ LINK = re.compile(r"https?://\S+", re.IGNORECASE)
 CLIENT_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
-PresentGuard = Annotated[Granted, Depends(guard(Action.SESSION_PRESENT, load_classroom))]
+PresentGuard = Annotated[Granted, Depends(guard(Action.ITEMS_SEND, load_classroom))]
 
 _ITEM_COLUMNS = "id, body, url, created_at, retracted_at"
 
@@ -98,7 +98,7 @@ def _version(db: sqlite3.Connection, classroom_id: int, session_id: int) -> int:
 
 def _record(db: sqlite3.Connection, granted: Granted, type_: str, session_id: int, item_id: int, request: Request):
     record_event(
-        db, granted.resource.id, type_, "professor", granted.actor.github_id, None,
+        db, granted.resource.id, type_, *actor_ref(granted.actor), None,
         {"session_id": session_id, "item_id": item_id}, request.app.state.clock.now(),
     )
 

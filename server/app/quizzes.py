@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from app import identity
-from app.authz import Action, Granted
+from app.authz import Action, Granted, actor_ref
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
@@ -37,6 +37,7 @@ router = APIRouter()
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_MANAGE, load_classroom))]
+ReadGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_READ, load_classroom))]  # 준비된 퀴즈 목록(007: 교수·조교)
 RunGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_RUN, load_classroom))]
 AnswerGuard = Annotated[Granted, Depends(guard_class(Action.QUIZ_ANSWER, load_classroom))]
 
@@ -228,7 +229,7 @@ def _record(
     **more: object,
 ) -> int:
     return record_event(
-        db, granted.resource.id, type_, "professor", granted.actor.github_id, None,
+        db, granted.resource.id, type_, *actor_ref(granted.actor), None,
         {"session_id": session_id, "quiz_id": quiz_id, **more}, request.app.state.clock.now(),
     )
 
@@ -258,7 +259,7 @@ _BASE = "/api/classrooms/{classroom_id}/sessions/{session_id}/quizzes"
 
 
 @router.get(_BASE)
-def list_quizzes(session_id: int, granted: ManageGuard, db: Db):
+def list_quizzes(session_id: int, granted: ReadGuard, db: Db):
     """끝난 회차와 보관된 강좌에서도 된다(AC25)."""
     classroom_id = granted.resource.id
     with read_snapshot(db):
@@ -504,7 +505,7 @@ def close_quiz(session_id: int, quiz_id: int, granted: RunGuard, db: Db, request
 # --- 수업 종료(T012, AC11) ---------------------------------------------------------------------------
 
 
-def end_session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: int, github_id: int, now) -> None:
+def end_session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: int, by_ref: tuple[str, int], now) -> None:
     """수업을 끝내는 트랜잭션 안에서 부른다(002 `end_session`, 003 출석 닫기와 같은 자리).
 
     열린 퀴즈를 `closed_by='session_end'`로 마감하고 기록하며, 보이는 카드를 비운다(결과는 보이지 않는다).
@@ -518,7 +519,7 @@ def end_session_quizzes(db: sqlite3.Connection, classroom_id: int, session_id: i
             (now.isoformat(), open_id, classroom_id),
         )
         record_event(
-            db, classroom_id, "quiz_closed", "professor", github_id, None,
+            db, classroom_id, "quiz_closed", *by_ref, None,
             {"session_id": session_id, "quiz_id": open_id, "by": "session_end"}, now,
         )
     db.execute(

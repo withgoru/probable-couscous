@@ -30,14 +30,15 @@ from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
 
 from app.authz import Action, Granted
-from app.class_access import guard_class
+from app.class_access import guard_class_until_assistant_screens
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
 from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, PUBLIC_ONLY, SCREENS_ONLY, class_room
 from app.ws_heartbeat import heartbeat, stop
 
 router = APIRouter()
-ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
+# 수업 WebSocket은 class.live(교수·학생·조교). 조교 역할(`?as=assistant`, `ready{role:"assistant"}`)은 T021이 만든다(그 전에는 조교를 거절한다)
+ViewGuard = Annotated[Granted, Depends(guard_class_until_assistant_screens(Action.CLASS_LIVE, load_classroom))]
 
 MAX_CLICK = 999  # 서버는 슬라이드마다 단계 수를 모른다. 정수가 아닌 값과 터무니없는 값만 막는다
 GOODBYE_CODE = 4403  # 명단에서 빠졌거나 로그인이 끊겨 닫는다. 화면은 이 코드면 다시 붙지 않고 입장 화면으로 간다

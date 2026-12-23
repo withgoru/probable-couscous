@@ -181,7 +181,7 @@ updated: 2026-12-21
 
 ### 단일 권한 판단(`authz`) 확장과 C9 필수 회귀 (묶음 5)
 
-- [ ] **T015. 서버: `authz` 조교 `Actor`, 행동 분리, `decide` 허용 목록, C9 필수 회귀 확장**
+- [x] **T015. 서버: `authz` 조교 `Actor`, 행동 분리, `decide` 허용 목록, C9 필수 회귀 확장**
   - 대응 AC: AC25(권한), AC26(권한), AC28(권한)
   - 의존: T002, T013 (`chat.words` 행동 포함 전체 `Action` 열거 대조)
   - 먼저 쓸 테스트: (`constitution` 표시)
@@ -191,7 +191,7 @@ updated: 2026-12-21
   - 완료 기준: `authz` 단위·`constitution` 테스트 통과.
   - 관련 원칙: C8, C9
 
-- [ ] **T016. 서버: `resolve_actor`, 교차 사이트 검사, 라우트 가드 재배선, `actor_ref` 도우미**
+- [x] **T016. 서버: `resolve_actor`, 교차 사이트 검사, 라우트 가드 재배선, `actor_ref` 도우미**
   - 대응 AC: AC23(행위자 판정), AC25(라우트), AC26(라우트), AC28(라우트·C9), AC29(행위자 도우미)
   - 의존: T015
   - 먼저 쓸 테스트: (`constitution` 표시)

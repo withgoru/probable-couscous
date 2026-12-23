@@ -27,6 +27,7 @@ from app.authz import (
     routes_without_authz,
 )
 from app.config import Settings
+from app.db import get_db
 from app.main import create_app
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -133,6 +134,7 @@ def make_app(actor: Actor) -> TestClient:
         return {"ok": True}
 
     app.dependency_overrides[get_actor] = lambda: actor
+    app.dependency_overrides[get_db] = lambda: None  # guard가 조교 쿠키를 볼 때만 DB를 읽는다(007). 이 시험은 쿠키가 없다
     return TestClient(app)
 
 

@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from app import attendance_state
 from app.authz import Action, Granted
 from app.chat_messages import own_kept_outside_window, recent_messages, session_messages
-from app.class_access import guard_class
+from app.class_access import guard_class_until_assistant_screens
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot
 from app.deck_store import DeckStore
@@ -31,7 +31,8 @@ NOT_FOUND = "찾을 수 없는 회차입니다."
 NO_STORE = {"Cache-Control": "no-store"}
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
-ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
+# 수업 상태·회차 목록은 class.live(교수·학생·조교). 조교 응답은 T020이 만든다(그 전에는 조교를 거절한다)
+ViewGuard = Annotated[Granted, Depends(guard_class_until_assistant_screens(Action.CLASS_LIVE, load_classroom))]
 
 _SESSION_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.current_click,

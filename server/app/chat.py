@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import events, identity
-from app.authz import Action, Granted
+from app.authz import Action, Granted, actor_ref
 from app.chat_core import BodyError, clean_body
 from app.chat_filter import screen_message
 from app.chat_messages import (
@@ -32,7 +32,7 @@ from app.chat_messages import (
     view,
     waiting_count,
 )
-from app.class_access import guard_class
+from app.class_access import guard_class, guard_class_until_assistant_screens
 from app.class_state import NO_STORE, viewable_session
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
@@ -43,7 +43,8 @@ router = APIRouter()
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_MANAGE, load_classroom))]
-PostGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_POST, load_classroom))]
+# 조교 글쓰기("조교" 이름, 3초 제한·필터·공개 대기 없음)는 T020이 만든다. 그때까지 조교는 이 경로에서 거절한다
+PostGuard = Annotated[Granted, Depends(guard_class_until_assistant_screens(Action.CHAT_POST, load_classroom))]
 ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
 ModerateGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_MODERATE, load_classroom))]
 
@@ -81,8 +82,7 @@ def set_chat_start_mode(body: ChatStartMode, granted: ManageGuard, db: Db, reque
                 db,
                 classroom_id,
                 "chat_start_mode_changed",
-                "professor",
-                granted.actor.github_id,
+                *actor_ref(granted.actor),
                 None,
                 {"from": before, "to": mode},
                 now,
@@ -358,7 +358,7 @@ def _moderate(
                 changed = row["listing_kind"] == "hold" and not was_hidden
                 if changed:
                     insert_listing(
-                        db, classroom_id, session_id, message_id, "approve", "professor", granted.actor.github_id, now
+                        db, classroom_id, session_id, message_id, "approve", *actor_ref(granted.actor), now
                     )
                     row = load_message(db, message_id)  # 새 `seq`와 마지막 행
                 now_hidden = was_hidden
@@ -367,8 +367,8 @@ def _moderate(
                 if changed:
                     db.execute(
                         "INSERT INTO chat_moderation(classroom_id, session_id, message_id, action, actor_kind, actor_ref, "
-                        "created_at) VALUES (?, ?, ?, ?, 'professor', ?, ?)",
-                        (classroom_id, session_id, message_id, action, granted.actor.github_id, now.isoformat()),
+                        "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (classroom_id, session_id, message_id, action, *actor_ref(granted.actor), now.isoformat()),
                     )
                 now_hidden = action == "hide" if changed else was_hidden
         shaped = chat_state(row, "professor", now_hidden, now, None)
@@ -471,11 +471,11 @@ def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuar
                     (after, session_id, classroom_id),
                 )
                 events.record_event(
-                    db, classroom_id, "chat_mode_changed", "professor", granted.actor.github_id, None,
+                    db, classroom_id, "chat_mode_changed", *actor_ref(granted.actor), None,
                     {"session_id": session_id, "from": before, "to": after}, now,
                 )
                 if before == "free" and after == "approval":
-                    held = hold_waiting(db, classroom_id, session_id, granted.actor.github_id, now)
+                    held = hold_waiting(db, classroom_id, session_id, actor_ref(granted.actor), now)
                 changed = True
             if wanted_projector != projector:
                 db.execute(
@@ -483,7 +483,7 @@ def set_chat_settings(session_id: int, body: ChatSettings, granted: ModerateGuar
                     (int(wanted_projector), session_id, classroom_id),
                 )
                 events.record_event(
-                    db, classroom_id, "chat_projector_changed", "professor", granted.actor.github_id, None,
+                    db, classroom_id, "chat_projector_changed", *actor_ref(granted.actor), None,
                     {"session_id": session_id, "on_projector": wanted_projector}, now,
                 )
                 changed = True

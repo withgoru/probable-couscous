@@ -273,7 +273,7 @@ def last_listing_kind(db: sqlite3.Connection, message_id: int) -> str | None:
 
 
 def hold_waiting(
-    db: sqlite3.Connection, classroom_id: int, session_id: int, actor_ref: int | None, now: datetime
+    db: sqlite3.Connection, classroom_id: int, session_id: int, by: tuple[str, int], now: datetime
 ) -> list[int]:
     """자유 → 승인제 전환: 아직 공개 시각이 오지 않은 학생 글(마지막 행이 `post`)에 `hold`를 쌓는다. 글 번호들을 돌려준다.
 
@@ -291,7 +291,7 @@ def hold_waiting(
     ).fetchall()
     waiting = [r["id"] for r in rows if datetime.fromisoformat(r["visible_at"]) > now]
     for message_id in waiting:
-        insert_listing(db, classroom_id, session_id, message_id, "hold", "professor", actor_ref, now)
+        insert_listing(db, classroom_id, session_id, message_id, "hold", *by, now)
     return waiting
 
 

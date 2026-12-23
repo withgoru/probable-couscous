@@ -36,7 +36,7 @@ def open_window(
     classroom_id: int,
     session_id: int,
     opened_by: str,
-    github_id: int,
+    by_ref: tuple[str, int],  # `authz.actor_ref(actor)`: 교수 (professor, github_id), 조교 (assistant, 조교 번호)
     now: datetime,
 ) -> int:
     """강좌의 출석 받는 시간만큼 새 창을 연다. 새 난수라 새 코드다(AC5). 남아 있는 창은 먼저 닫아야 한다."""
@@ -57,8 +57,7 @@ def open_window(
         db,
         classroom_id,
         "attendance_opened",
-        "professor",
-        github_id,
+        *by_ref,
         None,
         {"session_id": session_id, "window_id": window_id, "minutes": minutes},
         now,
@@ -67,7 +66,7 @@ def open_window(
 
 
 def close_window(
-    db: sqlite3.Connection, classroom_id: int, session_id: int, by: str, github_id: int, now: datetime
+    db: sqlite3.Connection, classroom_id: int, session_id: int, by: str, by_ref: tuple[str, int], now: datetime
 ) -> bool:
     """남아 있는 창의 `closed_at`을 채운다. 시간이 지나 이미 닫혔으면 마감 시각을, 열려 있으면 지금을 쓴다.
 
@@ -84,8 +83,7 @@ def close_window(
             db,
             classroom_id,
             "attendance_closed",
-            "professor",
-            github_id,
+            *by_ref,
             None,
             {"session_id": session_id, "window_id": window["id"], "by": by},
             now,

@@ -25,7 +25,7 @@ from app.attendance_core import (
     slot_bounds,
     slot_of,
 )
-from app.authz import Action, Granted
+from app.authz import Action, Granted, actor_ref
 from app.class_access import NOT_FOUND, guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
@@ -36,8 +36,10 @@ router = APIRouter()
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.ATTENDANCE_MANAGE, load_classroom))]
-# 열기·연장·마감·다시 받기는 수업 행동이다(보관된 강좌 거절). 학생도 AC26 문구를 받게 guard_class로 건다
-PresentGuard = Annotated[Granted, Depends(guard_class(Action.SESSION_PRESENT, load_classroom))]
+# 연장·마감·다시 받기는 수업 행동이다(보관된 강좌 거절). 교수와 조교가 한다(007). 학생도 AC26 문구를 받게 guard_class로 건다
+PresentGuard = Annotated[Granted, Depends(guard_class(Action.ATTENDANCE_CONTROL, load_classroom))]
+# 현황, 수기 보정, 수기 요청 처리(007에서 attendance.manage에서 뗐다). 설정·CSV·출석코드는 ManageGuard(교수 전용)로 남는다
+OperateGuard = Annotated[Granted, Depends(guard_class(Action.ATTENDANCE_OPERATE, load_classroom))]
 
 MINUTES_CHOICES = (5, 10, 15)
 BAD_MINUTES = "출석 받는 시간은 5분, 10분, 15분 중에서 골라 주세요."
@@ -69,8 +71,7 @@ def set_attendance_settings(body: AttendanceSettings, granted: ManageGuard, db: 
                 db,
                 classroom_id,
                 "attendance_minutes_changed",
-                "professor",
-                granted.actor.github_id,
+                *actor_ref(granted.actor),
                 None,
                 {"from": before, "to": minutes},
                 now,
@@ -155,7 +156,7 @@ def extend_attendance(
         closes_at = (current_closes + EXTEND_BY).isoformat()
         db.execute("UPDATE attendance_windows SET closes_at = ? WHERE id = ?", (closes_at, window["id"]))
         events.record_event(
-            db, granted.resource.id, "attendance_extended", "professor", granted.actor.github_id, None,
+            db, granted.resource.id, "attendance_extended", *actor_ref(granted.actor), None,
             {"session_id": session_id, "window_id": window["id"], "closes_at": closes_at}, now,
         )
         return True
@@ -170,7 +171,7 @@ def close_attendance(session_id: int, granted: PresentGuard, db: Db, request: Re
     def apply(window, now):
         if not attendance_state.is_open(window, now):
             raise HTTPException(status_code=409, detail=NOT_OPEN)
-        attendance_state.close_window(db, granted.resource.id, session_id, "professor", granted.actor.github_id, now)
+        attendance_state.close_window(db, granted.resource.id, session_id, actor_ref(granted.actor)[0], actor_ref(granted.actor), now)
 
     return _control(request, db, granted, session_id, apply)
 
@@ -183,8 +184,8 @@ def reopen_attendance(session_id: int, granted: PresentGuard, db: Db, request: R
         if attendance_state.is_open(window, now):
             raise HTTPException(status_code=409, detail=ALREADY_OPEN)
         # 시간이 지나 닫힌 창이 남아 있으면 마감 시각으로 닫고 새 창을 연다(회차마다 닫지 않은 창은 하나)
-        attendance_state.close_window(db, granted.resource.id, session_id, "reopen", granted.actor.github_id, now)
-        attendance_state.open_window(db, granted.resource.id, session_id, "reopen", granted.actor.github_id, now)
+        attendance_state.close_window(db, granted.resource.id, session_id, "reopen", actor_ref(granted.actor), now)
+        attendance_state.open_window(db, granted.resource.id, session_id, "reopen", actor_ref(granted.actor), now)
 
     return _control(request, db, granted, session_id, apply)
 
@@ -371,11 +372,11 @@ def send_manual_request(session_id: int, body: ManualRequest, granted: SelfGuard
     return {"id": request_id, "request": "pending"}
 
 
-def _approval_mark(db: sqlite3.Connection, row: sqlite3.Row, github_id: int, now: str) -> None:
+def _approval_mark(db: sqlite3.Connection, row: sqlite3.Row, by: tuple[str, int], now: str) -> None:
     db.execute(
         "INSERT INTO attendance_marks(classroom_id, session_id, roster_entry_id, kind, actor_kind, actor_ref, "
-        "request_id, created_at) VALUES (?, ?, ?, 'request_approved', 'professor', ?, ?, ?)",
-        (row["classroom_id"], row["session_id"], row["roster_entry_id"], github_id, row["id"], now),
+        "request_id, created_at) VALUES (?, ?, ?, 'request_approved', ?, ?, ?, ?)",
+        (row["classroom_id"], row["session_id"], row["roster_entry_id"], *by, row["id"], now),
     )
 
 
@@ -396,13 +397,13 @@ def _decide(request: Request, db: sqlite3.Connection, granted: Granted, request_
             raise HTTPException(status_code=409, detail=ALREADY_DECIDED)
         db.execute(
             "INSERT INTO attendance_decisions(request_id, classroom_id, decision, actor_kind, actor_ref, decided_at) "
-            "VALUES (?, ?, ?, 'professor', ?, ?)",
-            (request_id, classroom_id, decision, granted.actor.github_id, now),
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (request_id, classroom_id, decision, *actor_ref(granted.actor), now),
         )
         # 이미 출석(코드나 수기)이면 승인 기록을 더하지 않는다. 코드 출석이 "출석 (수기)"로 내려가지 않게 한다
         before = attendance_state.last_status(db, classroom_id, row["session_id"], row["roster_entry_id"])
         if decision == "approved" and before is AttendanceStatus.ABSENT:
-            _approval_mark(db, row, granted.actor.github_id, now)
+            _approval_mark(db, row, actor_ref(granted.actor), now)
         status = attendance_state.last_status(db, classroom_id, row["session_id"], row["roster_entry_id"])
     publish_attendance_change(request, db, classroom_id, row["session_id"], row["membership_id"])
     return {"id": request_id, "decision": decision, "status": status.value}
@@ -412,12 +413,12 @@ _DECIDE = "/api/classrooms/{classroom_id}/attendance-requests/{request_id}/"
 
 
 @router.post(_DECIDE + "approve")
-def approve_request(request_id: int, granted: ManageGuard, db: Db, request: Request):
+def approve_request(request_id: int, granted: OperateGuard, db: Db, request: Request):
     return _decide(request, db, granted, request_id, "approved")
 
 
 @router.post(_DECIDE + "reject")
-def reject_request(request_id: int, granted: ManageGuard, db: Db, request: Request):
+def reject_request(request_id: int, granted: OperateGuard, db: Db, request: Request):
     return _decide(request, db, granted, request_id, "rejected")
 
 
@@ -434,7 +435,7 @@ def _started(session: sqlite3.Row) -> bool:
 
 
 @router.get(_TABLE)
-def attendance_table(session_id: int, granted: ManageGuard, db: Db):
+def attendance_table(session_id: int, granted: OperateGuard, db: Db):
     """회차의 출석 현황(AC22). 끝난 회차와 보관된 강좌에서도 본다. 한 번도 시작하지 않았으면 표가 없다(AC23)."""
     classroom_id = granted.resource.id
     # 명단·기록·요청을 한 시점에서 읽는다. 따로 읽으면 그사이 들어온 학생의 요청이 명단에 없는 채로 끼어든다
@@ -452,7 +453,7 @@ _DIRECT = {"present": "manual_present", "absent": "manual_absent"}
 
 
 @router.put(_TABLE + "/{roster_entry_id}")
-def change_attendance(session_id: int, roster_entry_id: int, body: DirectChange, granted: ManageGuard, db: Db,
+def change_attendance(session_id: int, roster_entry_id: int, body: DirectChange, granted: OperateGuard, db: Db,
                       request: Request):
     """교수가 상태를 직접 바꾼다(AC21). 결석 → 출석은 "출석 (수기)". 요청이 없어도, 끝난 회차도 된다.
 
@@ -476,8 +477,8 @@ def change_attendance(session_id: int, roster_entry_id: int, body: DirectChange,
         if changed:
             db.execute(
                 "INSERT INTO attendance_marks(classroom_id, session_id, roster_entry_id, kind, actor_kind, actor_ref, "
-                "created_at) VALUES (?, ?, ?, ?, 'professor', ?, ?)",
-                (classroom_id, session_id, roster_entry_id, _DIRECT[body.status], granted.actor.github_id, now),
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (classroom_id, session_id, roster_entry_id, _DIRECT[body.status], *actor_ref(granted.actor), now),
             )
         view = attendance_state.mark_view(attendance_state.last_mark(db, classroom_id, session_id, roster_entry_id))
         membership_id = identity.membership_of_entry(db, classroom_id, roster_entry_id)
