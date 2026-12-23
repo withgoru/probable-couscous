@@ -16,7 +16,17 @@ from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 
 from app import identity, student_login
-from app.authz import Action, Actor, ClassroomRef, Granted, _deny, decide, get_actor
+from app.authz import (
+    Action,
+    Actor,
+    ClassroomRef,
+    Decision,
+    Granted,
+    _deny,
+    _refusal,
+    decide,
+    resolve_actor,
+)
 from app.challenges import DEVICE_COOKIE
 from app.db import get_db
 from app.roster import find_live_by_email
@@ -53,10 +63,8 @@ def entered_membership(request: HTTPConnection, db: sqlite3.Connection, classroo
     return membership.id
 
 
-def class_actor(request: HTTPConnection, db: sqlite3.Connection, classroom: ClassroomRef) -> Actor:
-    professor = get_actor(request, db)
-    if professor.kind == "professor":
-        return professor
+def student_actor(request: HTTPConnection, db: sqlite3.Connection, classroom: ClassroomRef) -> Actor:
+    """교수가 아닌 요청: 이 강좌에 입장한 학생, 로그인했지만 입장하지 않은 학생, 아니면 익명."""
     membership_id = entered_membership(request, db, classroom.id)
     if membership_id is not None:
         return Actor.student(membership_id=membership_id, classroom_id=classroom.id)
@@ -65,6 +73,11 @@ def class_actor(request: HTTPConnection, db: sqlite3.Connection, classroom: Clas
         # 로그인한 학생이지만 이 강좌에는 입장하지 않았다: "입장한 학생만 볼 수 있습니다"(403)로 알린다
         return Actor("student")
     return Actor.anonymous()
+
+
+def class_actor(request: HTTPConnection, db: sqlite3.Connection, classroom: ClassroomRef) -> Actor:
+    """강좌 안의 행위자(교수·조교·학생·익명). 판정은 `authz.resolve_actor` 한 곳이다."""
+    return resolve_actor(request, db, classroom, students=student_actor)
 
 
 NOT_FOUND = "찾을 수 없습니다."
@@ -83,9 +96,27 @@ def guard_class(action: Action, load: Callable[..., ClassroomRef | None]) -> Cal
         actor = class_actor(request, db, classroom)
         decision = decide(actor, action, classroom)
         if not decision:
-            raise _deny(decision)
+            raise _refusal(request, db, classroom, actor, decision)
         return Granted(actor=actor, resource=classroom)
 
     check.__authz_guard__ = True  # type: ignore[attr-defined]
     check.__authz_action__ = action  # type: ignore[attr-defined]
+    return check
+
+
+def guard_class_until_assistant_screens(action: Action, load: Callable[..., ClassroomRef | None]) -> Callable[..., Granted]:
+    """`guard_class`와 같지만 조교는 거절한다. 임시다(007 T016).
+
+    조교 행위자는 T015부터 `class.live`·`chat.post`를 판단받아 통과하지만, 이 경로의 처리기는 "교수가 아니면 학생"으로
+    응답 모양을 고른다. 조교 응답(닉네임·내용·시각만, 슬라이드·출석코드 없음)과 조교 글쓰기는 T020, WebSocket 조교 역할은
+    T021이 만든다. 그 전에 조교가 교수·학생 모양의 응답을 받거나 글쓰기 경로에서 오류가 나지 않게 같은 403 문구로 막는다.
+    T020·T021에서 이 함수를 `guard_class`로 되돌린다.
+    """
+    inner = guard_class(action, load)
+
+    def check(granted: Annotated[Granted, Depends(inner)]) -> Granted:
+        if granted.actor.kind == "assistant":
+            raise _deny(Decision(False, "no_class_permission"))
+        return granted
+
     return check

@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app import attendance_state, quizzes
-from app.authz import Action, Granted, guard
+from app.authz import Action, Granted, actor_ref, guard
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
 from app.events import record_event
@@ -91,7 +91,7 @@ def _change(
             changed = apply(row, clock.now())
             if changed:
                 record_event(
-                    db, classroom_id, event, "professor", granted.actor.github_id, None,
+                    db, classroom_id, event, *actor_ref(granted.actor), None,
                     {"session_id": session_id}, clock.now(),
                 )
     except sqlite3.IntegrityError:
@@ -132,7 +132,7 @@ def start_session(session_id: int, granted: PresentGuard, db: Db, request: Reque
             (granted.resource.id, session_id, granted.resource.id),
         )
         # 출석은 수업 시작과 함께 열린다(003 AC2). 같은 트랜잭션이라 기록이 실패하면 수업도 시작하지 않는다
-        attendance_state.open_window(db, granted.resource.id, session_id, "start", granted.actor.github_id, now)
+        attendance_state.open_window(db, granted.resource.id, session_id, "start", actor_ref(granted.actor), now)
         return True
 
     return _change(request, db, granted, session_id, "session_started", apply)
@@ -168,9 +168,9 @@ def end_session(session_id: int, granted: ManageGuard, db: Db, request: Request)
             (now.isoformat(), session_id, granted.resource.id),
         )
         # 수업이 끝나면 출석도 닫는다(003). 이어서 하기로 다시 열어도 저절로 열리지 않는다(AC7)
-        attendance_state.close_window(db, granted.resource.id, session_id, "session_end", granted.actor.github_id, now)
+        attendance_state.close_window(db, granted.resource.id, session_id, "session_end", actor_ref(granted.actor), now)
         # 열린 퀴즈도 그때 마감하고 카드를 내린다(005 AC11). 이어서 하기로 다시 열어도 마감한 퀴즈는 그대로다
-        quizzes.end_session_quizzes(db, granted.resource.id, session_id, granted.actor.github_id, now)
+        quizzes.end_session_quizzes(db, granted.resource.id, session_id, actor_ref(granted.actor), now)
         return True
 
     return _change(request, db, granted, session_id, "session_ended", apply)
@@ -231,7 +231,7 @@ def cancel_start(session_id: int, granted: PresentGuard, db: Db, request: Reques
                 status_code=409, detail=_cancel_reason(db, granted.resource.id, session_id, "live") or CANCEL_BLOCKED
             )
         # 시작이 연 출석을 닫는다. 행은 지우지 않는다(C6). 다시 시작하면 새 창이 열린다
-        attendance_state.close_window(db, granted.resource.id, session_id, "start_cancel", granted.actor.github_id, now)
+        attendance_state.close_window(db, granted.resource.id, session_id, "start_cancel", actor_ref(granted.actor), now)
         return True
 
     return _change(request, db, granted, session_id, "session_start_cancelled", apply)
