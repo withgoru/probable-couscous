@@ -102,7 +102,7 @@ class FakeSocket:
 
 def professor():
     return SimpleNamespace(
-        resource=SimpleNamespace(id=1), actor=SimpleNamespace(kind="professor", membership_id=None)
+        resource=SimpleNamespace(id=1), actor=SimpleNamespace(kind="professor", membership_id=None, assistant_id=None)
     )
 
 

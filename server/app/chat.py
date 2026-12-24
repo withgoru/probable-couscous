@@ -32,7 +32,7 @@ from app.chat_messages import (
     view,
     waiting_count,
 )
-from app.class_access import guard_class, guard_class_until_assistant_screens
+from app.class_access import guard_class
 from app.class_state import NO_STORE, viewable_session
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot, transaction
@@ -43,8 +43,8 @@ router = APIRouter()
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ManageGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_MANAGE, load_classroom))]
-# 조교 글쓰기("조교" 이름, 3초 제한·필터·공개 대기 없음)는 T020이 만든다. 그때까지 조교는 이 경로에서 거절한다
-PostGuard = Annotated[Granted, Depends(guard_class_until_assistant_screens(Action.CHAT_POST, load_classroom))]
+# 글쓰기는 학생·교수·조교(`chat.post`). 조교 글은 3초 제한·필터·공개 대기가 없다(007 AC25)
+PostGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_POST, load_classroom))]
 ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_classroom))]
 ModerateGuard = Annotated[Granted, Depends(guard_class(Action.CHAT_MODERATE, load_classroom))]
 
@@ -123,7 +123,7 @@ def _clean_key(value: object) -> str:
 
 @router.post("/api/class/{classroom_id}/sessions/{session_id}/chat", status_code=201)
 def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, request: Request):
-    """학생·교수의 글쓰기. 순서가 중요하다.
+    """학생·교수·조교의 글쓰기. 순서가 중요하다.
 
     0. 학생은 쓰기 잠금 안에서 지금 명단에 있는지 다시 본다(AC31).
     1. 같은 누름(같은 `client_key`)을 다시 보냈으면 처음 글을 그대로 돌려준다(3초 안이어도, 수업이 끝났거나
@@ -133,12 +133,14 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
     4. 저장(학생은 공개 시각 = 보낸 시각 + 5초)하고 커밋한 뒤 알린다(C13).
        학생 글은 교수 화면에만 바로(`chat.created`), 다른 학생·프로젝터에는 공개 작업이 5초 뒤에 보낸다(T006).
        교수 글은 모두에게 바로(`chat.message`).
+    조교 글(007 AC25, AC27)은 교수 글과 같다: 모드와 상관없이 쓰고, 3초 제한·금칙어·공개 대기가 없으며 모두에게 바로 알린다.
+    쓴 사람은 `author_kind='assistant'`, `assistant_id`로만 남고 응답·발행에는 조교 번호가 없다.
     """
     classroom_id = granted.resource.id
     actor = granted.actor
     is_student = actor.kind == "student"
-    author_kind = "student" if is_student else "professor"
-    author_ref = actor.membership_id if is_student else actor.github_id
+    author_kind = actor.kind  # student / professor / assistant (PostGuard가 그 밖의 행위자를 거른다)
+    author_ref = {"student": actor.membership_id, "assistant": actor.assistant_id}.get(author_kind, actor.github_id)
     client_key = _clean_key(body.client_key)
     limiter = request.app.state.chat_limiter
     limiter_key = (classroom_id, author_ref)
@@ -192,12 +194,13 @@ def post_message(session_id: int, body: NewMessage, granted: PostGuard, db: Db, 
                 session_id,
                 author_kind,
                 actor.membership_id if is_student else None,
-                None if is_student else actor.github_id,
+                actor.github_id if author_kind == "professor" else None,
                 text,
                 client_key,
                 now,
                 visible_at,
                 "hold" if approval else "post",
+                actor.assistant_id if author_kind == "assistant" else None,
             )
             row = load_message(db, message_id)
     except Exception:

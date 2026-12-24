@@ -20,9 +20,7 @@ from app.authz import (
     Action,
     Actor,
     ClassroomRef,
-    Decision,
     Granted,
-    _deny,
     _refusal,
     decide,
     resolve_actor,
@@ -101,22 +99,4 @@ def guard_class(action: Action, load: Callable[..., ClassroomRef | None]) -> Cal
 
     check.__authz_guard__ = True  # type: ignore[attr-defined]
     check.__authz_action__ = action  # type: ignore[attr-defined]
-    return check
-
-
-def guard_class_until_assistant_screens(action: Action, load: Callable[..., ClassroomRef | None]) -> Callable[..., Granted]:
-    """`guard_class`와 같지만 조교는 거절한다. 임시다(007 T016).
-
-    조교 행위자는 T015부터 `class.live`·`chat.post`를 판단받아 통과하지만, 이 경로의 처리기는 "교수가 아니면 학생"으로
-    응답 모양을 고른다. 조교 응답(닉네임·내용·시각만, 슬라이드·출석코드 없음)과 조교 글쓰기는 T020, WebSocket 조교 역할은
-    T021이 만든다. 그 전에 조교가 교수·학생 모양의 응답을 받거나 글쓰기 경로에서 오류가 나지 않게 같은 403 문구로 막는다.
-    T020·T021에서 이 함수를 `guard_class`로 되돌린다.
-    """
-    inner = guard_class(action, load)
-
-    def check(granted: Annotated[Granted, Depends(inner)]) -> Granted:
-        if granted.actor.kind == "assistant":
-            raise _deny(Decision(False, "no_class_permission"))
-        return granted
-
     return check

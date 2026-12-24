@@ -185,7 +185,8 @@ def test_role_header_decides_between_professor_and_assistant_in_one_browser(worl
     room.student.cookies.set(authz.assistant_cookie(room.cid), room.token)
     assert room.student.get(f"/api/class/{room.cid}/sessions").status_code == 200
     room.student.headers.update(ASSISTANT_HEADER)
-    assert room.student.get(f"/api/class/{room.cid}/sessions").status_code == 403  # 조교는 지금은 이 응답을 못 받는다(T020)
+    res = room.student.get(f"/api/class/{room.cid}/sessions")  # 같은 브라우저라도 조교로 밝히면 조교 응답(슬라이드 묶음 없음)이다
+    assert res.status_code == 200 and all("deck" not in item for item in res.json()["items"])
 
 
 def test_assistant_role_is_only_read_from_the_exact_header_value(world, room):
@@ -222,12 +223,12 @@ def test_a_cross_site_websocket_with_the_assistant_cookie_is_closed_before_anyth
     ta = assistant_client(world, room.cid, room.token, origin=False, base=world.client())
     before = snapshot(world)
     for headers in ({}, {"origin": "https://evil.example"}):
-        # 지금은 조교 WebSocket 자체를 거절한다(403, T021 전). T021 뒤에도 출처가 다르면 1008로 끝나야 한다
-        with pytest.raises((WebSocketDenialResponse, WebSocketDisconnect)) as err, ta.websocket_connect(
+        # 조교 연결도 출처가 다르면 연결을 받기 전에 1008로 닫는다(T021: 임시 403 거절이 없어져 출처 검사가 실제로 돈다)
+        with pytest.raises(WebSocketDisconnect) as err, ta.websocket_connect(
             f"ws://localhost:8000/ws/class/{room.cid}?as=assistant", headers=headers
         ):
             pass
-        assert getattr(err.value, "status_code", None) == 403 or getattr(err.value, "code", None) == 1008
+        assert err.value.code == 1008
     assert snapshot(world) == before
 
 
@@ -423,28 +424,6 @@ def test_assistant_chat_moderation_is_recorded_with_the_assistant_number(world, 
             "professor",
             101,
         )
-
-
-# --- 조교 응답 모양은 T020~T021에서 만든다. 그때까지 조교를 학생·교수 모양 응답에 들이지 않는다 -----------------
-
-
-@pytest.mark.constitution
-def test_until_the_assistant_screens_exist_responses_shaped_for_others_refuse_assistants(world, room):
-    cid, sid, ta = room.cid, room.sid, room.ta
-    before = snapshot(world)
-    for send, path, body in (
-        (ta.post, f"/api/class/{cid}/sessions/{sid}/chat", {"body": "조교 글", "client_key": "t1"}),  # 조교 글쓰기는 T020
-        (ta.get, f"/api/class/{cid}/sessions/{sid}/live", None),  # 조교 응답은 T020
-        (ta.get, f"/api/class/{cid}/sessions", None),
-    ):
-        res = send(path, json=body) if body is not None else send(path)
-        assert (res.status_code, res.json()["detail"]) == (403, NO_PERMISSION), path
-    with pytest.raises(WebSocketDenialResponse) as err, ta.websocket_connect(  # 조교 WebSocket은 T021
-        f"ws://localhost:8000/ws/class/{cid}?as=assistant", headers=WS_ORIGIN
-    ):
-        pass
-    assert err.value.status_code == 403
-    assert snapshot(world) == before
 
 
 # --- C9 필수 회귀: 실제 HTTP 라우트 전수 ----------------------------------------------------------------------

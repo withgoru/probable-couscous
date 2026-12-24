@@ -494,7 +494,7 @@ def received_until_marker(ws, marker):
 @pytest.mark.constitution
 @pytest.mark.parametrize("how", ["remove", "logout"])
 def test_assistant_revoked_never_reaches_professor_projector_or_student_screens(world, how):
-    """조교를 닫는 발행은 그 조교 연결에만 뜻이 있다(T021이 닫는다). 그 전에도 다른 화면에는 어떤 모양으로도 가지 않는다."""
+    """조교를 닫는 발행은 그 조교 연결에만 뜻이 있다(T021이 그 연결만 닫는다). 다른 화면에는 어떤 모양으로도 가지 않는다."""
     from test_class_ws import connect, live_class
 
     from app.realtime import class_room
