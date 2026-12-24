@@ -5,6 +5,8 @@
 출석 창, 출석 기록, 수기 요청(사유)과 그 처리도 지운다(003 plan '보관 기간', T012).
 출석 창은 시작했다가 취소한 회차를 지울 때도 `delete_cancelled_session_windows`가 그 회차의 것만 지운다(002 T041).
 채팅 글, 숨김·복원 기록, 작성자 확인 기록도 지운다(004 plan '데이터 모델', T012). 이 표들을 지우는 코드는 여기뿐이다.
+금칙어(`chat_filter_words`), 조교의 로그인·인증 챌린지·조교(이름·이메일)도 지우고 조교 입장 링크(`classrooms.assistant_invite_token`)를
+비운다(007 AC22, T019). 강좌 행은 남는다. 조교 번호는 기록(events)에 남지만 이메일이 없다. 이 표들을 지우는 코드도 여기뿐이다.
 퀴즈 응답(단답 글), 선택지, 퀴즈도 지운다(005 plan '데이터 모델', T007). 퀴즈를 지우는 곳은 여기와 연 적 없는 퀴즈 지우기뿐이다.
 회차의 보이는 퀴즈는 외래 키가 없어 함께 (없음, 0)으로 비운다.
 공개 결과·시도·연결과 슬라이드 PDF 행도 지우고 PDF 파일 폴더도 지운다(006 plan '데이터 모델', T019). 이 표들을 지우는 코드는 여기뿐이다.
@@ -36,6 +38,9 @@ RETENTION_MONTHS = 6
 ATTENDANCE_TABLES = ("attendance_marks", "attendance_decisions", "attendance_requests", "attendance_windows")
 # 004 채팅. 작성자 확인, 공개 순서(007), 숨김 기록이 글을 가리키므로 그 셋부터 지운다(plan "데이터 모델")
 CHAT_TABLES = ("identity_lookups", "chat_listing", "chat_moderation", "chat_messages")
+# 007 금칙어(강좌만 가리킨다)와 조교. 로그인·챌린지가 조교를 가리키므로 조교가 맨 끝이다. 발송 대기 메일(조교 이메일)은 mail_outbox가 지운다
+MODERATION_TABLES = ("chat_filter_words",)
+ASSISTANT_TABLES = ("assistant_logins", "assistant_challenges", "classroom_assistants")
 # 005 퀴즈. 응답이 선택지와 퀴즈를, 선택지가 퀴즈를 가리키므로 응답부터 지운다
 QUIZ_TABLES = ("quiz_answers", "quiz_choices", "quizzes")
 # 006 공개. 결과가 시도를, 시도가 연결을, PDF 표는 회차만 가리키므로 결과부터 지운다. 저장소에 올린 자료는 건드리지 않는다
@@ -108,8 +113,10 @@ def purge_classroom_unlocked(db: sqlite3.Connection, classroom_id: int, now: dat
         (classroom_id,),
     )
     tables = ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES)
-    for table in (*tables, *QUIZ_TABLES, *PUBLISH_TABLES):
+    for table in (*tables, *MODERATION_TABLES, *QUIZ_TABLES, *PUBLISH_TABLES, *ASSISTANT_TABLES):
         counts[table] = db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (classroom_id,)).rowcount
+    # 조교 입장 링크는 강좌 행에 있다. 행은 남기고 값만 비워 링크가 어디에도 풀리지 않게 한다
+    db.execute("UPDATE classrooms SET assistant_invite_token = NULL WHERE id = ?", (classroom_id,))
     already = db.execute(
         "SELECT 1 FROM events WHERE classroom_id = ? AND type = 'pii_purged' LIMIT 1", (classroom_id,)
     ).fetchone()

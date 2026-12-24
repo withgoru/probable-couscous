@@ -172,6 +172,10 @@ async def _pump(screen: Screen, sub) -> str:
                 await screen.send({"type": "goodbye", "reason": reason, "message": GOODBYES[reason]})
                 return "goodbye"
             continue
+        if event["type"] == "assistant_revoked":
+            # 어느 조교가 해제·로그인 끊김이 됐는지는 그 조교의 연결에만 뜻이 있다. 교수·프로젝터·학생 화면에는 보내지 않는다(C9).
+            # 조교 연결을 닫는 처리는 조교 역할을 더하는 T021이 이 자리에서 한다
+            continue
         to = event.pop("to", None)
         if to == PROFESSOR_ONLY and screen.role != "professor":
             continue

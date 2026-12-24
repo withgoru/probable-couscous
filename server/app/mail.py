@@ -35,6 +35,7 @@ MAX_ATTEMPTS = 8
 BACKOFF_BASE_SECONDS = 5
 BACKOFF_CAP_SECONDS = 300
 CODE_MAIL = "code"
+ASSISTANT_CODE_MAIL = "assistant_code"  # 조교 입장 코드(007). body_ref는 assistant_challenges의 번호다
 THREAD_NAME = "mail-worker"
 
 
@@ -79,15 +80,22 @@ class OutboxMailer:
 
 
 def enqueue_code_mail(
-    db: sqlite3.Connection, classroom_id: int, challenge_id: int, to_email: str, now: datetime
+    db: sqlite3.Connection, classroom_id: int, challenge_id: int, to_email: str, now: datetime, kind: str = CODE_MAIL
 ) -> int:
     """코드 메일 발송 요청을 쌓는다. 호출하는 쪽이 연 쓰기 트랜잭션 안에서 부른다(챌린지와 함께 저장되거나 함께 취소된다)."""
     cursor = db.execute(
         "INSERT INTO mail_outbox(classroom_id, kind, to_email, body_ref, next_try_at, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
-        (classroom_id, CODE_MAIL, to_email, challenge_id, now.isoformat(), now.isoformat()),
+        (classroom_id, kind, to_email, challenge_id, now.isoformat(), now.isoformat()),
     )
     return cursor.lastrowid
+
+
+def enqueue_assistant_code_mail(
+    db: sqlite3.Connection, classroom_id: int, challenge_id: int, to_email: str, now: datetime
+) -> int:
+    """조교 입장 코드 메일을 쌓는다. `challenge_id`는 `assistant_challenges`의 번호다(학생 챌린지 번호와 겹칠 수 있다)."""
+    return enqueue_code_mail(db, classroom_id, challenge_id, to_email, now, ASSISTANT_CODE_MAIL)
 
 
 def render_code_mail(secret: str, classroom_name: str, to_email: str, challenge: sqlite3.Row) -> MailMessage:
@@ -100,6 +108,18 @@ def render_code_mail(secret: str, classroom_name: str, to_email: str, challenge:
         "직접 요청하지 않았다면 이 메일은 무시해 주세요."
     )
     return MailMessage(to=to_email, subject=f"인증 코드 {code} ({classroom_name})", text=text)
+
+
+def render_assistant_code_mail(secret: str, classroom_name: str, to_email: str, challenge: sqlite3.Row) -> MailMessage:
+    """조교 입장 코드 메일. 학생 메일과 제목·본문이 달라 받는 사람이 무엇인지 바로 안다. 닉네임·조교 이름은 넣지 않는다."""
+    code = compute_code(secret, challenge["id"], challenge["nonce"])
+    text = (
+        f"{classroom_name} 조교 입장 인증 코드: {code}\n"
+        "\n"
+        "이 코드는 10분 동안 쓸 수 있고, 코드를 요청한 기기(브라우저)에서만 입력할 수 있습니다.\n"
+        "직접 요청하지 않았다면 이 메일은 무시해 주세요."
+    )
+    return MailMessage(to=to_email, subject=f"조교 입장 인증 코드 {code} ({classroom_name})", text=text)
 
 
 # --- 보내기 --------------------------------------------------------------------------------------------
@@ -191,11 +211,17 @@ class MailWorker:
             self._retry_or_give_up(db, row, now, attempts, True, None)
 
     def _compose(self, db: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> MailMessage | None:
-        challenge = db.execute("SELECT * FROM login_challenges WHERE id = ?", (row["body_ref"],)).fetchone()
+        # 종류가 챌린지 표를 고른다. 학생 챌린지와 조교 챌린지는 번호가 겹칠 수 있어 잘못 고르면 다른 사람의 코드가 나간다.
+        # 모르는 종류는 보내지 않고 포기한다(작업 스레드가 멈추지 않게)
+        tables = {CODE_MAIL: ("login_challenges", render_code_mail), ASSISTANT_CODE_MAIL: ("assistant_challenges", render_assistant_code_mail)}
+        if row["kind"] not in tables:
+            return None
+        table, render = tables[row["kind"]]
+        challenge = db.execute(f"SELECT * FROM {table} WHERE id = ?", (row["body_ref"],)).fetchone()
         if challenge is None or challenge["status"] != "active" or now >= _at(challenge["expires_at"]):
             return None  # 새 코드를 받았거나, 이미 입장했거나, 만료되었다
         classroom = db.execute("SELECT name FROM classrooms WHERE id = ?", (row["classroom_id"],)).fetchone()
-        message = render_code_mail(self._secret, classroom["name"], row["to_email"], challenge)
+        message = render(self._secret, classroom["name"], row["to_email"], challenge)
         return replace(message, idempotency_key=f"mail-outbox/{row['id']}")
 
     def _finish(
