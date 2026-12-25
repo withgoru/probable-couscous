@@ -1,8 +1,10 @@
 """수업 WebSocket `/ws/class/{classroom_id}`(002 AC13, AC15, AC17, AC20, AC25).
 
 연결:
- 1. 권한 판단(`guard_class`: 그 강좌의 교수이거나 입장한 학생, `class.view`)과 `Origin` 검사를 연결 전에 한다.
+ 1. 권한 판단(`guard_class`: 그 강좌의 교수, 입장한 학생, 조교, `class.live`)과 `Origin` 검사를 연결 전에 한다.
  2. 교수 연결은 `?role=projector`를 붙이면 프로젝터다(넘길 수 없고 현황을 받지 않는다). 학생은 무엇을 붙여도 학생이다.
+    조교는 `?as=assistant`와 그 강좌의 조교 쿠키가 있을 때만 조교다(`ready{role:"assistant"}`). 조교는 운영 화면이라 교수 전용·화면 전용
+    발행을 받고 슬라이드 위치·묶음 발행은 받지 않는다(007 AC24, C16).
  3. 구독을 먼저 걸고 `{"type": "ready", "role": …}`를 보낸다. 화면은 그 뒤 `GET …/live`로 상태를 통째로 받는다.
 
 받는 것:
@@ -13,6 +15,8 @@
 
 내보내기(AC44, T011): 001의 빼기·로그인 끊기가 저장 뒤 방에 `member_revoked{membership_id, reason}`을 발행하면
 그 학생의 연결만 `goodbye{reason, message}`를 받고 닫힌다(코드 4403). 다른 화면에는 이 발행을 보내지 않는다.
+조교도 같다(007 AC22): 해제·로그인 끊기·강좌 보관·강좌 삭제가 저장 뒤 `assistant_revoked{assistant_id, reason}`을 발행하면 그 조교의
+연결만(대기 화면 포함) `goodbye`를 받고 4403으로 닫힌다.
 
 현황은 진실이 아니라 지금 붙어 있는 화면의 모습이라 DB에 쓰지 않는다(plan '동기화 현황').
 """
@@ -30,15 +34,15 @@ from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
 
 from app.authz import Action, Granted
-from app.class_access import guard_class_until_assistant_screens
+from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
 from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, PUBLIC_ONLY, SCREENS_ONLY, class_room
 from app.ws_heartbeat import heartbeat, stop
 
 router = APIRouter()
-# 수업 WebSocket은 class.live(교수·학생·조교). 조교 역할(`?as=assistant`, `ready{role:"assistant"}`)은 T021이 만든다(그 전에는 조교를 거절한다)
-ViewGuard = Annotated[Granted, Depends(guard_class_until_assistant_screens(Action.CLASS_LIVE, load_classroom))]
+# 수업 WebSocket은 class.live(교수·학생·조교). 조교 역할은 `?as=assistant`(authz.resolve_actor)
+ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_LIVE, load_classroom))]
 
 MAX_CLICK = 999  # 서버는 슬라이드마다 단계 수를 모른다. 정수가 아닌 값과 터무니없는 값만 막는다
 GOODBYE_CODE = 4403  # 명단에서 빠졌거나 로그인이 끊겨 닫는다. 화면은 이 코드면 다시 붙지 않고 입장 화면으로 간다
@@ -46,6 +50,12 @@ GOODBYES = {
     "removed": "수강생 명단에서 빠져 이 수업을 볼 수 없습니다. 교수님께 문의해 주세요.",
     "signed_out": "이 강좌에서 로그아웃되었습니다. 강좌 링크를 다시 열어 이메일 인증부터 해 주세요.",
 }
+ASSISTANT_GOODBYES = {  # 조교 연결용(007 AC22). 키는 `assistant_revoked`의 reason이다
+    "assistant_removed": "이 강좌의 조교 권한이 해제되었습니다.",
+    "assistant_signed_out": "로그인이 끊겼습니다. 다시 입장해 주세요.",
+}
+# 조교 화면에 보내지 않는 발행: 조교 화면에는 슬라이드가 없다(007 plan, C16)
+NOT_FOR_ASSISTANT = frozenset({"position", "deck.updated"})
 
 ERRORS = {
     "bad_message": "알 수 없는 요청입니다. 화면을 새로 고쳐 주세요.",
@@ -54,7 +64,7 @@ ERRORS = {
     "out_of_range": "그 위치로 넘길 수 없습니다. 슬라이드 범위를 확인해 주세요.",
 }
 
-Role = Literal["professor", "projector", "student"]
+Role = Literal["professor", "projector", "student", "assistant"]
 
 
 # --- 동기화 현황 ------------------------------------------------------------------------------
@@ -150,10 +160,11 @@ def _goto(db: sqlite3.Connection, classroom_id: int, message: dict) -> tuple[int
 class Screen:
     """연결 하나. 보내기는 한 번에 하나씩 한다(구독 전달과 응답이 같은 연결에 겹쳐 쓰지 않게)."""
 
-    def __init__(self, websocket: WebSocket, role: Role, membership_id: int | None) -> None:
+    def __init__(self, websocket: WebSocket, role: Role, membership_id: int | None, assistant_id: int | None = None) -> None:
         self.websocket = websocket
         self.role = role
         self.membership_id = membership_id
+        self.assistant_id = assistant_id
         self._lock = asyncio.Lock()
 
     async def send(self, message: dict) -> None:
@@ -173,15 +184,20 @@ async def _pump(screen: Screen, sub) -> str:
                 return "goodbye"
             continue
         if event["type"] == "assistant_revoked":
-            # 어느 조교가 해제·로그인 끊김이 됐는지는 그 조교의 연결에만 뜻이 있다. 교수·프로젝터·학생 화면에는 보내지 않는다(C9).
-            # 조교 연결을 닫는 처리는 조교 역할을 더하는 T021이 이 자리에서 한다
+            # 어느 조교가 해제·로그인 끊김이 됐는지는 그 조교의 연결에만 뜻이 있다. 다른 화면에는 보내지 않는다(C9)
+            if screen.role == "assistant" and event["assistant_id"] == screen.assistant_id:
+                reason = event["reason"]
+                await screen.send({"type": "goodbye", "reason": reason, "message": ASSISTANT_GOODBYES[reason]})
+                return "goodbye"
+            continue
+        if screen.role == "assistant" and event["type"] in NOT_FOR_ASSISTANT:
             continue
         to = event.pop("to", None)
-        if to == PROFESSOR_ONLY and screen.role != "professor":
+        if to == PROFESSOR_ONLY and screen.role not in ("professor", "assistant"):  # 운영 화면(교수·조교, AC30)
             continue
         if to == PUBLIC_ONLY and screen.role not in ("student", "projector"):  # 공개 모양 글은 운영 화면이 따로 받는다(007)
             continue
-        if to == SCREENS_ONLY and screen.role not in ("professor", "projector"):  # 교수 화면과 프로젝터만(005 응답 수)
+        if to == SCREENS_ONLY and screen.role not in ("professor", "projector", "assistant"):  # 운영 화면과 프로젝터만(005 응답 수)
             continue
         # 누구에게 간 것인지는 그 학생에게만 의미가 있다. 다른 화면에는 보내지 않는다(C9)
         if to == MEMBER_ONLY and (screen.role != "student" or event.pop("membership_id", None) != screen.membership_id):
@@ -190,6 +206,8 @@ async def _pump(screen: Screen, sub) -> str:
 
 
 def _role(websocket: WebSocket, granted: Granted) -> Role:
+    if granted.actor.kind == "assistant":
+        return "assistant"
     if granted.actor.kind != "professor":
         return "student"
     return "projector" if websocket.query_params.get("role") == "projector" else "professor"
@@ -239,7 +257,7 @@ async def class_screen(
     classroom_id = granted.resource.id
     bus = websocket.app.state.bus
     room = class_room(classroom_id)
-    screen = Screen(websocket, _role(websocket, granted), granted.actor.membership_id)
+    screen = Screen(websocket, _role(websocket, granted), granted.actor.membership_id, granted.actor.assistant_id)
     presence: Presence = websocket.app.state.presence
     conn = id(screen)
     membership_id = granted.actor.membership_id

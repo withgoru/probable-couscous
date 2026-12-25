@@ -240,6 +240,38 @@ def test_each_approval_problem_makes_the_run_fail(script, over):
     assert bad(clean, failures={"HTTP 500": 1}) is True
 
 
+# --- 007 T022: 조교 승인제(조교 2명이 승인을 나눠 한다) ---------------------------------------------------------
+
+
+def test_approval_with_assistants_splits_the_approvals_and_writes_announcements():
+    result = run("--students", "40", "--scenario", "approval", "--assistants", "2", "--json")
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    report = json.loads(result.stdout)
+    assert report["assistants"] == 2 and report["scenario"] == "approval"
+    assert report["posted"] == report["db_messages"] == report["db_holds"] == 200
+    assert report["approved"] == report["db_approves"] == report["db_assistant_approvals"] == 160  # 승인은 모두 조교가 했다
+    assert report["assistant_posts"] == report["db_assistant_posts"] == 6  # 조교마다 안내 글 3개
+    assert report["delivered"] == report["expected_deliveries"] == 160 * 40
+    assert report["assistant_post_delivery_ms"]["count"] == 6 * 40  # 학생 모두가 안내 글마다 한 번씩
+    assert report["lost"] == report["duplicates"] == report["leaked"] == 0
+    assert report["assistant_lost"] == report["assistant_duplicates"] == 0
+    assert report["operating_events_missed"] == 0  # 교수 화면과 조교 화면 모두 모든 승인 대기를 받았다
+    assert report["refetch_mismatch"] == 0  # 조교 글이 낀 승인 순서(seq)의 최근 30개 + 본인 대기 글
+
+
+@pytest.mark.parametrize("over", [{"assistant_lost": 1}, {"assistant_duplicates": 1}, {"operating_events_missed": 1}])
+def test_each_assistant_problem_makes_the_run_fail(script, over):
+    clean = {"lost": 0, "duplicates": 0, "leaked": 0, "refetch_mismatch": 0, "problems": [],
+             "approved": {1: {}, 2: {}}, "pending_left": 1, "assistant_lost": 0, "assistant_duplicates": 0,
+             "operating_events_missed": 0}
+
+    def bad(result):
+        return script.is_bad_approval(result, posted=3, db_messages=3, db_holds=3, db_approves=2, within=True,
+                                      refetch_failures={})
+    assert bad(clean) is False
+    assert bad({**clean, **over}) is True
+
+
 def test_expected_reload_is_top_thirty_by_seq_plus_own_waiting_outside(script):
     seqs = {mid: 100 + mid for mid in range(1, 41)}  # 승인한 글 40개
     owner = {900: 7, 901: 8}

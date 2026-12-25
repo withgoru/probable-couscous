@@ -390,14 +390,14 @@ def quiz_live(
     db: sqlite3.Connection, classroom_id: int, session_id: int, session: sqlite3.Row, viewer: str, connected: int,
     membership_id: int | None = None,
 ) -> dict:
-    """`live`의 `quiz`. 교수는 모든 퀴즈(정답, 열린·마감 퀴즈의 실제 숫자)와 보이는 퀴즈 번호, 접속 수.
+    """`live`의 `quiz`. 교수와 조교(007 AC25)는 모든 퀴즈(정답, 열린·마감 퀴즈의 실제 숫자)와 보이는 퀴즈 번호, 접속 수.
 
     학생·프로젝터는 보이는 퀴즈 하나만(정답 없음). 학생에게는 그 퀴즈의 내 최종 답(`mine`)이 더해진다(T009).
     `session`은 `quiz_shown_id`, `quiz_result_shown`을 가진 회차 행.
     """
     shown_id = session["quiz_shown_id"]
     result_shown = bool(session["quiz_result_shown"])
-    if viewer == "professor":
+    if viewer in ("professor", "assistant"):
         return {
             "quizzes": session_quizzes(db, classroom_id, session_id, open_numbers=True),
             "shown": None if shown_id is None else {"id": shown_id, "result_shown": result_shown},

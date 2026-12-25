@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from app import attendance_state
 from app.authz import Action, Granted
 from app.chat_messages import own_kept_outside_window, recent_messages, session_messages
-from app.class_access import guard_class_until_assistant_screens
+from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot
 from app.deck_store import DeckStore
@@ -31,8 +31,9 @@ NOT_FOUND = "찾을 수 없는 회차입니다."
 NO_STORE = {"Cache-Control": "no-store"}
 
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
-# 수업 상태·회차 목록은 class.live(교수·학생·조교). 조교 응답은 T020이 만든다(그 전에는 조교를 거절한다)
-ViewGuard = Annotated[Granted, Depends(guard_class_until_assistant_screens(Action.CLASS_LIVE, load_classroom))]
+# 수업 상태·회차 목록은 class.live(교수·학생·조교). 조교 응답은 진행 중·종료 회차만이고 슬라이드 묶음·위치·출석코드가 없다(007 AC24)
+ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_LIVE, load_classroom))]
+LIVE_ONLY = "진행 중인 수업만 열 수 있습니다."
 
 _SESSION_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.current_click,
@@ -46,6 +47,10 @@ SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.curr
 
 def _is_student(granted: Granted) -> bool:
     return granted.actor.kind == "student"
+
+
+def _is_assistant(granted: Granted) -> bool:
+    return granted.actor.kind == "assistant"
 
 
 def _deck(row: sqlite3.Row, store: DeckStore, classroom_id: int) -> dict | None:
@@ -76,6 +81,11 @@ def list_class_sessions(granted: ViewGuard, db: Db, request: Request):
             "CASE WHEN s.status = 'scheduled' THEN s.sort_order END, s.ended_at DESC, s.id DESC",
             (classroom_id,),
         ).fetchall()
+    elif _is_assistant(granted):
+        # 조교: 진행 중·종료 회차만(대기 화면에서 지난 회차의 출석 현황으로 가려고, AC24·AC26). 예정 회차는 없다
+        rows = db.execute(
+            _SESSION_SQL + " AND s.status IN ('live', 'ended') ORDER BY s.sort_order, s.id", (classroom_id,)
+        ).fetchall()
     else:
         rows = db.execute(_SESSION_SQL + " ORDER BY s.sort_order, s.id", (classroom_id,)).fetchall()
     items = [
@@ -85,7 +95,8 @@ def list_class_sessions(granted: ViewGuard, db: Db, request: Request):
             "status": r["status"],
             "started_at": r["started_at"],
             "ended_at": r["ended_at"],
-            "deck": _deck(r, store, classroom_id),
+            # 조교에게는 슬라이드 묶음 정보가 없다(조교 화면에 슬라이드가 없다, C16)
+            **({} if _is_assistant(granted) else {"deck": _deck(r, store, classroom_id)}),
         }
         for r in rows
     ]
@@ -120,6 +131,8 @@ def session_live_state(session_id: int, granted: ViewGuard, db: Db, request: Req
     now = request.app.state.clock.now()
     if student:
         chat_viewer = "student"
+    elif _is_assistant(granted):  # 조교는 프로젝터 보기를 고를 수 없다. 교수와 같은 운영 보기다(AC25)
+        chat_viewer = "professor"
     else:  # 프로젝터 화면은 교수 로그인으로 열리므로 WebSocket처럼 `?role=projector`로 공개 보기를 고른다(T007)
         chat_viewer = "projector" if request.query_params.get("role") == "projector" else "professor"
     with read_snapshot(db):  # 회차·출석·채팅을 한 시점에서 읽는다
@@ -129,6 +142,10 @@ def session_live_state(session_id: int, granted: ViewGuard, db: Db, request: Req
 
 def _live_body(db, request, granted, classroom_id, session_id, student, chat_viewer, now) -> dict:
     row = viewable_session(db, classroom_id, session_id, student)
+    if _is_assistant(granted):
+        if row["status"] != "live":  # 예정·종료 회차의 채팅·상태는 조교에게 없다(AC26)
+            raise HTTPException(status_code=409, detail=LIVE_ONLY)
+        return _assistant_live_body(db, request, granted, classroom_id, session_id, row, now)
     return {
         "session": {
             "id": row["id"],
@@ -157,6 +174,32 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
             db, classroom_id, session_id, row, chat_viewer, _connected(request, classroom_id, chat_viewer),
             granted.actor.membership_id if student else None,
         ),
+    }
+
+
+def _assistant_live_body(db, request, granted, classroom_id: int, session_id: int, row, now) -> dict:
+    """조교의 수업 상태(007 AC24, AC25). 교수 화면에서 슬라이드 묶음·현재 위치를 뺀 것이다. 출석코드는 원래 이 응답에 없다.
+
+    채팅은 교수와 같은 운영 보기(대기·숨김 글과 조교 글 포함), 퀴즈는 교수와 같은 목록과 실제 숫자다.
+    닉네임은 채팅 글에만, 학번·이름은 출석 현황(별도 API)에만 있고 두 응답을 잇는 열쇠는 없다(C9).
+    """
+    return {
+        "session": {
+            "id": row["id"],
+            "title": row["title"],
+            "status": row["status"],
+            "version": row["version"],
+            "started_at": row["started_at"],
+        },
+        "items": _items(db, classroom_id, session_id, False),
+        "attendance": attendance_state.live_attendance(db, classroom_id, session_id, now, None),
+        "chat": {
+            "mode": row["chat_mode"],
+            "on_projector": bool(row["chat_on_projector"]),
+            **_chat_messages(db, classroom_id, session_id, "professor", now, None),
+            "server_now": now.isoformat(),
+        },
+        "quiz": quiz_live(db, classroom_id, session_id, row, "assistant", _connected(request, classroom_id, "professor"), None),
     }
 
 

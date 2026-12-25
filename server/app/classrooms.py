@@ -378,6 +378,14 @@ def delete_classroom(body: DeleteClassroom, granted: ManageGuard, db: Db, clock:
         if reason is not None:
             raise HTTPException(status_code=409, detail=reason)
         deck_ids = [r["id"] for r in db.execute("SELECT id FROM decks WHERE classroom_id = ?", (classroom_id,))]
+        # 열려 있는 조교 연결을 닫으려면 로그인을 지우기 전에 누가 로그인 중인지 읽어 둔다(수업을 시작한 적 없는 강좌는 보관 없이 삭제된다)
+        signed_in = [
+            r["assistant_id"]
+            for r in db.execute(
+                "SELECT DISTINCT assistant_id FROM assistant_logins WHERE classroom_id = ? AND revoked_at IS NULL ORDER BY assistant_id",
+                (classroom_id,),
+            )
+        ]
         purge.purge_classroom_unlocked(db, classroom_id, now)  # 정리 코드는 purge.py 하나뿐이다
         db.execute("DELETE FROM decks WHERE classroom_id = ?", (classroom_id,))
         db.execute(
@@ -386,6 +394,8 @@ def delete_classroom(body: DeleteClassroom, granted: ManageGuard, db: Db, clock:
             (now.isoformat(), now.isoformat(), classroom_id),
         )
         events.record_event(db, classroom_id, "classroom_deleted", "professor", granted.actor.github_id, None, {}, now)
+    for assistant_id in signed_in:  # 저장이 끝난 뒤에 알린다
+        publish_class(request, classroom_id, "assistant_revoked", assistant_id=assistant_id, reason="assistant_signed_out")
     purge.remove_pdf_files(request.app.state.settings.pdf_root, classroom_id)
     for deck_id in deck_ids:
         request.app.state.deck_store.remove(classroom_id, deck_id)

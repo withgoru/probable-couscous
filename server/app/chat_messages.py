@@ -4,7 +4,7 @@
 - 교수(`professor`): 학생 글에 공개 시각(`pending_until`)까지. 교수 화면은 대기 중인 글도 본다(AC13).
 - 쓴 학생 본인(`author`): 자기 글에 `mine`과 공개 시각("곧 모두에게 보입니다", AC2).
 - 모두(`public`): 다른 학생·프로젝터. 닉네임·내용·시각만. 멤버십 번호는 싣지 않는다(C7).
-교수 글은 누구에게나 `{id, author: "professor", body, at}`이다.
+교수 글은 누구에게나 `{id, author: "professor", body, at}`, 조교 글은 `author: "assistant"`이다(조교 번호 없음).
 """
 
 import sqlite3
@@ -70,24 +70,29 @@ def insert_message(
     now: datetime,
     visible_at: datetime,
     kind: ListingKind = "post",
+    assistant_id: int | None = None,
 ) -> int:
-    """글 한 개와 공개 순서 기록(`post`, 승인제 학생 글은 `hold`)을 함께 쓴다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다."""
+    """글 한 개와 공개 순서 기록(`post`, 승인제 학생 글은 `hold`)을 함께 쓴다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다.
+
+    작성자 종류마다 정확히 한 열만 채운다: 학생 `membership_id`, 교수 `github_id`, 조교 `assistant_id`(DB가 한 번 더 막는다).
+    """
     message_id = db.execute(
-        "INSERT INTO chat_messages(classroom_id, session_id, author_kind, membership_id, github_id, body, client_key, "
-        "created_at, visible_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO chat_messages(classroom_id, session_id, author_kind, membership_id, github_id, assistant_id, body, "
+        "client_key, created_at, visible_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             classroom_id,
             session_id,
             author_kind,
             membership_id,
             github_id,
+            assistant_id,
             body,
             client_key,
             now.isoformat(),
             visible_at.isoformat(),
         ),
     ).lastrowid
-    actor_ref = membership_id if author_kind == "student" else github_id
+    actor_ref = {"student": membership_id, "assistant": assistant_id}.get(author_kind, github_id)
     insert_listing(db, classroom_id, session_id, message_id, kind, author_kind, actor_ref, now)
     return message_id
 
@@ -100,7 +105,7 @@ def find_press(
     db: sqlite3.Connection, session_id: int, author_kind: str, author_ref: int, client_key: str
 ) -> sqlite3.Row | None:
     """같은 작성자의 같은 누름(`client_key`)으로 이미 쓴 글. 다시 누르면 이 글을 돌려준다."""
-    column = "membership_id" if author_kind == "student" else "github_id"
+    column = {"student": "membership_id", "assistant": "assistant_id"}.get(author_kind, "github_id")
     return db.execute(
         _SELECT + f" WHERE m.session_id = ? AND m.author_kind = ? AND m.{column} = ? AND m.client_key = ?",
         (session_id, author_kind, author_ref, client_key),
@@ -116,8 +121,9 @@ def hidden(db: sqlite3.Connection, message_id: int) -> bool:
 def view(row: sqlite3.Row | dict, viewer: Viewer) -> dict:
     """보는 사람에게 보낼 글 한 개. 모든 응답에 공개 순서(`seq`)를 싣는다."""
     seq = _seq_of(row)
-    if row["author_kind"] == "professor":
-        return {"id": row["id"], "seq": seq, "author": "professor", "body": row["body"], "at": row["created_at"]}
+    if row["author_kind"] in ("professor", "assistant"):
+        # 교수 글과 조교 글은 누구에게나 같은 모양이다. 조교는 몇 명이든 "assistant"이고 조교 번호·이름이 없다(AC27, C7)
+        return {"id": row["id"], "seq": seq, "author": row["author_kind"], "body": row["body"], "at": row["created_at"]}
     shaped: dict = {
         "id": row["id"],
         "seq": seq,
