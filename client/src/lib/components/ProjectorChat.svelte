@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { LiveChat } from '#lib/chat.js';
+	import AssistantBadge from './AssistantBadge.svelte';
 
 	// 하단 문구는 중립이다(사용자 결정 2026-12-21, 007 T011): 교수·조교가 숨겼거나 아직 승인하지 않은 글이 있다는 구조를 알리되 어느 쪽인지는 말하지 않는다.
 	// 프로젝터 오른쪽 사이드바의 채팅(004 AC20, AC21). 퀴즈 카드 아래(없으면 사이드바 전체)를 채운다(출석코드는 배너, 010).
@@ -25,12 +26,20 @@
 	<div class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-5 pb-3">
 		<ol class="flex flex-col gap-3">
 			{#each shown as m (m.id)}
-				{@const professor = m.author === 'professor'}
+				{@const kind = m.author === 'professor' ? 'professor' : m.author === 'assistant' ? 'assistant' : 'student'}
 				<li
-					data-kind={professor ? 'professor' : 'student'}
-					class="flex flex-col gap-0.5 rounded-xl border px-3.5 py-2.5 {professor ? 'border-info/50 bg-info-tint' : 'border-border bg-background'}"
+					data-kind={kind}
+					class="flex flex-col gap-0.5 rounded-xl border px-3.5 py-2.5 {kind === 'professor'
+						? 'border-info/50 bg-info-tint'
+						: kind === 'assistant'
+							? 'border-success/40 bg-success-tint'
+							: 'border-border bg-background'}"
 				>
-					<span class="text-[15px] font-semibold {professor ? 'text-info-text' : 'text-muted-foreground'}">{professor ? '교수' : m.nickname}</span>
+					{#if kind === 'assistant'}
+						<AssistantBadge class="text-[15px]" />
+					{:else}
+						<span class="text-[15px] font-semibold {kind === 'professor' ? 'text-info-text' : 'text-muted-foreground'}">{kind === 'professor' ? '교수' : m.nickname}</span>
+					{/if}
 					<span data-body class="text-xl leading-snug break-words break-keep whitespace-pre-wrap">{m.body}</span>
 				</li>
 			{/each}

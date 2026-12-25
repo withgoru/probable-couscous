@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AdminEvent, AdminHandlers } from './adminLive.js';
-import { fetchWaiting } from './api.js';
-import { startCourseWaiting, waitingTotal } from './courseWaiting.js';
+import { fetchWaiting, type Waiting } from './api.js';
+import { assistantCodeTotal, startCourseWaiting, waitingTotal } from './courseWaiting.js';
 
 // 009 T009(AC12): 수강생 탭 이름 옆 대기 건수. 개수만 받고(코드 열람 기록 없음) 실시간 이벤트와 재연결 때 다시 받는다.
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -12,6 +12,15 @@ describe('fetchWaiting', () => {
 		expect(await fetchWaiting(7, fetch as never)).toEqual({ join_requests: 2, pending_auth: 1 });
 		expect(fetch).toHaveBeenCalledTimes(1);
 		expect(String((fetch.mock.calls[0] as unknown[])[0])).toBe('/api/classrooms/7/waiting');
+	});
+});
+
+describe('assistantCodeTotal (007 T024, AC21)', () => {
+	it('조교 코드 수만 센다. 수강생 건수와 섞이지 않고, 없거나 낡은 서버면 0', () => {
+		expect(assistantCodeTotal({ join_requests: 2, pending_auth: 1, assistant_codes: 4 })).toBe(4);
+		expect(waitingTotal({ join_requests: 2, pending_auth: 1, assistant_codes: 4 })).toBe(3);
+		expect(assistantCodeTotal({ join_requests: 2, pending_auth: 1 })).toBe(0);
+		expect(assistantCodeTotal(null)).toBe(0);
 	});
 });
 
@@ -29,12 +38,13 @@ function setup() {
 		handlers = h;
 		return stop;
 	});
-	const counts = { join_requests: 0, pending_auth: 0 };
+	const counts: Waiting = { join_requests: 0, pending_auth: 0, assistant_codes: 0 };
 	const get = vi.fn(async () => ({ ...counts }));
 	const seen: number[] = [];
-	const end = startCourseWaiting(7, (n) => seen.push(n), { connect: connect as never, fetchWaiting: get });
+	const codes: number[] = [];
+	const end = startCourseWaiting(7, (n, c) => (seen.push(n), codes.push(c)), { connect: connect as never, fetchWaiting: get });
 	const flush = () => new Promise((r) => setTimeout(r, 0));
-	return { handlers: () => handlers, stop, connect, counts, get, seen, end, flush };
+	return { handlers: () => handlers, stop, connect, counts, get, seen, codes, end, flush };
 }
 
 describe('startCourseWaiting', () => {
@@ -47,6 +57,15 @@ describe('startCourseWaiting', () => {
 		t.handlers().onReady();
 		await t.flush();
 		expect(t.seen).toEqual([3]);
+		expect(t.codes).toEqual([0]);
+	});
+
+	it('조교 코드 수를 수강생 건수와 따로 알린다', async () => {
+		const t = setup();
+		t.counts.assistant_codes = 2;
+		t.handlers().onEvent({ type: 'assistant_pending.created', id: 1 });
+		await t.flush();
+		expect([t.seen, t.codes]).toEqual([[0], [2]]);
 	});
 
 	it('입장 요청·대기 인증 이벤트와 resync가 오면 다시 받는다. 관계없는 이벤트는 무시한다', async () => {
@@ -61,6 +80,8 @@ describe('startCourseWaiting', () => {
 		expect(await send('join_request.updated')).toBe(1);
 		expect(await send('pending_auth.created')).toBe(1);
 		expect(await send('pending_auth.updated')).toBe(1);
+		expect(await send('assistant_pending.created')).toBe(1); // 조교의 '교수님께 알리기'(007)
+		expect(await send('assistant_pending.updated')).toBe(1);
 		expect(await send('resync')).toBe(1);
 		expect(await send('chat.message')).toBe(0);
 	});

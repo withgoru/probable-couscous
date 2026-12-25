@@ -5,6 +5,7 @@
 	import type { OlderResult } from '#lib/classLive.js';
 	import { clockTime } from '#lib/time.js';
 	import ChatInput from './ChatInput.svelte';
+	import AssistantBadge from './AssistantBadge.svelte';
 	import Icon from './Icon.svelte';
 
 	// 학생 수업 화면의 '채팅' 탭(004 AC1, AC7). 글은 오래된 것부터 쌓이고 새 글은 아래에 붙는다.
@@ -66,6 +67,7 @@
 	const BUBBLE = {
 		mine: 'bg-primary text-primary-foreground',
 		professor: 'border border-info/50 bg-info-tint text-foreground',
+		assistant: 'border border-success/40 bg-success-tint text-foreground',
 		other: 'bg-muted text-foreground'
 	} as const;
 
@@ -239,10 +241,10 @@
 		{:else}
 			<ol class="flex flex-col gap-3.5">
 				{#each shown as m (m.id)}
-					{@const kind = m.author === 'professor' ? 'professor' : m.mine ? 'mine' : 'other'}
+					{@const kind = m.author === 'professor' ? 'professor' : m.author === 'assistant' ? 'assistant' : m.mine ? 'mine' : 'other'}
 					<li data-kind={kind} class="flex flex-col gap-0.5 {kind === 'mine' ? 'items-end' : 'items-start'}">
 						<span class="flex gap-1 text-xs font-medium {kind === 'professor' ? 'text-info-text' : 'text-muted-foreground'}">
-							{#if kind === 'professor'}<span>교수</span>{:else if m.nickname}<span>{m.nickname}</span>{/if}
+							{#if kind === 'professor'}<span>교수</span>{:else if kind === 'assistant'}<AssistantBadge />{:else if m.nickname}<span>{m.nickname}</span>{/if}
 							{#if kind === 'mine'}<span>(나)</span>{/if}
 							{#if m.at}<span aria-hidden="true">·</span><time datetime={m.at}>{clockTime(m.at)}</time>{/if}
 						</span>

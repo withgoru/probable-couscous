@@ -75,7 +75,7 @@ class FakeDocument extends EventTarget {
 	}
 }
 
-function setup(options: { role?: 'professor' | 'projector' | 'student'; sessionId?: number | null; server?: Partial<Server>; onEvent?: (e: Record<string, unknown>) => void; gotoTimeoutMs?: number; heartbeatTimeoutMs?: number } = {}) {
+function setup(options: { role?: 'professor' | 'projector' | 'student' | 'assistant'; sessionId?: number | null; server?: Partial<Server>; onEvent?: (e: Record<string, unknown>) => void; gotoTimeoutMs?: number; heartbeatTimeoutMs?: number } = {}) {
 	const server: Server = { sessions: { live_session_id: 5 }, live: structuredClone(LIVE), ...options.server };
 	const fetchFn = fakeFetch(server);
 	const doc = new FakeDocument();
@@ -2009,5 +2009,136 @@ describe('승인제 채팅 (007 T010)', () => {
 		expect(now().state?.chat).not.toHaveProperty('window_seq');
 		await live.loadOlder();
 		expect(asked).toContain('before=410');
+	});
+});
+
+// --- 007 T023: 조교 연결 ----------------------------------------------------------------------------------------------
+
+/** fetch 호출마다 보낸 X-Actor 머리말(없으면 null). */
+const actors = (fetchFn: { mock: { calls: unknown[][] } }) =>
+	fetchFn.mock.calls.map((call) => new Headers((call[1] as RequestInit | undefined)?.headers).get('X-Actor'));
+
+describe('조교 연결 (007 T023, AC22, AC23)', () => {
+	const where = { protocol: 'http:', host: 'localhost:8000' };
+
+	it('?as=assistant로 연결한다(교수·학생·프로젝터는 그대로)', () => {
+		expect(classSocketUrl(7, 'assistant', where)).toBe('ws://localhost:8000/ws/class/7?as=assistant');
+		expect(classSocketUrl(7, 'assistant', { protocol: 'https:', host: 'class.example.kr' })).toBe('wss://class.example.kr/ws/class/7?as=assistant');
+		expect(classSocketUrl(7, 'professor', where)).toBe('ws://localhost:8000/ws/class/7');
+		expect(classSocketUrl(7, 'projector', where)).toBe('ws://localhost:8000/ws/class/7?role=projector');
+		setup({ role: 'assistant' });
+		expect(last().url).toBe('ws://localhost:8000/ws/class/7?as=assistant');
+	});
+
+	it('회차 목록과 상태를 받는 요청에 X-Actor: assistant를 단다(교수·학생에는 달지 않는다)', async () => {
+		const mine = setup({ role: 'assistant' });
+		await ready();
+		expect(mine.fetchFn.mock.calls.map((c) => c[0])).toEqual(['/api/class/7/sessions', '/api/class/7/sessions/5/live']);
+		expect(actors(mine.fetchFn)).toEqual(['assistant', 'assistant']);
+		const prof = setup({ role: 'professor' });
+		await ready();
+		expect(actors(prof.fetchFn)).toEqual([null, null]);
+		const student = setup({ role: 'student' });
+		await ready();
+		expect(actors(student.fetchFn)).toEqual([null, null]);
+	});
+
+	it('조교 상태에는 슬라이드 묶음이 없어도 채팅을 교수처럼 받는다(승인 대기 알림, 조교 글)', async () => {
+		const live = {
+			session: { id: 5, title: '1회차', status: 'live', version: 3 },
+			items: [],
+			chat: { mode: 'approval', on_projector: true, messages: [{ id: 1, seq: 1, author: 'student', nickname: '푸른 고래', body: '질문', review: 'pending' }] }
+		} as unknown as LiveState;
+		const { now } = setup({ role: 'assistant', server: { live } });
+		await ready();
+		expect(now().state?.chat?.messages.map((m) => m.id)).toEqual([1]);
+		last().push({ type: 'chat.created', session_id: 5, message: { id: 2, seq: 2, author: 'student', nickname: '붉은 여우', body: '또 질문', review: 'pending', hidden: false } });
+		await flush();
+		expect(now().state?.chat?.messages.map((m) => m.id)).toEqual([1, 2]); // 학생 화면과 달리 운영 알림을 받는다
+		last().push({ type: 'chat.message', session_id: 5, message: { id: 3, seq: 3, author: 'assistant', body: '조교 안내', at: '2026-03-01T09:00:00+00:00' } });
+		await flush();
+		expect(now().state?.chat?.messages.find((m) => m.id === 3)).toMatchObject({ author: 'assistant', body: '조교 안내' });
+	});
+
+	it.each([
+		['assistant_signed_out', '로그인이 끊겼습니다. 다시 입장해 주세요.'],
+		['assistant_removed', '이 강좌의 조교 권한이 해제되었습니다.']
+	])('%s: 서버가 준 안내를 두고 닫힘(4403) 뒤에도 다시 붙지 않는다', async (reason, message) => {
+		const { now, fetchFn } = setup({ role: 'assistant' });
+		await ready();
+		const connections = FakeSocket.all.length;
+		const calls = fetchFn.mock.calls.length;
+		last().push({ type: 'goodbye', reason, message });
+		last().drop(4403);
+		await vi.advanceTimersByTimeAsync(RETRY_DELAYS[RETRY_DELAYS.length - 1] * 3);
+		expect(now()).toMatchObject({ status: 'gone', goodbye: { reason, message } });
+		expect(FakeSocket.all.length).toBe(connections); // 다시 연결하지 않는다
+		expect(fetchFn.mock.calls.length).toBe(calls); // 다시 받지도 않는다
+	});
+
+	it('붙기 전에 거절되면(해제·보관 뒤 다시 연결, 401) 연결 문제가 아니라 끝난 것으로 보고 다시 붙지 않는다', async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ detail: '로그인이 필요합니다.' }), { status: 401 }));
+		const live = connectClass(7, {
+			role: 'assistant',
+			fetchFn: fetchFn as unknown as typeof fetch,
+			location: where,
+			Socket: FakeSocket as unknown as typeof WebSocket,
+			document: new FakeDocument()
+		});
+		const seen: ClassSnapshot[] = [];
+		live.subscribe((s) => seen.push(s));
+		last().drop(1006); // 연결이 받아지지 않고 닫혔다
+		await flush();
+		expect(seen[seen.length - 1].status).toBe('gone');
+		expect(actors(fetchFn)[0]).toBe('assistant');
+		const connections = FakeSocket.all.length;
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(FakeSocket.all.length).toBe(connections);
+	});
+
+	it('수업이 없는 대기 화면도 연결된다(live_session_id 없음)', async () => {
+		const { now } = setup({ role: 'assistant', server: { sessions: { live_session_id: null } } });
+		await ready();
+		expect(now()).toMatchObject({ status: 'live', liveSessionId: null, state: null, loaded: true });
+	});
+
+	it('조교 상태(deck·current 없음)에서 서버가 조교에게 보내는 모든 알림을 받아도 멈추지 않는다. 슬라이드 알림이 빠져 생기는 버전 건너뜀은 다시 받는다', async () => {
+		const live = {
+			session: { id: 5, title: '1회차', status: 'live', version: 3 },
+			items: [],
+			attendance: { window: null, present: 0, roster: 2, pending: 0 },
+			chat: { mode: 'free', on_projector: false, messages: [] },
+			quiz: { quizzes: [], shown: null, connected: 0 }
+		} as unknown as LiveState; // 서버의 조교 `live`: deck·current가 없다
+		const { now, fetchFn } = setup({ role: 'assistant', server: { live } });
+		await ready();
+		const reloads = () => fetchFn.mock.calls.filter((c) => String(c[0]).endsWith('/live')).length;
+		expect(reloads()).toBe(1);
+		const sent: Record<string, unknown>[] = [
+			{ type: 'session.updated', session_id: 5, status: 'live', version: 4 },
+			{ type: 'item.created', session_id: 5, item: { id: 1, body: '자료', url: null, created_at: 'x' }, version: 5 },
+			{ type: 'item.retracted', session_id: 5, item_id: 1, version: 6 },
+			{ type: 'attendance.updated', session_id: 5, window: null, version: 7 },
+			{ type: 'attendance.tally', session_id: 5, present: 1, roster: 2, pending: 1 },
+			{ type: 'chat.settings', session_id: 5, mode: 'approval', on_projector: true, version: 8 },
+			{ type: 'quiz.shown', session_id: 5, seq: 1, shown: null, version: 9 },
+			{ type: 'quiz.list', session_id: 5, seq: 1, quizzes: [] },
+			{ type: 'quiz.count', session_id: 5, quiz_id: 1, n: 3 },
+			{ type: 'chat.hidden', session_id: 5, message_id: 99 },
+			{ type: 'presence', follow: 1, browse: 0 }
+		];
+		for (const event of sent) {
+			last().push(event);
+			await flush();
+			expect(now().status).toBe('live');
+		}
+		expect(now().state?.deck).toBeUndefined(); // 조교 상태에는 처음부터 없고, 알림이 만들어 넣지도 않는다
+		expect(now().state?.current).toBeUndefined();
+		// 슬라이드 알림(position·deck.updated)은 조교에게 오지 않아 버전이 건너뛴다: 멈추지 않고 통째로 다시 받는다
+		const before = reloads();
+		last().push({ type: 'chat.settings', session_id: 5, mode: 'read_only', on_projector: true, version: 20 });
+		await flush();
+		expect(reloads()).toBe(before + 1);
+		expect(now().status).toBe('live');
 	});
 });

@@ -8,7 +8,8 @@
 
 /**
  * 보는 사람마다 모양이 다르다(서버 `chat_messages.view`).
- * - 학생 글 `{id, author: 'student', nickname, body, at}`, 교수 글 `{id, author: 'professor', body, at}`.
+ * - 학생 글 `{id, author: 'student', nickname, body, at}`, 교수 글 `{id, author: 'professor', body, at}`,
+ *   조교 글 `{id, author: 'assistant', body, at}`(화면에는 '조교' 배지로 보인다, 007 AC27).
  * - 쓴 학생 본인: `mine`, 공개 전이면 `pending_until`, 승인 대기면 `review: 'pending'`(`pending_until` 없음).
  *   숨겨진 내 글은 `{id, seq, hidden: true, mine: true}`(내용 없음, AC17).
  * - 교수 화면: 학생 글에 `pending_until`(자유 모드 공개 대기)·`hidden`·`review`(`pending` 승인 대기, `approved` 승인됨).
@@ -17,7 +18,8 @@ export type ChatMessage = {
 	id: number;
 	/** 공개 순서 번호(`chat_listing.id`, 007 T005). 없으면(옛 테스트) `id`로 대신한다. */
 	seq?: number;
-	author?: 'student' | 'professor';
+	/** 조교 글은 몇 명이 써도 모두 'assistant'이고 조교 번호·이름이 없다(007 AC27). */
+	author?: 'student' | 'professor' | 'assistant';
 	nickname?: string;
 	body?: string;
 	at?: string;

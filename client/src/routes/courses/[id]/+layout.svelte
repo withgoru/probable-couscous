@@ -38,11 +38,16 @@
 	// 009 T009. 수강생 탭의 대기 건수: 탭 줄이 보이는 동안 이 강좌의 실시간 연결을 레이아웃이 맡는다(탭을 옮겨도 이어진다)
 	const tabCourseId = $derived(tab && data.classroom ? data.classroom.id : null);
 	let waiting = $state(0);
+	let assistantCodes = $state(0); // 설정 탭 옆: 조교가 '교수님께 알리기'를 누른 코드(007 AC21)
 	$effect(() => {
 		const id = tabCourseId;
 		if (id === null) return;
 		waiting = 0;
-		return startCourseWaiting(id, (n) => (waiting = n));
+		assistantCodes = 0;
+		return startCourseWaiting(id, (n, codes) => {
+			waiting = n;
+			assistantCodes = codes;
+		});
 	});
 	let retrying = $state(false);
 	async function retry() {
@@ -89,7 +94,7 @@
 		{/if}
 		{#if tab && data.classroom}
 			<div class="mx-auto max-w-5xl px-6 pb-8 sm:px-8">
-				<CourseTabs courseId={data.classroom.id} current={tab} {waiting}>
+				<CourseTabs courseId={data.classroom.id} current={tab} {waiting} {assistantCodes}>
 					{@render children()}
 				</CourseTabs>
 			</div>

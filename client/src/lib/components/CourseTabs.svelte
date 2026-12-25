@@ -12,7 +12,16 @@
 	// 009 T008. 현재 주소가 탭을 정한다(탭 누름은 goto, 본문은 라우트가 그린다). 방향키는 기존 ui/tabs가 처리한다.
 	// 탭을 바꾸면 기록에 남아서 뒤로 가기·새로고침에 같은 탭이 열린다(AC5).
 	// waiting: 수강생 탭에서 처리할 요청(입장 요청 + 대기 중인 인증) 건수. 0이면 숫자를 보이지 않는다(T009, AC12)
-	let { courseId, current, waiting = 0, children }: { courseId: number; current: CourseTab; waiting?: number; children: import('svelte').Snippet } = $props();
+	// assistantCodes: 설정 탭에서 확인할 조교 인증 코드 건수(조교가 '교수님께 알리기'를 누른 것, 007 AC21). 같은 방식이다
+	let {
+		courseId,
+		current,
+		waiting = 0,
+		assistantCodes = 0,
+		children
+	}: { courseId: number; current: CourseTab; waiting?: number; assistantCodes?: number; children: import('svelte').Snippet } = $props();
+	const countOf = (slug: string) => (slug === 'roster' ? waiting : slug === 'settings' ? assistantCodes : 0);
+	const hintOf = (slug: string, count: number) => (slug === 'settings' ? `확인할 조교 인증 코드 ${count}건` : `처리할 요청 ${count}건`);
 
 	let root = $state<HTMLElement | null>(null);
 	async function restoreFocus() {
@@ -40,10 +49,10 @@
 	<div class="sticky top-15 z-20 overflow-x-auto bg-background">
 		<Tabs.List class="min-w-max">
 			{#each COURSE_TABS as tab (tab.slug)}
-				{@const count = tab.slug === 'roster' ? waiting : 0}
+				{@const count = countOf(tab.slug)}
 				<Tabs.Trigger
 					value={tab.slug}
-					aria-label={count > 0 ? `${tab.label} ${count}, 처리할 요청 ${count}건` : undefined}
+					aria-label={count > 0 ? `${tab.label} ${count}, ${hintOf(tab.slug, count)}` : undefined}
 					class="min-h-11 data-[state=active]:font-semibold"
 				>
 					{tab.label}

@@ -3,6 +3,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { cloneClassroom, type Classroom } from '#lib/api.js';
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
+	import AssistantSettings from '#lib/components/AssistantSettings.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
 	import ChatStartModeSettings from '#lib/components/ChatStartModeSettings.svelte';
 	import ChatWordsSettings from '#lib/components/ChatWordsSettings.svelte';
@@ -79,6 +80,7 @@
 				<AttendanceSettings classroomId={classroom.id} minutes={classroom.attendance_minutes} {archived} />
 				<ChatStartModeSettings classroomId={classroom.id} mode={classroom.chat_start_mode} {archived} />
 				<ChatWordsSettings classroomId={classroom.id} {archived} />
+				<AssistantSettings classroomId={classroom.id} {archived} />
 			</div>
 		{/key}
 

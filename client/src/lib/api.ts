@@ -16,6 +16,33 @@ export const REQUEST_TIMEOUT_MS = 15_000;
  */
 const NO_LIMIT = null;
 
+/**
+ * 조교 모드(007 T023, plan "조교 화면"). 조교는 교수·학생과 같은 브라우저에 쿠키를 함께 가질 수 있어서, 서버는 요청이 스스로 밝힌
+ * 역할(`X-Actor: assistant`)로 행위자를 정한다. `/assistant/…` 화면에서 나가는 모든 요청에 이 헤더를 붙이고, 교수·학생 화면의
+ * 요청에는 붙이지 않는다(붙이면 교수 요청이 조교로 판정된다). 화면 주소로 정하므로 패널 컴포넌트가 따로 신경 쓰지 않아도 된다.
+ */
+export const ACTOR_HEADER = 'X-Actor';
+export const ASSISTANT_ROLE = 'assistant';
+export const isAssistantScreen = (pathname: string): boolean => /^\/assistant(\/|$)/.test(pathname);
+let assistantOverride: boolean | null = null;
+/** 시험용: 주소와 상관없이 조교 모드를 켜거나 끈다. null이면 주소로 정한다. */
+export function setAssistantMode(value: boolean | null): void {
+	assistantOverride = value;
+}
+export function assistantMode(): boolean {
+	if (assistantOverride !== null) return assistantOverride;
+	return typeof location !== 'undefined' && isAssistantScreen(location.pathname);
+}
+function withActor(init: RequestInit): RequestInit {
+	const headers = new Headers(init.headers);
+	headers.set(ACTOR_HEADER, ASSISTANT_ROLE);
+	return { ...init, headers };
+}
+/** `fetch`를 감싸 모든 요청에 조교 헤더를 붙인다. 수업 연결(`classLive`)처럼 `request()`를 거치지 않는 호출이 쓴다. */
+export function asAssistant(fetchFn: FetchFn): FetchFn {
+	return (input, init) => fetchFn(input, withActor(init ?? {}));
+}
+
 /** 서버가 제한 시간 안에 답하지 않았다. 처리됐는지는 알 수 없으므로 `ApiError`(서버의 거절)가 아니다. */
 export class RequestTimeoutError extends Error {
 	constructor() {
@@ -35,6 +62,7 @@ async function request(
 	timeoutMs: number | null = REQUEST_TIMEOUT_MS,
 	headersOnly = false
 ): Promise<Response> {
+	if (assistantMode()) init = withActor(init);
 	if (timeoutMs === null) return fetchFn(url, init);
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -391,7 +419,12 @@ export async function fetchPendingAuth(classroomId: number, fetchFn: FetchFn = f
 }
 
 /** 수강생 탭 이름 옆에 보일 대기 건수(009 AC12). 개수만 오고 코드 열람 기록은 남지 않는다. */
-export type Waiting = { join_requests: number; pending_auth: number };
+export type Waiting = {
+	join_requests: number;
+	pending_auth: number;
+	/** 조교가 '교수님께 알리기'를 눌러 쓸 수 있는 코드 수(007 AC21). 설정 탭 옆에 보인다. 낡은 서버는 주지 않는다. */
+	assistant_codes?: number;
+};
 export async function fetchWaiting(classroomId: number, fetchFn: FetchFn = fetch): Promise<Waiting> {
 	return getJson<Waiting>(fetchFn, `/api/classrooms/${classroomId}/waiting`);
 }
@@ -1375,4 +1408,120 @@ export type PublishRecord = {
 
 export async function fetchPublishRecords(classroomId: number, fetchFn: FetchFn = fetch): Promise<PublishRecord[]> {
 	return (await getJson<{ records: PublishRecord[] }>(fetchFn, `/api/classrooms/${classroomId}/publish/records`, NO_LIMIT)).records;
+}
+
+
+// --- 조교 관리(교수, 007 T017·T024) -----------------------------------------------------------------------------------
+
+export type Assistant = { id: number; name: string; email: string; signed_in: boolean; created_at: string };
+export type NewAssistant = { name: string; email: string };
+
+const assistantsUrl = (classroomId: number, rest = '') => `/api/classrooms/${classroomId}/assistants${rest}`;
+
+/** 활성 조교 목록(등록 순서). 보관된 강좌도 읽을 수 있다. */
+export async function fetchAssistants(classroomId: number, fetchFn: FetchFn = fetch): Promise<Assistant[]> {
+	return (await getJson<{ items: Assistant[] }>(fetchFn, assistantsUrl(classroomId))).items;
+}
+
+/** 조교 등록(AC18). 이름 1~50자·이메일 형식은 422(field), 이미 등록된 이메일·5명 초과·보관된 강좌는 409다. 서버 안내를 ApiError로 올린다. */
+export function addAssistant(classroomId: number, input: NewAssistant, fetchFn: FetchFn = fetch): Promise<Assistant> {
+	return sendJson<Assistant>(fetchFn, assistantsUrl(classroomId), 'POST', input);
+}
+
+/** 조교 해제(AC22). 권한과 모든 기기 세션이 바로 끝난다. 이미 해제했거나 없으면 404. */
+export async function removeAssistant(classroomId: number, assistantId: number, fetchFn: FetchFn = fetch) {
+	const res = await request(fetchFn, assistantsUrl(classroomId, `/${assistantId}`), {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { id: number; removed: true };
+}
+
+/** 로그인 끊기(AC22). 그 조교의 모든 기기 세션이 끝난다. 로그인 중이 아니면 409. */
+export async function signOutAssistant(classroomId: number, assistantId: number, fetchFn: FetchFn = fetch) {
+	const res = await request(fetchFn, assistantsUrl(classroomId, `/${assistantId}/logout`), {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { id: number; revoked: true };
+}
+
+/** 조교 입장 링크(학생 초대 링크와 별개). 아직 만들지 않았으면 둘 다 null. */
+export type AssistantInvite = { token: string | null; url: string | null };
+
+export function fetchAssistantInvite(classroomId: number, fetchFn: FetchFn = fetch): Promise<AssistantInvite> {
+	return getJson<AssistantInvite>(fetchFn, assistantsUrl(classroomId, '/invite'));
+}
+
+/** 링크를 새로 만든다. 이전 조교 링크는 바로 쓸 수 없게 된다. 학생 초대 링크는 그대로다. */
+export async function regenerateAssistantInvite(classroomId: number, fetchFn: FetchFn = fetch): Promise<AssistantInvite> {
+	const res = await request(fetchFn, assistantsUrl(classroomId, '/invite/regenerate'), {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as AssistantInvite;
+}
+
+/** '교수님께 알리기'를 누른 조교의 코드(AC21). 이메일은 없다. */
+export type PendingAssistantCode = {
+	id: number;
+	assistant_id: number;
+	name: string;
+	notified_at: string;
+} & (
+	| { status: 'waiting'; code: string; expires_at: string }
+	| { status: 'used'; used_at: string }
+	| { status: 'expired' }
+);
+
+/** **부를 때마다 서버가 코드 열람을 기록한다**(C12, AC29). 꼭 필요할 때만 부른다. 개수만 필요하면 `fetchWaiting`. */
+export async function fetchAssistantPendingCodes(classroomId: number, fetchFn: FetchFn = fetch): Promise<PendingAssistantCode[]> {
+	return (await getJson<{ items: PendingAssistantCode[] }>(fetchFn, assistantsUrl(classroomId, '/pending-codes'))).items;
+}
+
+// --- 조교 입장(조교 입장 링크, 007 T018·T025) ---------------------------------------------------------------------------
+
+const assistantEntryUrl = (token: string, rest = '') => `/api/assistant/${encodeURIComponent(token)}${rest}`;
+
+/** 조교 입장 링크를 연다. 강좌 이름만 받고 이 기기의 기기 쿠키를 받는다. 폐기·삭제(404)·보관(403)은 서버 안내를 담은 ApiError. */
+export function openAssistantLink(token: string, fetchFn: FetchFn = fetch): Promise<{ name: string }> {
+	return getJson<{ name: string }>(fetchFn, assistantEntryUrl(token));
+}
+
+export type AssistantCodeAsked = { next: 'code'; wait_seconds: number; maskedEmail?: string };
+
+/** 이메일을 확인한다. 등록된 조교면 코드 메일을 보낸다. 등록되지 않았거나 해제된 이메일은 ApiError(422, field 'email'). */
+export function submitAssistantEmail(token: string, email: string, fetchFn: FetchFn = fetch): Promise<AssistantCodeAsked> {
+	return postJoin<AssistantCodeAsked>(fetchFn, assistantEntryUrl(token, '/email'), { email });
+}
+
+export function resendAssistantCode(token: string, email: string, fetchFn: FetchFn = fetch): Promise<AssistantCodeAsked> {
+	return postJoin<AssistantCodeAsked>(fetchFn, assistantEntryUrl(token, '/resend'), { email });
+}
+
+/** '교수님께 알리기'. 교수의 설정 탭 조교 구역에 코드가 보인다. */
+export function notifyProfessorOfAssistant(
+	token: string,
+	email: string,
+	fetchFn: FetchFn = fetch
+): Promise<{ next: 'notified'; message: string }> {
+	return postJoin(fetchFn, assistantEntryUrl(token, '/notify-professor'), { email });
+}
+
+/** 코드가 맞으면 이 기기에 이 강좌의 조교 쿠키가 심기고 강좌 번호가 온다. 틀리면 ApiError(422, data: outcome·remaining). */
+export function verifyAssistantCode(token: string, input: CodeInput, fetchFn: FetchFn = fetch): Promise<{ classroom_id: number }> {
+	return postJoin<{ classroom_id: number }>(fetchFn, assistantEntryUrl(token, '/code'), input);
+}
+
+export type AssistantState = { state: 'login' } | { state: 'entered'; classroom_id: number };
+
+/** 이 기기가 이미 조교로 들어와 있는지. 로그인 유지 중이면 이메일 없이 바로 간다. 링크를 연 뒤에 부른다. */
+export function fetchAssistantState(token: string, fetchFn: FetchFn = fetch): Promise<AssistantState> {
+	return getJson<AssistantState>(fetchFn, assistantEntryUrl(token, '/me'));
 }
