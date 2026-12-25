@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit';
+import { rememberAssistantLink } from '#lib/assistantReentry.js';
 import { ApiError, fetchAssistantState, openAssistantLink, type AssistantState } from '#lib/api.js';
 import type { PageLoad } from './$types';
 
@@ -19,7 +20,10 @@ export const load: PageLoad = async ({ fetch, params }) => {
 			if (closed(e)) throw e;
 			me = { state: 'login' }; // 상태를 모르면 막지 않고 이메일 단계부터 시작한다
 		}
-		if (me.state === 'entered') redirect(307, `/assistant/${me.classroom_id}`);
+		if (me.state === 'entered') {
+			rememberAssistantLink(me.classroom_id, token); // 로그인 유지 기기가 링크로 들어왔다. 다음에 끊겨도 다시 입장할 수 있게 기억한다
+			redirect(307, `/assistant/${me.classroom_id}`);
+		}
 		return { token, invite: { open: true, name, me } as AssistantInviteView };
 	} catch (e) {
 		if (closed(e)) return { token, invite: { open: false, message: (e as ApiError).message } as AssistantInviteView };

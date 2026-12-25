@@ -9,6 +9,7 @@
 		verifyAssistantCode,
 		type CodeAnswer
 	} from '#lib/api.js';
+	import { rememberAssistantLink } from '#lib/assistantReentry.js';
 	import CodeStep from '#lib/components/CodeStep.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import type { PageProps } from './$types';
@@ -101,6 +102,7 @@
 	};
 
 	async function onVerified() {
+		rememberAssistantLink(enteredId, data.token); // 로그인이 끊기면 조교 화면이 이 링크로 다시 입장하게 한다(T026)
 		await goto(`/assistant/${enteredId}`);
 	}
 

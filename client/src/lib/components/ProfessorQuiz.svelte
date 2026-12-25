@@ -16,7 +16,8 @@
 		sessionId,
 		quiz,
 		offline,
-		onChanged
+		onChanged,
+		assistant = false
 	}: {
 		classroomId: number;
 		sessionId: number;
@@ -26,10 +27,12 @@
 		offline: boolean;
 		/** 서버가 거절했다. 그 사이 바뀐 상태를 다시 받는다. */
 		onChanged: () => void;
+		/** 조교 화면(007 AC25, AC28): 열기·마감·결과는 같고, 만들기·고치기는 교수 전용이라 안내도 그렇게 하지 않는다. */
+		assistant?: boolean;
 	} = $props();
 
 	const KIND = { choice: '객관식', short: '단답' } as const;
-	const EMPTY = '이 회차에는 퀴즈가 없습니다. 관리 페이지에서 만들 수 있습니다.';
+	const EMPTY = $derived(assistant ? '이 회차에는 준비된 퀴즈가 없습니다.' : '이 회차에는 퀴즈가 없습니다. 관리 페이지에서 만들 수 있습니다.');
 	const OTHER_OPEN = '열린 퀴즈를 먼저 마감해 주세요.'; // AC8, 서버의 409 문구와 같다
 
 	const quizzes = $derived<Quiz[]>(quiz?.quizzes ?? []);

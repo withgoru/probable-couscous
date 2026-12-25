@@ -21,8 +21,15 @@
 		onStale: () => void;
 		/** 확인 창이 열리고 닫힐 때. 열린 동안 화면은 슬라이드 넘기기 키를 받지 않는다. */
 		onDialogChange?: (open: boolean) => void;
+		/**
+		 * 조교 화면(007 AC25, AC28). 출석코드 상자는 없다(코드는 교수만 받는다, `attendance/code`는 조교에게 403).
+		 * 상자가 마감 시각에 알리던 일은 아래 타이머가 서버 시각으로 한다.
+		 */
+		assistant?: boolean;
+		/** 서버 시각(ms). 조교 모드의 마감 타이머가 쓴다. 기본은 이 기기의 시계. */
+		serverNow?: () => number;
 	};
-	let { classroomId, sessionId, attendance, offline, onStale, onDialogChange }: Props = $props();
+	let { classroomId, sessionId, attendance, offline, onStale, onDialogChange, assistant = false, serverNow = Date.now }: Props = $props();
 
 	const FAILED: Record<AttendanceAction, string> = {
 		extend: '연장하지 못했습니다.',
@@ -34,6 +41,7 @@
 		close: '마감하는 중…',
 		reopen: '다시 여는 중…'
 	};
+	const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout이 받는 가장 긴 시간
 	const NETWORK_HINT = '네트워크 연결을 확인하고 다시 눌러 주세요.';
 
 	let busy = $state<AttendanceAction | null>(null);
@@ -123,6 +131,21 @@
 		onStale();
 	}
 
+	// 조교 모드: 마감 시각이 되면 코드 상자 대신 이 타이머가 상태를 다시 받는다. 연장으로 마감 시각이 바뀌면 다시 잰다.
+	// 시각은 서버 시각 차이로 잰다(기기 시계가 틀려도 마감 때 맞춰 바뀐다). 이 화면은 1초마다 갱신하지 않는다(AC31)
+	$effect(() => {
+		if (!assistant || !open || !attendance?.window) return;
+		const closesAt = Date.parse(attendance.window.closes_at);
+		if (!Number.isFinite(closesAt)) return;
+		const key = windowKey;
+		const wait = Math.max(0, closesAt - serverNow()) + 50;
+		if (wait > MAX_TIMER_MS) return; // 시각이 어긋난 값. 타이머가 한도를 넘으면 곧바로 터지므로 걸지 않는다
+		const timer = setTimeout(() => {
+			expiredWindow = key;
+			onStale();
+		}, wait);
+		return () => clearTimeout(timer);
+	});
 	// 다른 화면에서 마감했거나 시간이 지나 닫혔으면, 열린 채 남은 확인 창을 닫는다(누르면 거절된다)
 	$effect(() => {
 		if (!open && confirming) closeConfirm();
@@ -137,13 +160,15 @@
 	<div class="flex flex-col gap-1">
 		<div class="flex flex-wrap items-center gap-2">
 			{#if open}
-				<AttendanceCodeBox
-					{classroomId}
-					{sessionId}
-					attendanceWindow={attendance.window}
-					{offline}
-					onClosed={onCodeClosed}
-				/>
+				{#if !assistant}
+					<AttendanceCodeBox
+						{classroomId}
+						{sessionId}
+						attendanceWindow={attendance.window}
+						{offline}
+						onClosed={onCodeClosed}
+					/>
+				{/if}
 				{#if count}<span class="font-semibold">{count}</span>{/if}
 				<button
 					type="button"

@@ -60,6 +60,13 @@ describe('load: 링크 상태 (AC20)', () => {
 		expect((err as { location: string }).location).toBe('/assistant/7');
 	});
 
+	it('로그인 유지 기기가 링크로 들어와도 그 링크를 기억한다', async () => {
+		localStorage.clear();
+		const { fetch } = server(() => reply(200, { state: 'entered', classroom_id: 7 }));
+		await (load({ fetch, params: { token: 'tok' } } as never) as Promise<unknown>).catch(() => {});
+		expect(localStorage.getItem('assistant-join:7')).toBe('tok');
+	});
+
 	it('상태를 모르면(서버 오류) 막지 않고 이메일 단계부터 시작한다', async () => {
 		const { fetch } = server(() => reply(500, {}));
 		const result = await load({ fetch, params: { token: 'tok' } } as never);
@@ -163,6 +170,16 @@ describe('코드 단계: 학생 입장과 같은 단계 부품을 조교용 API�
 		await fireEvent.click(screen.getByRole('button', { name: '확인하고 계속' }));
 		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/assistant/7'));
 		expect(api.verifyAssistantCode).toHaveBeenCalledWith('tok', { email: 'ta@x.kr', code: '123456', keep_login: true });
+	});
+
+	it('입장하면 이 기기에 입장 링크를 기억해 둔다(로그인이 끊겼을 때 다시 입장하는 링크, 007 T026)', async () => {
+		localStorage.clear();
+		await toCodeStep();
+		api.verifyAssistantCode.mockResolvedValue({ classroom_id: 7 });
+		await fireEvent.input(codeBox(), { target: { value: '123456' } });
+		await fireEvent.click(screen.getByRole('button', { name: '확인하고 계속' }));
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/assistant/7'));
+		expect(localStorage.getItem('assistant-join:7')).toBe('tok');
 	});
 
 	it('로그인 유지를 끄면 끈 채로 보낸다', async () => {

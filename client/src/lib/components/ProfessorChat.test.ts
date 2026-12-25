@@ -807,3 +807,33 @@ describe('승인 대기와 승인 (007 AC2, AC4, AC5, AC7)', () => {
 		expect(screen.getByRole('button', { name: /^승인:/ }).className).toMatch(/\bbtn\b/);
 	});
 });
+
+// 007 T026: 조교 모드. 같은 목록과 승인·숨김·복원이지만, 교수에게만 있는 일(관리 페이지의 신원 조회)을 안내하지 않는다(AC28, C9)
+describe('조교 모드 (007 AC25, AC28)', () => {
+	const ASSISTANT_NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에는 실명이 표시되지 않습니다.';
+	const asAssistant = (c: LiveChat) => render(ProfessorChat, { chat: c, active: true, classroomId: 7, sessionId: 3, assistant: true });
+
+	it('안내가 신원 조회·관리 페이지를 말하지 않는다', () => {
+		asAssistant(chat([student(1)]));
+		expect(screen.getByText(ASSISTANT_NOTICE)).toBeTruthy();
+		expect(screen.queryByText(/신원 조회|관리 페이지/)).toBeNull();
+	});
+
+	it('교수 모드의 안내는 그대로다(대조)', () => {
+		setup(chat([student(1)]));
+		expect(screen.getByText(NOTICE)).toBeTruthy();
+	});
+
+	it('승인·숨김 단추가 있고 조교 글에는 없다', () => {
+		asAssistant(chat([student(1, '질문', { review: 'pending' }), { id: 2, author: 'assistant', body: '안내', at: iso(NOW) }]));
+		const [question, mine] = rows();
+		expect(within(question).getByRole('button', { name: /승인/ })).toBeTruthy();
+		expect(within(question).getByRole('button', { name: /숨김|숨기기/ })).toBeTruthy();
+		expect(within(mine).queryByRole('button')).toBeNull();
+	});
+
+	it('관리 페이지로 가는 링크가 없다', () => {
+		const { container } = asAssistant(chat([student(1)]));
+		expect(container.querySelector('a[href^="/courses"]')).toBeNull();
+	});
+});
