@@ -63,6 +63,25 @@ describe('학생 입장 화면은 교수 로그인과 무관하다', () => {
 	});
 });
 
+describe('조교 화면은 교수 로그인과 무관하다 (007 T023, AC23)', () => {
+	it.each(['/assistant/join/tok', '/assistant/7', '/assistant/7/live', '/assistant/7/sessions/3'])(
+		'%s는 로그인하지 않아도 열리고 교수 로그인을 묻지도 않는다',
+		async (path) => {
+			const fetch = vi.fn(loggedOut);
+			expect(await loadSession(fetch, at(path))).toEqual({ me: null });
+			expect(fetch).not.toHaveBeenCalled();
+		}
+	);
+
+	it('교수로 로그인한 브라우저에서 열어도 조교 화면이라 교수 메뉴를 붙이지 않는다', async () => {
+		expect(await loadSession(loggedIn, at('/assistant/7'))).toEqual({ me: null });
+	});
+
+	it.each(['/assistants', '/assistantx/1', '/courses/7/assistant'])('%s는 조교 주소가 아니라 보호된다', async (path) => {
+		expect(await redirectOf(loadSession(loggedOut, at(path)))).toEqual({ status: 302, location: '/login' });
+	});
+});
+
 describe('루트 레이아웃이 가드를 쓴다', () => {
 	it('load가 loadSession을 거친다', async () => {
 		const { load, ssr } = await import('../routes/+layout');

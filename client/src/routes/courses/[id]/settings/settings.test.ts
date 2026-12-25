@@ -8,11 +8,15 @@ const api = vi.hoisted(() => ({
 	archiveClassroom: vi.fn(),
 	cloneClassroom: vi.fn(),
 	deleteClassroom: vi.fn(),
-	fetchChatWords: vi.fn()
+	fetchChatWords: vi.fn(),
+	fetchAssistants: vi.fn(),
+	fetchAssistantInvite: vi.fn(),
+	fetchAssistantPendingCodes: vi.fn()
 }));
 const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock('$app/navigation', () => nav);
+vi.mock('#lib/adminLive.js', () => ({ connectAdmin: () => () => {} })); // 조교 카드(007 T024)의 실시간 연결은 열지 않는다
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/courses/7/settings') } }));
 
 import { ApiError, type Classroom } from '#lib/api.js';
@@ -29,6 +33,9 @@ beforeEach(() => {
 	for (const f of Object.values(api)) f.mockReset();
 	api.saveAttendanceMinutes.mockImplementation(async (_c: number, m: number) => m);
 	api.fetchChatWords.mockResolvedValue([{ id: 1, word: '바보' }]); // 금칙어 카드(007 T014)
+	api.fetchAssistants.mockResolvedValue([]); // 조교 카드(007 T024)
+	api.fetchAssistantInvite.mockResolvedValue({ token: null, url: null });
+	api.fetchAssistantPendingCodes.mockResolvedValue([]);
 });
 afterEach(() => {
 	cleanup();
@@ -36,6 +43,18 @@ afterEach(() => {
 });
 
 describe('설정 탭 (AC16)', () => {
+	it('조교 카드가 채팅 금칙어 카드 다음에 있고, 보관된 강좌에서는 읽기만이다 (007 T024)', async () => {
+		show();
+		const cards = screen.getAllByRole('region').map((r) => r.getAttribute('aria-labelledby') && document.getElementById(r.getAttribute('aria-labelledby')!)?.textContent);
+		expect(cards.indexOf('조교')).toBe(cards.indexOf('채팅 금칙어') + 1);
+		await screen.findByText('등록된 조교가 없습니다.');
+		expect(screen.getByRole('button', { name: '조교 등록' })).toBeTruthy();
+		cleanup();
+		show({ status: 'archived' });
+		await screen.findByText('등록된 조교가 없습니다.');
+		expect(screen.queryByRole('button', { name: '조교 등록' })).toBeNull();
+	});
+
 	it('화면 대표 제목(h1)이 설정이다', () => {
 		show();
 		expect(screen.getByRole('heading', { level: 1, name: '설정' })).toBeTruthy();

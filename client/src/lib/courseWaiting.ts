@@ -9,13 +9,18 @@ import { fetchWaiting, type Waiting } from './api.js';
  * 연결이 끊겼다 다시 붙으면 서버가 `ready`를 다시 보내므로 그때도 다시 받는다.
  */
 export const waitingTotal = (w: Waiting | null): number => (w ? w.join_requests + w.pending_auth : 0);
+/** 설정 탭 옆에 보일 건수(007 AC21): 조교가 '교수님께 알리기'를 눌러 쓸 수 있는 코드가 있는 수. 수강생 탭 건수와 따로 센다. */
+export const assistantCodeTotal = (w: Waiting | null): number => (w ? (w.assistant_codes ?? 0) : 0);
 
 type Deps = { connect: typeof connectAdmin; fetchWaiting: (id: number) => Promise<Waiting> };
 
-/** 시작하고, 멈추는 함수를 돌려준다. 건수를 새로 받을 때마다 `onTotal`을 부른다(받기에 실패하면 이전 숫자를 그대로 둔다). */
+/**
+ * 시작하고, 멈추는 함수를 돌려준다. 건수를 새로 받을 때마다 `onTotal(수강생 탭 건수, 설정 탭 조교 코드 건수)`를 부른다
+ * (받기에 실패하면 이전 숫자를 그대로 둔다).
+ */
 export function startCourseWaiting(
 	classroomId: number,
-	onTotal: (total: number) => void,
+	onTotal: (total: number, assistantCodes: number) => void,
 	deps: Deps = { connect: connectAdmin, fetchWaiting }
 ): () => void {
 	let stopped = false;
@@ -24,7 +29,7 @@ export function startCourseWaiting(
 		const mine = ++latest;
 		try {
 			const w = await deps.fetchWaiting(classroomId);
-			if (!stopped && mine === latest) onTotal(waitingTotal(w));
+			if (!stopped && mine === latest) onTotal(waitingTotal(w), assistantCodeTotal(w));
 		} catch {
 			// 이전 숫자를 그대로 둔다. 다음 이벤트나 다시 연결될 때 다시 받는다
 		}
@@ -32,7 +37,8 @@ export function startCourseWaiting(
 	const close = deps.connect(classroomId, {
 		onReady: refresh,
 		onEvent: (event) => {
-			if (event.type.startsWith('join_request.') || event.type.startsWith('pending_auth.') || event.type === 'resync') void refresh();
+			const waits = ['join_request.', 'pending_auth.', 'assistant_pending.'].some((prefix) => event.type.startsWith(prefix));
+			if (waits || event.type === 'resync') void refresh();
 		},
 		onStatus: (status) => {
 			if (status === 'never-connected') void refresh(); // 실시간 연결이 안 돼도 개수는 한 번 보여 준다

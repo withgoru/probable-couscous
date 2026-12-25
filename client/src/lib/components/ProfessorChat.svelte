@@ -5,6 +5,7 @@
 	import type { ChatMessage, LiveChat } from '#lib/chat.js';
 	import { clockTime } from '#lib/time.js';
 	import ChatInput from './ChatInput.svelte';
+	import AssistantBadge from './AssistantBadge.svelte';
 	import ErrorNotice from './ErrorNotice.svelte';
 	import Icon from './Icon.svelte';
 
@@ -46,6 +47,7 @@
 	const STICK_PX = 48;
 	const BUBBLE = {
 		professor: 'border border-info/50 bg-info-tint text-foreground',
+		assistant: 'border border-success/40 bg-success-tint text-foreground',
 		student: 'bg-muted text-foreground'
 	} as const;
 
@@ -203,7 +205,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	const initial = (m: ChatMessage) => (m.author === 'professor' ? '교' : [...(m.nickname ?? '?')][0]);
+	const initial = (m: ChatMessage) => (m.author === 'professor' ? '교' : m.author === 'assistant' ? '조' : [...(m.nickname ?? '?')][0]);
 </script>
 
 <div class="flex flex-col gap-3">
@@ -243,7 +245,7 @@
 		{:else}
 			<ol class="flex flex-col gap-3">
 				{#each messages as m (m.id)}
-					{@const kind = m.author === 'professor' ? 'professor' : 'student'}
+					{@const kind = m.author === 'professor' ? 'professor' : m.author === 'assistant' ? 'assistant' : 'student'}
 					{@const left = secondsLeft(m)}
 					{@const error = failed.get(m.id)}
 					<li data-kind={kind} class="flex flex-col gap-1.5" use:trackRow={m.id}>
@@ -286,11 +288,13 @@
 									aria-hidden="true"
 									class="flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold {kind === 'professor'
 										? 'bg-info-tint text-info-text'
-										: 'bg-muted text-muted-foreground'}">{initial(m)}</span
+										: kind === 'assistant'
+											? 'bg-success-tint text-success-text'
+											: 'bg-muted text-muted-foreground'}">{initial(m)}</span
 								>
 								<div class="flex min-w-0 flex-1 flex-col items-start gap-0.5">
 									<span class="flex flex-wrap items-center gap-1 text-xs font-medium {kind === 'professor' ? 'text-info-text' : 'text-muted-foreground'}">
-										<span>{kind === 'professor' ? '교수' : m.nickname}</span>
+										{#if kind === 'assistant'}<AssistantBadge />{:else}<span>{kind === 'professor' ? '교수' : m.nickname}</span>{/if}
 										{#if m.at}<span aria-hidden="true">·</span><time datetime={m.at}>{clockTime(m.at)}</time>{/if}
 									</span>
 									<p data-body class="max-w-full rounded-2xl px-3.5 py-2 text-sm break-words whitespace-pre-wrap {BUBBLE[kind]}">{m.body}</p>

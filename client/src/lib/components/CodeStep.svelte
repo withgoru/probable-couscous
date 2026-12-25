@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { ApiError, notifyProfessor, resendCode, verifyCode } from '#lib/api.js';
+	import { ApiError, notifyProfessor, resendCode, verifyCode, type CodeAnswer, type CodeInput, type JoinAnswer } from '#lib/api.js';
 	import Icon from '#lib/components/Icon.svelte';
 
 	// 학생 입장 2: 코드 단계(AC25, AC26, AC30~AC33, AC44). 메일 코드와 교수님이 알려 주는 코드를 같은 칸에 입력한다.
@@ -13,7 +13,8 @@
 		onVerified,
 		onBack,
 		onClosed,
-		onNotOnRoster
+		onNotOnRoster,
+		actions
 	}: {
 		token: string;
 		email: string; // 서버 요청에만 쓴다. 화면에는 maskedEmail을 보인다
@@ -23,7 +24,22 @@
 		onBack: () => void;
 		onClosed: (message: string) => void; // 그사이 링크가 폐기됐거나 강좌가 보관됐다
 		onNotOnRoster: (message: string) => void; // 코드를 받은 뒤 명단에서 빠졌다
+		/**
+		 * 서버에 묻는 함수(007 T025). 없으면 학생 입장(`/api/join/…`)을 쓴다. 조교 입장 화면은 `/api/assistant/…`용 함수를 넣어
+		 * 같은 단계 화면(6자리 입력, 60초 재발송, 기기 안내, 교수님께 알리기)을 그대로 쓴다.
+		 */
+		actions?: {
+			verify?: (token: string, input: CodeInput) => Promise<CodeAnswer>;
+			resend?: (token: string, email: string) => Promise<JoinAnswer>;
+			notify?: (token: string, email: string) => Promise<{ message: string }>;
+		};
 	} = $props();
+	// 부를 때 읽는다(props는 바뀔 수 있다)
+	const call = {
+		verify: (t: string, input: CodeInput) => (actions?.verify ?? verifyCode)(t, input),
+		resend: (t: string, e: string) => (actions?.resend ?? resendCode)(t, e),
+		notify: (t: string, e: string) => (actions?.notify ?? notifyProfessor)(t, e)
+	};
 
 	const LOST = '연결이 끊겼습니다. 다시 연결되면 이어서 진행합니다.';
 	const NOTIFIED_FALLBACK = '교수님께 알렸습니다. 교수님이 알려 주는 코드를 입력하세요.';
@@ -117,7 +133,7 @@
 		busy = 'verify';
 		codeError = null;
 		try {
-			const res = await verifyCode(token, { email, code, keep_login: keepLogin });
+			const res = await call.verify(token, { email, code, keep_login: keepLogin });
 			lost = false;
 			if (res.next === 'notice') onVerified(res.nickname);
 			else onNotOnRoster(res.message);
@@ -139,7 +155,7 @@
 		helpError = null;
 		info = null;
 		try {
-			const res = await resendCode(token, email);
+			const res = await call.resend(token, email);
 			lost = false;
 			if (res.next !== 'code') {
 				onNotOnRoster(res.message);
@@ -167,7 +183,7 @@
 		helpError = null;
 		info = null;
 		try {
-			const res = await notifyProfessor(token, email);
+			const res = await call.notify(token, email);
 			lost = false;
 			notified = true;
 			info = res.message || NOTIFIED_FALLBACK;

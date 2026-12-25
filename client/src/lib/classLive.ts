@@ -8,15 +8,16 @@
  *
  * 다시 받는 때: 다시 연결했을 때, `resync`를 받았을 때, 화면이 다시 보였을 때(`visibilitychange`), 회차 상태가 바뀌었을 때.
  * 끊기면 1·2·5·10초 간격으로 다시 붙고, 그동안 마지막 상태는 그대로 둔다(C12).
- * `goodbye`를 받거나 4403으로 닫히면(명단에서 빠짐, 로그인 끊김) 다시 붙지 않는다.
+ * `goodbye`를 받거나 4403으로 닫히면(명단에서 빠짐, 로그인 끊김, 조교 해제·로그인 끊김·강좌 보관) 다시 붙지 않는다.
+ * 조교(`role: 'assistant'`, 007 T023)는 `?as=assistant`로 붙고 모든 요청에 `X-Actor: assistant`를 단다.
  */
 
-import { fetchOlderChat } from './api';
+import { asAssistant, fetchOlderChat } from './api';
 import { hideMessage, holdMessages, isChatMode, mergeOlder, putInWindow, windowed, type ChatMessage, type LiveChat } from './chat';
 import type { Position } from './deckBridge';
 import { isProfessorQuiz, type LiveQuiz, type MyAnswer, type Quiz, type QuizResult, type ShownQuiz } from './quiz';
 
-export type Role = 'professor' | 'projector' | 'student';
+export type Role = 'professor' | 'projector' | 'student' | 'assistant';
 export type LiveItem = {
 	id: number;
 	body: string | null;
@@ -120,9 +121,11 @@ export const GOTO_TIMEOUT_MS = 10_000;
 const SLOW: GotoFailure = { reason: 'timeout', message: '서버 응답이 늦습니다. 다시 눌러 주세요.' };
 const OFFLINE: GotoFailure = { reason: 'offline', message: '연결이 끊겼습니다. 다시 연결되면 넘겨 주세요.' };
 
+/** 조교는 `?as=assistant`로 스스로 밝히고 그 강좌의 조교 쿠키로만 연결된다(007 T021). 프로젝터는 `?role=projector`. */
 export function classSocketUrl(classroomId: number, role: Role, where: Where): string {
 	const scheme = where.protocol === 'https:' ? 'wss' : 'ws';
-	return `${scheme}://${where.host}/ws/class/${classroomId}${role === 'projector' ? '?role=projector' : ''}`;
+	const query = role === 'projector' ? '?role=projector' : role === 'assistant' ? '?as=assistant' : '';
+	return `${scheme}://${where.host}/ws/class/${classroomId}${query}`;
 }
 
 const isWindow = (value: unknown): value is AttendanceWindow => {
@@ -157,8 +160,13 @@ async function getJson<T>(fetchFn: typeof fetch, url: string): Promise<T> {
 
 /** 연결을 연다. 화면을 떠날 때 `stop()`을 부른다. */
 export function connectClass(classroomId: number, options: Options) {
-	const { role, gotoTimeoutMs = GOTO_TIMEOUT_MS, heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS } = options;
-	const fetchFn = options.fetchFn ?? fetch;
+	const { gotoTimeoutMs = GOTO_TIMEOUT_MS, heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS } = options;
+	// 조교 화면은 운영 화면이라 받은 알림과 상태를 교수 화면과 같이 다룬다(채팅 승인·숨김, 퀴즈, 출석). 연결 주소와 요청 머리말만 다르다
+	// (조교의 `live`에는 슬라이드 묶음과 위치가 없고 서버가 슬라이드 알림도 보내지 않는다).
+	const asRole = options.role;
+	const role: Exclude<Role, 'assistant'> = asRole === 'assistant' ? 'professor' : asRole;
+	const baseFetch = options.fetchFn ?? fetch;
+	const fetchFn = asRole === 'assistant' ? asAssistant(baseFetch) : baseFetch;
 	const where = options.location ?? window.location;
 	const Socket = options.Socket ?? WebSocket;
 	const doc = options.document ?? document;
@@ -643,7 +651,7 @@ export function connectClass(classroomId: number, options: Options) {
 		update({ status: 'reconnecting' });
 		// 붙기 전에 닫혔다. 끊긴 동안 명단에서 빠졌거나 로그인이 끊긴 학생은 서버가 연결을 받지 않아(코드 없이 닫힘)
 		// goodbye를 받지 못한다. HTTP로 물어 거절(401·403)이면 내보낸 것으로 본다(AC44)
-		if (!wasReady && role === 'student') {
+		if (!wasReady && (role === 'student' || asRole === 'assistant')) {
 			void refused().then((no) => {
 				if (stopped || socket) return;
 				if (no) update({ status: 'gone' });
@@ -696,7 +704,7 @@ export function connectClass(classroomId: number, options: Options) {
 			clearTimeout(timer);
 			timer = null;
 		}
-		const s = new Socket(classSocketUrl(classroomId, role, where));
+		const s = new Socket(classSocketUrl(classroomId, asRole, where));
 		socket = s;
 		ready = false;
 		resetWatchdog();

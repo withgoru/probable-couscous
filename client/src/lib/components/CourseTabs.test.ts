@@ -104,3 +104,19 @@ describe('수강생 탭 대기 건수 (009 T009, AC12)', () => {
 	});
 
 });
+
+describe('설정 탭 조교 코드 건수 (007 T024, AC21)', () => {
+	it('조교 코드가 있으면 설정 탭 옆에 숫자가 보이고 이름은 "설정 2, 확인할 조교 인증 코드 2건"이다', () => {
+		render(CourseTabs, { courseId: 7, current: 'sessions', assistantCodes: 2, children: body });
+		const tab = screen.getByRole('tab', { name: '설정 2, 확인할 조교 인증 코드 2건' });
+		expect(tab.textContent?.replace(/\s+/g, ' ').trim()).toBe('설정 2');
+	});
+
+	it('0이면 숫자가 없고, 수강생 건수와 따로 보인다', () => {
+		render(CourseTabs, { courseId: 7, current: 'settings', waiting: 1, assistantCodes: 0, children: body });
+		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 1', '초대 링크', '수업 후 공개', '설정']);
+		cleanup();
+		render(CourseTabs, { courseId: 7, current: 'settings', waiting: 1, assistantCodes: 3, children: body });
+		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 1', '초대 링크', '수업 후 공개', '설정 3']);
+	});
+});
