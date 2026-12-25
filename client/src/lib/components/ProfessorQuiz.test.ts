@@ -908,3 +908,26 @@ describe('T019 변이 검사', () => {
 		expect(within(rows()[0]).getByRole('group', { name: '들어온 답' }).querySelector('ul')!.hasAttribute('aria-label')).toBe(false);
 	});
 });
+
+// 007 T026: 조교 모드. 열기·마감·결과는 같고, 퀴즈 만들기·고치기는 없다(교수 전용, AC25, AC28)
+describe('조교 모드 (007 AC25, AC28)', () => {
+	it('퀴즈가 없으면 관리 페이지에서 만들라고 하지 않는다', () => {
+		render(ProfessorQuiz, { classroomId: 7, sessionId: 5, quiz: live([]), offline: false, assistant: true, onChanged });
+		expect(screen.getByText('이 회차에는 준비된 퀴즈가 없습니다.')).toBeTruthy();
+		expect(screen.queryByText(/관리 페이지/)).toBeNull();
+	});
+
+	it('교수 모드의 빈 안내는 그대로다(대조)', () => {
+		show({ quiz: live([]) });
+		expect(screen.getByText('이 회차에는 퀴즈가 없습니다. 관리 페이지에서 만들 수 있습니다.')).toBeTruthy();
+	});
+
+	it('준비된 퀴즈를 열 수 있고 만들기·고치기·지우기 단추와 링크는 없다', async () => {
+		const { container } = render(ProfessorQuiz, { classroomId: 7, sessionId: 5, quiz: live([quiz(1)]), offline: false, assistant: true, onChanged });
+		api.runQuiz.mockResolvedValue(undefined);
+		await fireEvent.click(openButton(rows()[0]));
+		await waitFor(() => expect(api.runQuiz).toHaveBeenCalledWith(7, 5, 1, 'open'));
+		expect(screen.queryByRole('button', { name: /만들기|고치기|수정|삭제|지우기/ })).toBeNull();
+		expect(container.querySelector('a[href^="/courses"]')).toBeNull();
+	});
+});

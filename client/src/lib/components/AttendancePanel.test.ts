@@ -378,3 +378,70 @@ describe('오프라인 차단 (C12)', () => {
 		expect(api.controlAttendance).not.toHaveBeenCalled();
 	});
 });
+
+// 007 T026: 조교 모드. 출석코드는 교수만 받는다(`attendance/code`는 attendance.manage) — 조교 화면에는 상자가 없고 부르지도 않는다.
+// 상자의 `onClosed`가 마감 시각에 "다시 받기"로 바꾸던 일은 조교 모드에서 서버 시각 기준 타이머가 한다
+describe('조교 모드 (007 AC25, AC28)', () => {
+	const asAssistant = (attendance: LiveAttendance | undefined, extra: Record<string, unknown> = {}) => {
+		const onStale = vi.fn();
+		const view = render(AttendancePanel, { classroomId: 7, sessionId: 5, attendance, offline: false, onStale, assistant: true, ...extra });
+		return { onStale, view };
+	};
+
+	it('출석코드 상자가 없고 코드를 받으러 가지 않는다. 출석 N / M·5분 연장·출석 마감은 있다', () => {
+		asAssistant(tally(OPEN));
+		expect(screen.queryByRole('region', { name: '출석코드' })).toBeNull();
+		expect(screen.queryByTestId('attendance-code')).toBeNull();
+		expect(code.onClosed).toBeNull(); // 코드 받아 오기가 연결되지 않았다
+		expect(screen.getByText('출석 36 / 42')).toBeTruthy();
+		expect(button('5분 연장')).toBeTruthy();
+		expect(button('출석 마감')).toBeTruthy();
+	});
+
+	it('교수 모드에서는 상자가 있다(대조)', () => {
+		setup(tally(OPEN));
+		expect(screen.getByRole('region', { name: '출석코드' })).toBeTruthy();
+	});
+
+	it('마감한 뒤에는 출석 다시 받기가 보이고 누르면 reopen을 보낸다', async () => {
+		const { onStale } = asAssistant(tally(CLOSED));
+		expect(screen.getByText('출석 마감 · 출석 36 / 42')).toBeTruthy();
+		await fireEvent.click(button('출석 다시 받기'));
+		await waitFor(() => expect(api.controlAttendance).toHaveBeenCalledWith(7, 5, 'reopen'));
+		expect(onStale).toHaveBeenCalled();
+	});
+
+	it('마감 시각(서버 시각 기준)이 되면 수업 상태를 다시 받고 연장·마감 대신 다시 받기를 보인다', async () => {
+		vi.useFakeTimers();
+		try {
+			const closes = Date.parse(OPEN.closes_at);
+			const { onStale } = asAssistant(tally(OPEN), { serverNow: () => closes - 2_000 });
+			expect(button('출석 마감')).toBeTruthy();
+			await act(() => vi.advanceTimersByTime(1_900));
+			expect(onStale).not.toHaveBeenCalled();
+			expect(button('출석 마감')).toBeTruthy();
+			await act(() => vi.advanceTimersByTime(200));
+			expect(onStale).toHaveBeenCalledTimes(1);
+			expect(screen.queryByRole('button', { name: '출석 마감' })).toBeNull();
+			expect(screen.queryByRole('button', { name: '5분 연장' })).toBeNull();
+			expect(button('출석 다시 받기')).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('5분 연장으로 마감 시각이 바뀌면 새 시각에 맞춰 다시 잰다(낡은 타이머가 터지지 않는다)', async () => {
+		vi.useFakeTimers();
+		try {
+			const closes = Date.parse(OPEN.closes_at);
+			const { onStale, view } = asAssistant(tally(OPEN), { serverNow: () => closes - 1_000 });
+			const extended: AttendanceWindow = { ...OPEN, closes_at: '2026-03-04T05:15:00+00:00' };
+			await view.rerender({ attendance: tally(extended), serverNow: () => closes - 1_000 });
+			await act(() => vi.advanceTimersByTime(5_000));
+			expect(onStale).not.toHaveBeenCalled();
+			expect(button('출석 마감')).toBeTruthy();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});

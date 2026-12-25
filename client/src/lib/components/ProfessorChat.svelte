@@ -26,7 +26,8 @@
 		offline = false,
 		offlineNotice,
 		onPosted = () => {},
-		clockSync = { serverNow: null, offset: 0 }
+		clockSync = { serverNow: null, offset: 0 },
+		assistant = false
 	}: {
 		chat: LiveChat;
 		active: boolean;
@@ -40,10 +41,16 @@
 		onPosted?: (message: ChatMessage, sessionId: number) => void;
 		/** 서버 시각과의 차이. 다시 그려져도 처음 잰 값을 쓰도록 부모가 들고 있다(StudentChat과 같다). */
 		clockSync?: { serverNow: string | null; offset: number };
+		/** 조교 화면(007 AC25, AC28). 같은 글 목록과 승인·숨김·복원이다. 신원 조회는 교수 전용이라 안내하지 않는다(C9). */
+		assistant?: boolean;
 	} = $props();
 
 	const uid = $props.id();
-	const NOTICE = '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.';
+	const NOTICE = $derived(
+		assistant
+			? '학생에게는 닉네임으로만 보입니다. 이 화면에는 실명이 표시되지 않습니다.'
+			: '학생에게는 닉네임으로만 보입니다. 이 화면에도 실명은 표시되지 않으며, 신원 조회는 관리 페이지에서만 가능합니다.'
+	);
 	const STICK_PX = 48;
 	const BUBBLE = {
 		professor: 'border border-info/50 bg-info-tint text-foreground',
