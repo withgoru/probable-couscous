@@ -99,3 +99,34 @@ def test_c13_quizzes_survive_a_killed_process(servers, tmp_path):  # noqa: F811
     assert after == before
     assert after[0]["shown"] == {"id": choice["id"], "result_shown": True}
     assert after[1]["shown"]["result"] == after[3]["shown"]["result"]
+
+
+@pytest.mark.constitution
+def test_c13_the_daily_quiz_designation_survives_a_killed_process(servers, tmp_path):  # noqa: F811
+    """008 T005: 오늘의 퀴즈 지정은 먼저 저장소에 기록되어 서버가 죽어도 그대로고, 연 뒤에도 고정이다."""
+    db, port = tmp_path / "app.db", free_port()
+    a = Process(port, db)
+    servers.append(a)
+
+    prof = login(a)
+    cid = prof.post("/api/classrooms", json={"name": "웹"}).json()["id"]
+    sid = prof.post(f"/api/classrooms/{cid}/sessions", json={"title": "1회차"}).json()["id"]
+    base = f"/api/classrooms/{cid}/sessions/{sid}/quizzes"
+    first = prof.post(base, json={"kind": "short", "prompt": "수도는?"}).json()["quiz"]
+    second = prof.post(base, json={"kind": "short", "prompt": "나라는?"}).json()["quiz"]
+    res = prof.put(f"{base}/{first['id']}/daily", json={"daily": True})
+    assert res.status_code == 200, res.text
+
+    (prof,) = restart(servers, port, db, prof)
+    assert [(q["id"], q["daily"]) for q in prof.get(base).json()["quizzes"]] == [(first["id"], True), (second["id"], False)]
+    assert prof.put(f"{base}/{second['id']}/daily", json={"daily": True}).status_code == 409  # 하나뿐이라는 규칙도 그대로
+
+    assert prof.post(f"/api/classrooms/{cid}/sessions/{sid}/start").status_code == 200
+    run(prof, cid, sid, first["id"], "open")
+    (prof,) = restart(servers, port, db, prof)
+    operator = live(prof, cid, sid)["quizzes"]
+    assert [(q["id"], q["state"], q["daily"]) for q in operator] == [(first["id"], "open", True), (second["id"], "ready", False)]
+    res = prof.put(f"{base}/{first['id']}/daily", json={"daily": False})
+    assert res.status_code == 409  # 연 퀴즈의 지정은 다시 시작해도 바뀌지 않는다
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT id FROM quizzes WHERE is_daily = 1").fetchall() == [(first["id"],)]

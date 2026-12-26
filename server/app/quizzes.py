@@ -6,6 +6,8 @@
 - 라우트는 `class_access.guard_class(quiz.manage)`로 건다. 학생에게도 AC27 문구(403)가 나간다(004 chat.py와 같다).
 - 만들기는 예정·진행 중 회차만. 고치기·지우기는 준비됨(연 적 없음)만. 끝난 회차의 준비됨 퀴즈는 지울 수 있다(AC25).
 - 보관된 강좌는 읽기만 된다. 스펙에 없는 거절 문구는 사용자가 정했다(2026-12-07, T005 노트).
+- 008: 오늘의 퀴즈 지정·해제(`PUT …/{quiz_id}/daily`)도 `quiz.manage`(교수 전용)다. `is_daily`는 교수·조교가 받는 운영 모양(`_shape`)에만
+  있다. 학생·프로젝터 모양(`shown_quiz`)은 키를 하나씩 적어 만들어 지정 표시가 나갈 길이 없다(AC5).
 - 바뀔 때마다 `events`에 회차·퀴즈 번호만 남기고(문제 글 없음), 커밋한 **뒤에** 진행 중 회차면 교수 화면에만
   `quiz.list`를 보낸다(AC4, C13). 학생·프로젝터에 보이는 것이 아니므로 회차 `version`은 올리지 않는다.
 """
@@ -59,6 +61,9 @@ OTHER_OPEN = "열린 퀴즈를 먼저 마감해 주세요."  # 스펙 AC8
 OPEN_NOT_LIVE = "진행 중인 수업에서만 퀴즈를 열 수 있습니다."
 CLOSED_CANNOT_OPEN = "마감한 퀴즈는 다시 열 수 없습니다."
 CLOSE_NOT_OPEN = "열린 퀴즈만 마감할 수 있습니다."
+# 008 오늘의 퀴즈 지정(스펙 AC2, AC3, 오류 표)
+DAILY_OPENED = "이미 연 퀴즈는 지정을 바꿀 수 없습니다."
+DAILY_ONE_PER_SESSION = "오늘의 퀴즈는 회차마다 하나입니다. 지정을 먼저 해제해 주세요."
 SHOW_NOT_CLOSED = "마감한 퀴즈만 결과를 보일 수 있습니다."
 DISMISS_OPEN = "열린 퀴즈는 마감한 뒤에 내릴 수 있습니다."
 # 학생 답(T009)
@@ -163,12 +168,13 @@ def _shape(db: sqlite3.Connection, classroom_id: int, row: sqlite3.Row, open_num
         "prompt": row["prompt"],
         "state": state,
         "choices": [{"id": c["id"], "label": c["label"], "correct": bool(c["is_correct"])} for c in choices],
+        "daily": bool(row["is_daily"]),  # 오늘의 퀴즈 지정(008). 교수·조교 모양에만 있다(AC4, AC5)
         # 관리 페이지는 마감한 퀴즈만(AC25). 교수 수업 화면은 열린 퀴즈의 지금 숫자도 받는다(AC9)
         "result": professor_result(db, classroom_id, row["id"]) if state == "closed" or (open_numbers and state == "open") else None,
     }
 
 
-_QUIZ_COLUMNS = "id, kind, prompt, opened_at, closed_at"
+_QUIZ_COLUMNS = "id, kind, prompt, opened_at, closed_at, is_daily"
 
 
 def session_quizzes(
@@ -328,10 +334,74 @@ def delete_quiz(session_id: int, quiz_id: int, granted: ManageGuard, db: Db, req
         if row["opened_at"] is not None:
             raise _refuse(409, OPENED)
         _delete_unopened(db, classroom_id, quiz_id, keep_quiz=False)
-        seq = _record(db, granted, "quiz_deleted", session_id, quiz_id, request)
+        # 지정된 퀴즈를 지우면 지정도 함께 사라진다(008 AC3). 그 사실을 기록에 남긴다
+        more = {"daily": True} if row["is_daily"] else {}
+        seq = _record(db, granted, "quiz_deleted", session_id, quiz_id, request, **more)
         event = _list_event(db, classroom_id, session_id, status, seq)
     _tell_professor(request, classroom_id, event)
     return Response(status_code=204)
+
+
+# --- 오늘의 퀴즈 지정·해제(008 T004, AC1~AC3, AC31) ------------------------------------------------------------
+
+
+class DailyBody(BaseModel):
+    daily: object = None  # 정확히 불리언만 받는다(0/1·글자는 422)
+
+
+def _clean_daily(body: DailyBody) -> bool:
+    if type(body.daily) is not bool:
+        raise _refuse(422, BAD_REQUEST, "daily")
+    return body.daily
+
+
+@router.put(_BASE + "/{quiz_id}/daily")
+def set_quiz_daily(session_id: int, quiz_id: int, body: DailyBody, granted: ManageGuard, db: Db, request: Request):
+    """회차의 오늘의 퀴즈로 지정하거나 해제한다. 쓰기 잠금 안의 순서:
+
+    보관 거절 → 회차·퀴즈 찾기(404) → 열었으면 409 → 끝난 회차 409 → 같은 값이면 쓰지 않고 200(멱등, 기록·알림 없음)
+    → 지정인데 같은 회차에 다른 지정이 있으면 409(동시 요청은 DB 고유 색인이 같은 409로 막는다) → 갱신(`opened_at IS NULL`) → 기록
+    → 진행 중 회차면 커밋 뒤 교수·조교 화면에만 `quiz.list`(AC4). 권한은 `quiz.manage`라 조교·학생은 거절된다.
+    """
+    _writable(granted)
+    want = _clean_daily(body)
+    classroom_id = granted.resource.id
+    with transaction(db):
+        _still_active(db, classroom_id)
+        status = _session_status(db, classroom_id, session_id)
+        row = _load_quiz(db, classroom_id, session_id, quiz_id)
+        if row["opened_at"] is not None:
+            raise _refuse(409, DAILY_OPENED)
+        if status == "ended":
+            raise _refuse(409, ENDED)
+        event = None
+        if bool(row["is_daily"]) != want:
+            if want and _other_daily(db, classroom_id, session_id, quiz_id):
+                raise _refuse(409, DAILY_ONE_PER_SESSION)
+            try:
+                changed = db.execute(
+                    "UPDATE quizzes SET is_daily = ? WHERE id = ? AND classroom_id = ? AND opened_at IS NULL",
+                    (int(want), quiz_id, classroom_id),
+                ).rowcount
+            except sqlite3.IntegrityError as e:
+                # 고유 색인(회차마다 하나)이 막으면 같은 문구다. 다른 제약 위반은 앞선 검사의 빈틈이라 그대로 드러낸다
+                if "quizzes.session_id" in str(e):
+                    raise _refuse(409, DAILY_ONE_PER_SESSION) from e
+                raise
+            if changed != 1:
+                raise _refuse(409, DAILY_OPENED)
+            seq = _record(db, granted, "quiz_daily_changed", session_id, quiz_id, request, **{"from": not want, "to": want})
+            event = _list_event(db, classroom_id, session_id, status, seq)
+        quiz = _shape(db, classroom_id, _load_quiz(db, classroom_id, session_id, quiz_id))
+    _tell_professor(request, classroom_id, event)
+    return {"quiz": quiz}
+
+
+def _other_daily(db: sqlite3.Connection, classroom_id: int, session_id: int, quiz_id: int) -> bool:
+    return db.execute(
+        "SELECT 1 FROM quizzes WHERE classroom_id = ? AND session_id = ? AND is_daily = 1 AND id <> ?",
+        (classroom_id, session_id, quiz_id),
+    ).fetchone() is not None
 
 
 # --- 수업 화면: 열기·마감(T008, AC8, AC10) -------------------------------------------------------
