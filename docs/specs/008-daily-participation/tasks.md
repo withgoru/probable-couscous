@@ -114,7 +114,7 @@ updated: 2026-12-26
   - 완료 기준: 통과. 판단은 `authz.decide` 한 곳(`_SESSION_OWNER_ONLY`, `_ACTIVE_ONLY` 아님, 조교 허용 목록 아님).
   - 관련 원칙: C8, C9
 
-- [ ] **T008. `identity.live_roster_by_membership` 대응표**
+- [x] **T008. `identity.live_roster_by_membership` 대응표**
   - 대응 AC: AC12, AC30
   - 의존: T001
   - 먼저 쓸 테스트: `test_identity_roster_map.py`
@@ -125,7 +125,7 @@ updated: 2026-12-26
   - 완료 기준: 통과. `member_identities`를 읽는 파일은 `identity.py`뿐이다.
   - 관련 원칙: C5, C7, C9
 
-- [ ] **T009. `attendance_state.attendance_matrix`와 시작한 회차 정의**
+- [x] **T009. `attendance_state.attendance_matrix`와 시작한 회차 정의**
   - 대응 AC: AC10, AC11
   - 의존: 없음
   - 먼저 쓸 테스트: `test_attendance_matrix.py`
@@ -235,7 +235,7 @@ updated: 2026-12-26
 
 ### 참여 점수 CSV · 공개·정리 회귀 (묶음 4)
 
-- [ ] **T019. 003 출석부 CSV 바이트 기준 시험 (이전 전에 먼저)**
+- [x] **T019. 003 출석부 CSV 바이트 기준 시험 (이전 전에 먼저)**
   - 대응 AC: AC21 (003 출석부 CSV는 바뀌지 않는다)
   - 의존: 없음
   - 먼저 쓸 테스트: `test_attendance_csv_golden.py`
@@ -243,7 +243,7 @@ updated: 2026-12-26
   - 완료 기준: 현재 `attendance.py`에서 통과한다.
   - 관련 원칙: C18
 
-- [ ] **T020. 공용 `csv_export.py`로 이전**
+- [x] **T020. 공용 `csv_export.py`로 이전**
   - 대응 AC: AC21
   - 의존: T019
   - 먼저 쓸 테스트: `test_csv_export.py`
