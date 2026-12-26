@@ -213,3 +213,45 @@ def test_c7_the_scan_would_catch_a_leak(db):
     assert any(EMAIL_SHAPE.search(text) for _, text in every_value(db, "events"))
     with pytest.raises(ValueError, match="이메일"):
         events.record_event(db, 1, "x", "assistant", 1, None, {"who": ASSISTANT_EMAIL}, datetime(2026, 3, 1, 9, tzinfo=UTC))
+
+
+# --- 008 T015: 참여 표·CSV·새 이벤트에 이메일과 닉네임이 없다 ----------------------------------------------------
+
+
+@pytest.mark.constitution
+def test_c7_participation_outputs_and_new_events_hold_no_email_or_nickname(world):
+    import json
+
+    from conftest import ORIGIN
+    from participation_world import EMAILS, csv_bytes, designate, participation, seed
+
+    w = seed(world)
+    ready = w.prof.post(
+        f"/api/classrooms/{w.cid}/sessions/{w.live}/quizzes", json={"kind": "short", "prompt": "새 퀴즈"}, headers=ORIGIN
+    ).json()["quiz"]
+    designate(w.prof, w.cid, w.live, ready["id"], True)
+    designate(w.prof, w.cid, w.live, ready["id"], False)
+    res = w.prof.put(f"/api/classrooms/{w.cid}/participation/settings", json={"absence_exemption_limit": 4}, headers=ORIGIN)
+    assert res.status_code == 200
+
+    table = json.dumps(participation(w), ensure_ascii=False)
+    sheet = csv_bytes(w).decode("utf-8-sig")
+    with world.db() as db:
+        events_text = [
+            r["payload"]
+            for r in db.execute(
+                "SELECT payload FROM events WHERE type IN ('absence_exemption_changed', 'quiz_daily_changed')"
+            )
+        ]
+        nicknames = [r[0] for r in db.execute("SELECT nickname FROM memberships")]
+        assert db.execute("SELECT COUNT(DISTINCT type) FROM events WHERE type IN "
+                          "('absence_exemption_changed', 'quiz_daily_changed')").fetchone()[0] == 2
+    assert len(nicknames) == 3 and len(events_text) >= 3 + 1  # 시드 지정 둘, 해제·지정 둘, 면제 하나 이상
+    for name, text in {"table": table, "csv": sheet, "events": "\n".join(events_text)}.items():
+        assert not EMAIL_SHAPE.search(text), name
+        assert not [e for e in EMAILS if e in text.lower()], name
+        assert not [n for n in nicknames if n in text], name
+    # 이메일을 가져도 되는 표 목록이 이 스펙으로 늘지 않았다
+    assert ALLOWED == {
+        "accounts", "roster_entries", "join_requests", "login_challenges", "mail_outbox", "classroom_assistants",
+    }
