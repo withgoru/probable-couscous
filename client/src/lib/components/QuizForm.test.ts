@@ -94,6 +94,7 @@ describe('퀴즈 폼(AC2)', () => {
 				kind: 'choice',
 				prompt: '안전한 메서드는?',
 				state: 'ready',
+				daily: false,
 				choices: [
 					{ id: 1, label: 'GET', correct: false },
 					{ id: 2, label: 'POST', correct: false },
@@ -109,7 +110,7 @@ describe('퀴즈 폼(AC2)', () => {
 	});
 
 	it('단답 퀴즈를 고치면 선택지 2칸이 비어 있다(객관식으로 바꿀 때)', async () => {
-		setup({ quiz: { id: 4, kind: 'short', prompt: '수도는?', state: 'ready', choices: [], result: null } });
+		setup({ quiz: { id: 4, kind: 'short', prompt: '수도는?', state: 'ready', daily: false, choices: [], result: null } });
 		expect((screen.getByRole('radio', { name: '단답' }) as HTMLInputElement).checked).toBe(true);
 		await fireEvent.click(screen.getByRole('radio', { name: '객관식' }));
 		expect(choiceInputs().map((i) => (i as HTMLInputElement).value)).toEqual(['', '']);
@@ -146,6 +147,7 @@ describe('퀴즈 폼(AC2)', () => {
 				kind: 'choice',
 				prompt: '참인가?',
 				state: 'ready',
+				daily: false,
 				choices: [
 					{ id: 1, label: '예', correct: false },
 					{ id: 2, label: '아니오', correct: true }

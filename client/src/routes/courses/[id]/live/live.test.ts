@@ -1534,6 +1534,7 @@ describe('퀴즈 탭 (005 AC7, AC8)', () => {
 		kind: 'choice' as const,
 		prompt: `문제 ${id}`,
 		state,
+		daily: false,
 		choices: [
 			{ id: id * 10 + 1, label: 'GET', correct: true },
 			{ id: id * 10 + 2, label: 'POST', correct: false }

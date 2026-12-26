@@ -25,6 +25,8 @@ export type Quiz = {
 	kind: QuizKind;
 	prompt: string;
 	state: QuizState;
+	/** 오늘의 퀴즈 지정 여부(008 AC1, AC4). 교수·조교 운영 모양에만 있고 학생·프로젝터 `ShownQuiz`에는 없다. */
+	daily: boolean;
 	choices: { id: number; label: string; correct: boolean }[];
 	result: QuizResult | null;
 };
