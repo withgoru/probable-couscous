@@ -67,6 +67,7 @@ ASSISTANT_DENIED = {
     Action.CLASSROOM_CREATE,
     Action.CLASSROOM_LIST,
     Action.ASSISTANT_MANAGE,
+    Action.PARTICIPATION_MANAGE,
 }
 
 # 쪼갠 새 행동 → 쪼개기 전 행동(교수·학생의 판단이 같아야 한다)

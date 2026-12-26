@@ -28,8 +28,27 @@ def test_c1_attendance_csv_has_no_chat_or_nickname(world):
         assert leaked not in text
 
 
+@pytest.mark.constitution
+def test_c1_participation_csv_has_no_chat_or_nickname(world):
+    prof, cid = make_classroom(world)
+    student = entered_student(world, prof, cid, "s1@x.kr", no="1", name="김철수")
+    sid = make_session(prof, cid)
+    act(prof, cid, sid, "start")
+    msg = post(student, cid, sid, body=BODY).json()["message"]
+    post(prof, cid, sid, body="교수 채팅", key="p")
+    res = prof.get(f"/api/classrooms/{cid}/participation.csv")
+    assert res.status_code == 200
+    text = res.content.decode("utf-8-sig")
+    assert "김철수" in text
+    for leaked in (BODY, "교수 채팅", msg["nickname"]):
+        assert leaked not in text
+
+
 def test_the_only_download_route_is_the_attendance_csv(world):
     # 새 내보내기 경로가 생기면 여기서 알린다(그 경로에도 채팅이 없는지 확인할 것)
     paths = {path for _, path in registered_routes(world.app)} - {"/api/openapi.json"}  # API 설명서는 내보내기가 아니다
     downloads = sorted(p for p in paths if p.endswith((".csv", ".json", ".zip", ".xlsx", "/export")))
-    assert downloads == ["/api/classrooms/{classroom_id}/attendance.csv"]
+    assert downloads == [
+        "/api/classrooms/{classroom_id}/attendance.csv",
+        "/api/classrooms/{classroom_id}/participation.csv",
+    ]
