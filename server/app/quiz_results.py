@@ -187,3 +187,29 @@ def answer_count(db: sqlite3.Connection, classroom_id: int, quiz_id: int) -> int
         "SELECT COUNT(DISTINCT membership_id) FROM quiz_answers WHERE quiz_id = ? AND classroom_id = ?",
         (quiz_id, classroom_id),
     ).fetchone()[0]
+
+
+def daily_opened_count(db: sqlite3.Connection, classroom_id: int) -> int:
+    """시작한 회차 가운데 오늘의 퀴즈로 지정되어 한 번이라도 열린(열림·마감) 퀴즈 수(Q, 008 AC6)."""
+    return db.execute(
+        "SELECT COUNT(*) FROM quizzes q "
+        "JOIN class_sessions s ON s.id = q.session_id AND s.classroom_id = q.classroom_id "
+        "WHERE q.classroom_id = ? AND s.first_started_at IS NOT NULL "
+        "AND q.is_daily = 1 AND q.opened_at IS NOT NULL",
+        (classroom_id,),
+    ).fetchone()[0]
+
+
+def daily_answer_counts(db: sqlite3.Connection, classroom_id: int) -> dict[int, int]:
+    """시작한 회차의 열린 오늘의 퀴즈마다 답이 있는 학생별 횟수(R, 008 AC6). 답을 바꿔도 1."""
+    rows = db.execute(
+        "SELECT a.membership_id, COUNT(DISTINCT a.quiz_id) AS answered "
+        "FROM quiz_answers a "
+        "JOIN quizzes q ON q.id = a.quiz_id AND q.classroom_id = a.classroom_id "
+        "JOIN class_sessions s ON s.id = q.session_id AND s.classroom_id = q.classroom_id "
+        "WHERE a.classroom_id = ? AND s.first_started_at IS NOT NULL "
+        "AND q.is_daily = 1 AND q.opened_at IS NOT NULL "
+        "GROUP BY a.membership_id",
+        (classroom_id,),
+    ).fetchall()
+    return {r["membership_id"]: r["answered"] for r in rows}

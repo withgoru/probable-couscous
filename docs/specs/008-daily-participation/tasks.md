@@ -104,7 +104,7 @@ updated: 2026-12-26
 
 ### 권한 · 참여 데이터 읽기 · 면제 설정 (묶음 3a)
 
-- [ ] **T007. 권한 행동 `participation.manage`와 판단 표**
+- [x] **T007. 권한 행동 `participation.manage`와 판단 표**
   - 대응 AC: AC28
   - 의존: T004
   - 먼저 쓸 테스트: `test_authz_participation.py`
@@ -138,7 +138,7 @@ updated: 2026-12-26
   - 완료 기준: 통과. 출석 판정 규칙을 점수 쪽에 다시 쓰지 않는다.
   - 관련 원칙: C6, C12
 
-- [ ] **T010. 오늘의 퀴즈 응답 횟수(R)와 열린 오늘의 퀴즈 수(Q) 집계**
+- [x] **T010. 오늘의 퀴즈 응답 횟수(R)와 열린 오늘의 퀴즈 수(Q) 집계**
   - 대응 AC: AC6
   - 의존: T001
   - 먼저 쓸 테스트: `test_quiz_daily_counts.py`
@@ -149,7 +149,7 @@ updated: 2026-12-26
   - 완료 기준: 통과. 학생 대응은 `membership_id` 기준 횟수까지만 낸다(대응은 T011).
   - 관련 원칙: C4, C5, C6
 
-- [ ] **T011. `GET …/participation` 참여 데이터**
+- [x] **T011. `GET …/participation` 참여 데이터**
   - 대응 AC: AC7, AC8, AC12, AC16, AC18, AC19
   - 의존: T002, T007, T008, T009, T010
   - 먼저 쓸 테스트: `test_participation_read.py`
@@ -161,7 +161,7 @@ updated: 2026-12-26
   - 완료 기준: 통과. 점수·응답률 문자열은 T002 함수가 만든다. 라우트는 `guard_class(participation.manage)`다.
   - 관련 원칙: C1, C4, C5, C6, C7, C9
 
-- [ ] **T012. 면제 횟수 설정 `PUT …/participation/settings`와 강좌 항목**
+- [x] **T012. 면제 횟수 설정 `PUT …/participation/settings`와 강좌 항목**
   - 대응 AC: AC24, AC25, AC26, AC31
   - 의존: T001, T007
   - 먼저 쓸 테스트: `test_participation_settings.py`
@@ -252,7 +252,7 @@ updated: 2026-12-26
   - 완료 기준: `attendance.py`가 `csv_export`를 쓰고 동작은 한 바이트도 달라지지 않는다.
   - 관련 원칙: C7, C18
 
-- [ ] **T021. `GET …/participation.csv`**
+- [x] **T021. `GET …/participation.csv`**
   - 대응 AC: AC13, AC21, AC22, AC23, AC28
   - 의존: T011, T020
   - 먼저 쓸 테스트: `test_participation_csv.py`

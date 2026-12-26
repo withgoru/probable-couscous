@@ -58,7 +58,7 @@ ClockDep = Annotated[Clock, Depends(_clock)]
 # 007: 채팅 시작 모드는 3단 `chat_start_mode`(free/approval/read_only) 하나로 싣는다
 _ITEM_SQL = f"""
 SELECT c.id, c.name, c.section_name, c.status, c.archived_at, c.created_at, c.attendance_minutes,
-       c.chat_start_mode,
+       c.chat_start_mode, c.absence_exemption_limit,
        (SELECT COUNT(*) FROM roster_entries r
          WHERE r.classroom_id = c.id AND r.removed_at IS NULL) AS student_count,
        (SELECT COUNT(*) FROM class_sessions s

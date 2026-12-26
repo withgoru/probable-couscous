@@ -35,6 +35,7 @@ from app.invites import router as invites_router
 from app.join import router as join_router
 from app.join_requests import router as join_requests_router
 from app.mail import Mailer, MailWorker, OutboxMailer
+from app.participation import router as participation_router
 from app.pending_auth import router as pending_auth_router
 from app.publish_connect import router as publish_connect_router
 from app.publish_github import API_URL, GitHubClient
@@ -207,6 +208,7 @@ def create_app(
     app.include_router(chat_router)
     app.include_router(chat_words_router)
     app.include_router(quizzes_router)
+    app.include_router(participation_router)
     app.include_router(identity_lookups_router)
     app.include_router(invites_router)
     app.include_router(assistants_router)
