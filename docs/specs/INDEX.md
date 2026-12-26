@@ -12,7 +12,7 @@
 | 005-quiz-min | 퀴즈 최소형 | M2 | approved | approved | approved | 완료 |
 | 006-publish | 수업 후 공개 | M3 | approved | approved | approved | 진행 중 |
 | 007-chat-moderation | 채팅 보강(승인제, 필터, 조교) | M2 | approved | approved | approved | 완료 |
-| 008-daily-participation | 데일리퀴즈, 참여 점수 | M3 | approved | approved | approved | 대기 |
+| 008-daily-participation | 데일리퀴즈, 참여 점수 | M3 | approved | approved | approved | 진행 중 |
 | 009-information-architecture | 화면 구조와 이동 (계정·강좌·회차) | M2 | approved | approved | approved | 완료 |
 | 010-class-screen | 수업 화면 개선 (프로젝터 사이드바, 학생 데스크톱 화면, 출석 안내) | M2 | approved | approved | approved | 완료 |
 
@@ -25,3 +25,4 @@
 - `001-classroom-entry` (47/48): `T036` 부하 측정과 수동 확인 기록
 - `002-slide-sync` (53/54): `T052` 실기기에서 초대 링크 복사 확인(사람)
 - `006-publish` (27/28): `T027` 전체 흐름 E2E와 실제 GitHub 확인(자동 E2E 완료, 수동 확인 최종 체크 남음)
+- `008-daily-participation` (3/37): `T004`~`T037` 지정·해제 API부터 E2E·문서 정렬까지(`T001`~`T003` 완료)

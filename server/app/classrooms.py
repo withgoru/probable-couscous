@@ -171,6 +171,7 @@ def _insert_classroom(
     fill: Callable[[sqlite3.Connection, int], None] | None = None,
     attendance_minutes: int = 10,
     chat_start_mode: str = "free",
+    absence_exemption_limit: int = 2,
 ) -> dict:
     """강좌 한 개를 새로 만든다. 새 초대 토큰을 받고 명단과 기록은 비어 있다. 토큰이 겹치면 다시 시도한다.
 
@@ -181,11 +182,11 @@ def _insert_classroom(
             with transaction(db):
                 cursor = db.execute(
                     "INSERT INTO classrooms(owner_github_id, name, section_name, invite_token, "
-                    "source_classroom_id, created_at, attendance_minutes, chat_start_mode) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "source_classroom_id, created_at, attendance_minutes, chat_start_mode, absence_exemption_limit) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         owner, name, section, secrets.token_urlsafe(16), source_id, now, attendance_minutes,
-                        chat_start_mode,
+                        chat_start_mode, absence_exemption_limit,
                     ),
                 )
                 if fill is not None:
@@ -209,10 +210,12 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
     """분반 만들기, 새 학기로 복제. 이름과 분반을 가져오고 명단, 입장 기록, 초대 링크는 새로 시작한다(AC12).
 
     회차와 슬라이드 묶음은 '예정' 상태로 복사한다(002 AC42). 보낸 항목과 위치는 복사하지 않는다.
-    출석 받는 시간과 채팅 시작 모드는 강좌 설정이라 가져간다(003 AC1, 004 AC11). 출석·채팅 기록은 가져가지 않는다.
+    출석 받는 시간, 채팅 시작 모드, 결석 자동 면제 횟수는 강좌 설정이라 가져간다(003 AC1, 004 AC11, 008 AC27).
+    출석·채팅 기록과 응답·점수는 가져가지 않는다.
     """
     source = db.execute(
-        "SELECT name, section_name, attendance_minutes, chat_start_mode FROM classrooms WHERE id = ?",
+        "SELECT name, section_name, attendance_minutes, chat_start_mode, absence_exemption_limit "
+        "FROM classrooms WHERE id = ?",
         (granted.resource.id,),
     ).fetchone()
     name = _clean_name(body.name) if "name" in body.model_fields_set else source["name"]
@@ -240,6 +243,7 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
             fill,
             source["attendance_minutes"],
             source["chat_start_mode"],
+            source["absence_exemption_limit"],
         )
     except HTTPException:
         raise

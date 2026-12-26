@@ -147,7 +147,7 @@ def upgraded(tmp_path):
     old_objects = objects(conn)
     assert all(rows for rows in before.values())  # 시드가 비지 않았다
     applied = migrate(conn, MIGRATIONS_DIR, CLOCK)
-    assert applied == list(NEW_MIGRATIONS)
+    assert applied[: len(NEW_MIGRATIONS)] == list(NEW_MIGRATIONS)  # 뒤 마이그레이션(0012~)이 더 있어도 0010·0011이 먼저다
     yield before, old_objects, conn
     conn.close()
 
@@ -197,7 +197,7 @@ def test_upgrade_twice_is_the_same(upgraded):
     assert objects(conn) == snapshot
     assert dump(conn, "SELECT * FROM chat_listing ORDER BY id") == rows
     versions = [r["version"] for r in conn.execute("SELECT version FROM schema_migrations")]
-    assert versions[-2:] == list(NEW_MIGRATIONS)
+    assert versions[9:11] == list(NEW_MIGRATIONS)
 
 
 def test_upgrade_moves_the_read_only_flags_into_the_three_level_mode(upgraded):

@@ -5,7 +5,10 @@
 (회차는 묶음 없이 생기고, 교수가 다시 올리면 된다). 묶음의 원래 파일 이름·크기·올린 시각은 그대로다.
 
 005: 회차마다 퀴즈와 선택지를 문제·순서·정답 그대로 '준비됨'으로 복사한다(AC6). 열기·마감 시각, 응답,
-보이는 퀴즈는 복사하지 않는다. 새 퀴즈는 원본을 만든 순서대로 새 번호를 받고(목록은 번호 순서), 만든 시각은
+보이는 퀴즈는 복사하지 않는다.
+
+008: 오늘의 퀴즈 지정(`is_daily`)도 퀴즈와 함께 복사한다(AC27). 원본이 마감됐어도 복사본은 준비됨이고 지정이 따라간다.
+회차마다 지정은 최대 하나라 새 회차의 고유 색인과 부딪히지 않는다. 새 퀴즈는 원본을 만든 순서대로 새 번호를 받고(목록은 번호 순서), 만든 시각은
 회차처럼 복제한 시각이다.
 
 001 `classrooms`의 복제가 강좌를 만든 쓰기 트랜잭션 안에서 부른다. 실패하면 그 트랜잭션이 되돌려지고,
@@ -52,13 +55,13 @@ def _copy_quizzes(
 ) -> None:
     """원본 회차의 퀴즈를 새 회차에 '준비됨'으로 만든다. 선택지 자리와 정답 표시는 그대로다."""
     quizzes = db.execute(
-        "SELECT id, kind, prompt FROM quizzes WHERE classroom_id = ? AND session_id = ? ORDER BY id",
+        "SELECT id, kind, prompt, is_daily FROM quizzes WHERE classroom_id = ? AND session_id = ? ORDER BY id",
         (source_id, source_session),
     ).fetchall()
     for quiz in quizzes:
         quiz_id = db.execute(
-            "INSERT INTO quizzes(classroom_id, session_id, kind, prompt, created_at) VALUES (?, ?, ?, ?, ?)",
-            (classroom_id, session_id, quiz["kind"], quiz["prompt"], now),
+            "INSERT INTO quizzes(classroom_id, session_id, kind, prompt, is_daily, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (classroom_id, session_id, quiz["kind"], quiz["prompt"], quiz["is_daily"], now),
         ).lastrowid
         db.execute(
             "INSERT INTO quiz_choices(classroom_id, quiz_id, position, label, is_correct) "
