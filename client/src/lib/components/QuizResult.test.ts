@@ -11,6 +11,7 @@ const CHOICE: Quiz = {
 	kind: 'choice',
 	prompt: '안전한 메서드는?',
 	state: 'closed',
+	daily: false,
 	choices: [
 		{ id: 11, label: 'GET', correct: true },
 		{ id: 12, label: 'POST', correct: false }
@@ -29,6 +30,7 @@ const SHORT: Quiz = {
 	kind: 'short',
 	prompt: '수도는?',
 	state: 'closed',
+	daily: false,
 	choices: [],
 	result: {
 		total: 5,

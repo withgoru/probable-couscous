@@ -211,3 +211,14 @@ describe('결과 보이기 (AC22, AC24)', () => {
 		expect(card().querySelector('[data-quiz-correct]')!.closest('div')!.className).toContain('text-xl');
 	});
 });
+
+describe('오늘의 퀴즈 미노출 회귀 (008 T032, AC5)', () => {
+	it('지정된 퀴즈가 열려도 제목은 "퀴즈" 그대로이고 오늘의 퀴즈 글·배지가 없다', () => {
+		const q = quiz({ count: 3 });
+		mount(q);
+		expect(within(card()).getByRole('heading', { name: '퀴즈' })).toBeTruthy();
+		expect(flat(card())).not.toContain('오늘의 퀴즈');
+		expect(card().querySelector('[data-daily-badge]')).toBeNull();
+		expect('daily' in q).toBe(false);
+	});
+});

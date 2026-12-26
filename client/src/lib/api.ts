@@ -109,6 +109,8 @@ export type Classroom = {
 	attendance_minutes?: number;
 	/** 채팅 시작 모드(004 AC11, 007 AC1). 새 수업이 이 모드로 시작한다. 서버가 주지 않으면 자유. */
 	chat_start_mode?: ChatMode;
+	/** 결석 자동 면제 횟수(008 AC24). 교수 강좌 조회에만 온다(학생·조교는 받지 못한다). */
+	absence_exemption_limit?: number;
 	/** 보관된 강좌를 다시 열 수 있는가(보관 후 6개월 안, 001 AC52·AC53). 서버가 주지 않으면 없다. */
 	can_unarchive?: boolean;
 	/** 삭제할 수 없는 이유(서버 문구 그대로, 001 AC60·AC64). 삭제할 수 있으면 null. */
@@ -1524,4 +1526,87 @@ export type AssistantState = { state: 'login' } | { state: 'entered'; classroom_
 /** 이 기기가 이미 조교로 들어와 있는지. 로그인 유지 중이면 이메일 없이 바로 간다. 링크를 연 뒤에 부른다. */
 export function fetchAssistantState(token: string, fetchFn: FetchFn = fetch): Promise<AssistantState> {
 	return getJson<AssistantState>(fetchFn, assistantEntryUrl(token, '/me'));
+}
+
+// --- 008 오늘의 퀴즈와 참여 점수 (교수 전용) ---------------------------------------------------------------------------
+
+export type ParticipationStudent = {
+	roster_entry_id: number;
+	student_no: string;
+	name: string;
+	attended: number;
+	absent: number;
+	exempted: number;
+	/** 서버가 반올림한 문자열(예: "90", "85.7"). 시작한 회차가 없으면 null(미산정). */
+	score: string | null;
+	daily_answered: number;
+	/** 서버가 반올림한 문자열. 열린 오늘의 퀴즈가 없으면 null(미산정). */
+	daily_rate: string | null;
+};
+
+export type ParticipationData = {
+	started: number;
+	exemption_limit: number;
+	daily_opened: number;
+	live: boolean;
+	students: ParticipationStudent[];
+	server_now: string;
+};
+
+/** 강좌의 참여 점수와 오늘의 퀴즈 응답 현황(008 AC14~AC19). 보관된 강좌에서도 읽는다. */
+export function fetchParticipation(classroomId: number, fetchFn: FetchFn = fetch): Promise<ParticipationData> {
+	return getJson<ParticipationData>(fetchFn, `/api/classrooms/${classroomId}/participation`);
+}
+
+/** 결석 자동 면제 횟수 설정(008 AC24~AC26). 0~100 정수만. 보관된 강좌에서도 바꾼다. */
+export async function setAbsenceExemption(
+	classroomId: number,
+	limit: number,
+	fetchFn: FetchFn = fetch
+): Promise<number> {
+	const data = await sendJson<{ absence_exemption_limit: number }>(
+		fetchFn,
+		`/api/classrooms/${classroomId}/participation/settings`,
+		'PUT',
+		{ absence_exemption_limit: limit }
+	);
+	return data.absence_exemption_limit;
+}
+
+/** 오늘의 퀴즈 지정·해제(008 AC1~AC3). 준비됨 퀴즈만, 한 회차에 최대 1개. */
+export async function setQuizDaily(
+	classroomId: number,
+	sessionId: number,
+	quizId: number,
+	daily: boolean,
+	fetchFn: FetchFn = fetch
+): Promise<Quiz> {
+	const data = await sendJson<{ quiz: Quiz }>(
+		fetchFn,
+		`${quizBase(classroomId, sessionId)}/${quizId}/daily`,
+		'PUT',
+		{ daily }
+	);
+	return data.quiz;
+}
+
+/** 참여 점수 CSV 내려받기 주소(008 AC21). */
+export const participationCsvUrl = (classroomId: number): string => `/api/classrooms/${classroomId}/participation.csv`;
+
+/** 참여 점수 CSV를 받아 저장한다(008 AC21~AC23). 실패하면 이유를 보일 수 있게 ApiError를 올린다. */
+export async function downloadParticipationCsv(
+	classroomId: number,
+	fetchFn: FetchFn = fetch
+): Promise<{ blob: Blob; fileName: string }> {
+	const res = await request(
+		fetchFn,
+		participationCsvUrl(classroomId),
+		{
+			credentials: 'same-origin',
+			headers: { Accept: 'text/csv' }
+		},
+		NO_LIMIT
+	);
+	if (!res.ok) throw await failure(res);
+	return { blob: await res.blob(), fileName: fileNameOf(res, 'participation.csv') };
 }

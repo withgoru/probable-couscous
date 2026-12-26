@@ -81,11 +81,12 @@ afterEach(() => {
 // 마감 시각은 이 기기의 시계 기준으로 아직 멀다(조교 모드는 마감 시각에 맞춰 상태를 다시 받는다)
 const openWindow = { open: true, opened_at: NOW, closes_at: new Date(Date.now() + 600_000).toISOString(), closed_at: null };
 const tally = (window: LiveAttendance['window']): LiveAttendance => ({ window, present: 1, roster: 2, pending: 1 });
-const quiz = (id: number, state: Quiz['state']): Quiz => ({
+const quiz = (id: number, state: Quiz['state'], daily = false): Quiz => ({
 	id,
 	kind: 'choice',
 	prompt: `문제 ${id}`,
 	state,
+	daily,
 	choices: [
 		{ id: id * 10 + 1, label: 'GET', correct: true },
 		{ id: id * 10 + 2, label: 'POST', correct: false }
@@ -268,5 +269,15 @@ describe('돌연변이 확인: 조교 모드가 꺼져 있으면 교수 전용 �
 		render(AttendancePanel, { classroomId: 7, sessionId: 5, attendance: tally(openWindow), offline: false, onStale: vi.fn() });
 		await waitFor(() => expect(calls.length).toBeGreaterThan(0));
 		expect(disallowedCalls(calls).some((c) => c.includes('/attendance/code'))).toBe(true);
+	});
+});
+
+describe('조교 퀴즈 패널 오늘의 퀴즈 표시 (008 T031, AC4)', () => {
+	it('지정된 퀴즈에 오늘의 퀴즈 표시만 보이고 지정·해제 버튼은 없으며 교수 전용 호출도 없다', () => {
+		const live: ProfessorQuizLive = { quizzes: [quiz(1, 'ready', true)], shown: null, connected: 10 };
+		render(ProfessorQuiz, { classroomId: 7, sessionId: 5, quiz: live, offline: false, assistant: true, onChanged: vi.fn() });
+		expect(screen.getByText('오늘의 퀴즈')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /오늘의 퀴즈로 지정|지정 해제/ })).toBeNull();
+		expect(disallowedCalls(calls)).toEqual([]);
 	});
 });

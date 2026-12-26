@@ -14,12 +14,12 @@ afterEach(() => {
 	nav.goto.mockClear();
 });
 
-describe('강좌 탭 줄 (009 AC12, AC32)', () => {
-	it('탭 다섯 개가 정해진 순서로 있고 현재 탭이 선택돼 있다', () => {
+describe('강좌 탭 줄 (009 AC12, AC32, 008 T025)', () => {
+	it('탭 여섯 개가 정해진 순서로 있고 현재 탭이 선택돼 있다', () => {
 		render(CourseTabs, { courseId: 7, current: 'sessions', children: body });
 		const tabs = screen.getAllByRole('tab');
-		expect(tabs.map((t) => t.textContent?.trim())).toEqual(['회차', '수강생', '초대 링크', '수업 후 공개', '설정']);
-		expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false', 'false']);
+		expect(tabs.map((t) => t.textContent?.trim())).toEqual(['회차', '수강생', '초대 링크', '참여', '수업 후 공개', '설정']);
+		expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false']);
 	});
 
 	it('현재 탭은 색 말고도 밑줄과 굵기로 구분된다(선택된 탭만 data-state=active)', () => {
@@ -100,7 +100,7 @@ describe('수강생 탭 대기 건수 (009 T009, AC12)', () => {
 
 	it('다른 탭에는 숫자가 붙지 않고, 수강생 탭이 열려 있어도 숫자가 보인다', () => {
 		render(CourseTabs, { courseId: 7, current: 'roster', waiting: 2, children: body });
-		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 2', '초대 링크', '수업 후 공개', '설정']);
+		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 2', '초대 링크', '참여', '수업 후 공개', '설정']);
 	});
 
 });
@@ -114,9 +114,9 @@ describe('설정 탭 조교 코드 건수 (007 T024, AC21)', () => {
 
 	it('0이면 숫자가 없고, 수강생 건수와 따로 보인다', () => {
 		render(CourseTabs, { courseId: 7, current: 'settings', waiting: 1, assistantCodes: 0, children: body });
-		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 1', '초대 링크', '수업 후 공개', '설정']);
+		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 1', '초대 링크', '참여', '수업 후 공개', '설정']);
 		cleanup();
 		render(CourseTabs, { courseId: 7, current: 'settings', waiting: 1, assistantCodes: 3, children: body });
-		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 1', '초대 링크', '수업 후 공개', '설정 3']);
+		expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['회차', '수강생 1', '초대 링크', '참여', '수업 후 공개', '설정 3']);
 	});
 });

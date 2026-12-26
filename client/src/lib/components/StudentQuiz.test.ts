@@ -742,3 +742,13 @@ describe('마감과 결과 (T021, AC18~AC20)', () => {
 		expect(flat(container)).not.toContain('정답:');
 	});
 });
+
+describe('오늘의 퀴즈 미노출 회귀 (008 T032, AC5)', () => {
+	it('지정된 퀴즈가 열려도 제목은 "퀴즈" 그대로이고 오늘의 퀴즈 글·배지가 없다', () => {
+		const { container } = mount(CHOICE);
+		expect(screen.getByRole('heading', { name: '퀴즈' })).toBeTruthy();
+		expect(container.textContent).not.toContain('오늘의 퀴즈');
+		expect(container.querySelector('[data-daily-badge]')).toBeNull();
+		expect('daily' in CHOICE).toBe(false);
+	});
+});

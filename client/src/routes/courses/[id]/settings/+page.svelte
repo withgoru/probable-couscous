@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { cloneClassroom, type Classroom } from '#lib/api.js';
+	import AbsenceExemptionSettings from '#lib/components/AbsenceExemptionSettings.svelte';
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
 	import AssistantSettings from '#lib/components/AssistantSettings.svelte';
 	import AttendanceSettings from '#lib/components/AttendanceSettings.svelte';
@@ -76,9 +77,10 @@
 	{#if classroom}
 		<!-- 강좌 설정: 출석 받는 시간(003 AC1)과 채팅 시작 방식(004 AC11). 강좌가 바뀌면 새로 시작한다 -->
 		{#key classroom.id}
-			<div class="grid gap-4 lg:grid-cols-2">
+			<div class="grid min-w-0 gap-4 lg:grid-cols-2">
 				<AttendanceSettings classroomId={classroom.id} minutes={classroom.attendance_minutes} {archived} />
 				<ChatStartModeSettings classroomId={classroom.id} mode={classroom.chat_start_mode} {archived} />
+				<AbsenceExemptionSettings classroomId={classroom.id} limit={classroom.absence_exemption_limit} {archived} />
 				<ChatWordsSettings classroomId={classroom.id} {archived} />
 				<AssistantSettings classroomId={classroom.id} {archived} />
 			</div>

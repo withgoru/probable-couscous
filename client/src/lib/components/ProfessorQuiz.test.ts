@@ -16,6 +16,7 @@ const quiz = (id: number, over: Partial<Quiz> = {}): Quiz => ({
 	kind: 'choice',
 	prompt: `문제 ${id}`,
 	state: 'ready',
+	daily: false,
 	choices: [
 		{ id: id * 10 + 1, label: 'GET', correct: true },
 		{ id: id * 10 + 2, label: 'POST', correct: false }
@@ -929,5 +930,24 @@ describe('조교 모드 (007 AC25, AC28)', () => {
 		await waitFor(() => expect(api.runQuiz).toHaveBeenCalledWith(7, 5, 1, 'open'));
 		expect(screen.queryByRole('button', { name: /만들기|고치기|수정|삭제|지우기/ })).toBeNull();
 		expect(container.querySelector('a[href^="/courses"]')).toBeNull();
+	});
+
+	it('오늘의 퀴즈 표시(아이콘+글)는 교수·조교 모두 보이고 지정·해제 버튼은 없다 (008 T031, AC4)', async () => {
+		const view = show({ quiz: live([quiz(1, { daily: true }), quiz(2, { daily: false })]) });
+		expect(rows()[0].querySelector('[data-daily-badge]')?.textContent?.trim()).toBe('오늘의 퀴즈');
+		expect(rows()[1].querySelector('[data-daily-badge]')).toBeNull();
+		expect(screen.queryByRole('button', { name: /오늘의 퀴즈로 지정|지정 해제/ })).toBeNull();
+
+		await view.rerender({
+			classroomId: 7,
+			sessionId: 5,
+			quiz: live([quiz(1, { daily: false }), quiz(2, { daily: true })]),
+			offline: false,
+			assistant: true,
+			onChanged
+		});
+		expect(rows()[0].querySelector('[data-daily-badge]')).toBeNull();
+		expect(rows()[1].querySelector('[data-daily-badge]')?.textContent?.trim()).toBe('오늘의 퀴즈');
+		expect(screen.queryByRole('button', { name: /오늘의 퀴즈로 지정|지정 해제/ })).toBeNull();
 	});
 });

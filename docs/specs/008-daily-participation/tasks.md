@@ -287,7 +287,7 @@ updated: 2026-12-26
 
 ### 클라이언트 기반 · 참여 탭 · 면제 카드 (묶음 5a)
 
-- [ ] **T024. 클라이언트 기반: API 함수·타입, `Quiz.daily`**
+- [x] **T024. 클라이언트 기반: API 함수·타입, `Quiz.daily`**
   - 대응 AC: 없음 (기반, plan "클라이언트 변경")
   - 의존: T005, T011, T012
   - 먼저 쓸 테스트: `participationApi.test.ts`
@@ -297,14 +297,14 @@ updated: 2026-12-26
   - 완료 기준: `npm run check`·Vitest 통과.
   - 관련 원칙: C16, C17
 
-- [ ] **T025. 강좌 탭 '참여' 추가와 탭 순서 단정 시험 갱신**
+- [x] **T025. 강좌 탭 '참여' 추가와 탭 순서 단정 시험 갱신**
   - 대응 AC: AC14
   - 의존: T024
   - 먼저 쓸 테스트: `routes.test.ts`, `CourseTabs.test.ts`, `e2e/ia-flow.spec.ts`, `e2e/helpers.ts`의 탭 단정을 **먼저** 새 순서(회차 / 수강생 / 초대 링크 / 참여 / 수업 후 공개 / 설정)로 바꿔 실패시킨다. 보관된 강좌에서도 탭이 보이고 숫자 배지가 없다(`layout-archived.test.ts`). `courseTabOf('/courses/1/participation')`이 `participation`이다.
   - 완료 기준: `COURSE_TABS`에 `{ slug: 'participation', label: '참여' }`를 `invite`와 `publish` 사이에 더하고 기존 탭 시험이 모두 통과한다(CI가 같은 PR에서 초록).
   - 관련 원칙: C14, C18
 
-- [ ] **T026. 참여 표 컴포넌트 `ParticipationTable.svelte`**
+- [x] **T026. 참여 표 컴포넌트 `ParticipationTable.svelte`**
   - 대응 AC: AC8, AC16, AC17, AC19, AC20
   - 의존: T024
   - 먼저 쓸 테스트: `ParticipationTable.test.ts`
@@ -316,7 +316,7 @@ updated: 2026-12-26
   - 완료 기준: Vitest 통과.
   - 관련 원칙: C4, C9, C14
 
-- [ ] **T027. 참여 탭 화면: 요약·안내·다시 불러오기·10초 갱신·오류**
+- [x] **T027. 참여 탭 화면: 요약·안내·다시 불러오기·10초 갱신·오류**
   - 대응 AC: AC15, AC18
   - 의존: T025, T026
   - 먼저 쓸 테스트: `participation.test.ts`
@@ -327,7 +327,7 @@ updated: 2026-12-26
   - 완료 기준: Vitest 통과. 라우트는 `routes/courses/[id]/participation/`.
   - 관련 원칙: C12, C14
 
-- [ ] **T028. 참여 점수 CSV 내려받기 버튼**
+- [x] **T028. 참여 점수 CSV 내려받기 버튼**
   - 대응 AC: AC15, AC21, AC23
   - 의존: T027, T021
   - 먼저 쓸 테스트: `ParticipationDownload.test.ts` (`AttendanceDownload` 패턴)
@@ -335,7 +335,7 @@ updated: 2026-12-26
   - 완료 기준: Vitest 통과.
   - 관련 원칙: C12, C14
 
-- [ ] **T029. 설정 탭 '결석 자동 면제 횟수' 카드**
+- [x] **T029. 설정 탭 '결석 자동 면제 횟수' 카드**
   - 대응 AC: AC24, AC25, AC26
   - 의존: T024, T012
   - 먼저 쓸 테스트: `AbsenceExemptionSettings.test.ts` (`AttendanceSettings` 구조)
@@ -349,7 +349,7 @@ updated: 2026-12-26
 
 ### 지정 UI · 운영 화면 표시 (묶음 5b)
 
-- [ ] **T030. 회차 화면 퀴즈 구역의 지정·해제 UI**
+- [x] **T030. 회차 화면 퀴즈 구역의 지정·해제 UI**
   - 대응 AC: AC1, AC2, AC3
   - 의존: T024, T004
   - 먼저 쓸 테스트: `QuizZone` 시험 확장
@@ -361,7 +361,7 @@ updated: 2026-12-26
   - 완료 기준: Vitest 통과.
   - 관련 원칙: C14, C16
 
-- [ ] **T031. 교수·조교 수업 화면의 '오늘의 퀴즈' 표시**
+- [x] **T031. 교수·조교 수업 화면의 '오늘의 퀴즈' 표시**
   - 대응 AC: AC4
   - 의존: T024, T005
   - 먼저 쓸 테스트: `ProfessorQuiz.test.ts`·`assistantPanels.test.ts` 확장
@@ -369,7 +369,7 @@ updated: 2026-12-26
   - 완료 기준: Vitest 통과.
   - 관련 원칙: C14
 
-- [ ] **T032. 학생·프로젝터 화면에 오늘의 퀴즈 표시가 없다 (클라이언트 회귀)**
+- [x] **T032. 학생·프로젝터 화면에 오늘의 퀴즈 표시가 없다 (클라이언트 회귀)**
   - 대응 AC: AC5
   - 의존: T031
   - 먼저 쓸 테스트: `StudentQuiz.test.ts`, `ProjectorQuiz.test.ts` 확장

@@ -21,7 +21,7 @@ test('강좌 주소를 열면 회차 탭이 열리고, 방향키와 뒤로 가�
 	await expect(page).toHaveURL(new RegExp(`/courses/${room.id}/sessions$`));
 	await noTransitions(page);
 
-	const names = ['회차', '수강생', '초대 링크', '수업 후 공개', '설정'];
+	const names = ['회차', '수강생', '초대 링크', '참여', '수업 후 공개', '설정'];
 	await expect(page.getByRole('tab')).toHaveText(names);
 	await expect(page.getByRole('tab', { name: '회차' })).toHaveAttribute('aria-selected', 'true');
 

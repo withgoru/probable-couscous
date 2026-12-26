@@ -97,8 +97,15 @@ export async function openMaterials(page: Page) {
 	await expect(page.getByRole('tab', { name: /^자료/ })).toHaveAttribute('aria-selected', 'true');
 }
 
-export type CourseTab = 'sessions' | 'roster' | 'invite' | 'publish' | 'settings';
-const TAB_NAMES: Record<CourseTab, string> = { sessions: '회차', roster: '수강생', invite: '초대 링크', publish: '수업 후 공개', settings: '설정' };
+export type CourseTab = 'sessions' | 'roster' | 'invite' | 'participation' | 'publish' | 'settings';
+const TAB_NAMES: Record<CourseTab, string> = {
+	sessions: '회차',
+	roster: '수강생',
+	invite: '초대 링크',
+	participation: '참여',
+	publish: '수업 후 공개',
+	settings: '설정'
+};
 
 /**
  * 009 T021. 강좌의 탭(또는 회차 화면 `sessions/<번호>`)을 새 주소로 연다. 옛 `/admin` 주소 대신 쓴다.
