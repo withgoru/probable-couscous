@@ -19,7 +19,14 @@
 {#if students.length === 0}
 	<p class="text-sm text-muted-foreground">수강생이 없습니다. 수강생 탭에서 명단을 올려 주세요.</p>
 {:else}
-	<div class="min-w-0 overflow-x-auto rounded-md border border-border">
+	<!-- 좁은 화면에서는 표만 가로로 스크롤한다. 키보드로 스크롤하려면 이 영역이 초점을 받아야 한다(WCAG 2.1.1) -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		role="region"
+		aria-label="참여 점수 표"
+		tabindex="0"
+		class="relative min-w-0 overflow-x-auto rounded-md border border-border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+	>
 		<table class="w-full min-w-[44rem] border-collapse text-sm">
 			<thead>
 				<tr class="border-b border-border bg-muted/50 text-left">
@@ -43,21 +50,21 @@
 						<td class="h-11 px-3 text-right whitespace-nowrap tabular-nums">{s.exempted}</td>
 						<td class="h-11 px-3 text-right whitespace-nowrap tabular-nums">
 							{#if s.score === null}
-								<span aria-label="미산정">-</span>
+								<span aria-hidden="true">-</span><span class="sr-only">미산정</span>
 							{:else}
 								{s.score}점
 							{/if}
 						</td>
 						<td class="h-11 px-3 text-right whitespace-nowrap tabular-nums">
 							{#if dailyOpened === 0}
-								<span aria-label="미산정">-</span>
+								<span aria-hidden="true">-</span><span class="sr-only">미산정</span>
 							{:else}
 								{s.daily_answered} / {dailyOpened}
 							{/if}
 						</td>
 						<td class="h-11 px-3 text-right whitespace-nowrap tabular-nums">
 							{#if s.daily_rate === null}
-								<span aria-label="미산정">-</span>
+								<span aria-hidden="true">-</span><span class="sr-only">미산정</span>
 							{:else}
 								{s.daily_rate}%
 							{/if}

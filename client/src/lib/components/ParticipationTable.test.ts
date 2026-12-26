@@ -64,8 +64,14 @@ describe('참여 점수 표 (008 T026, AC8·AC16·AC17·AC19·AC20·AC34)', () =
 			students: [student(1, { attended: 0, absent: 0, exempted: 0, score: null, daily_answered: 0, daily_rate: null })]
 		});
 		const cells = screen.getAllByRole('cell').map((c) => c.textContent?.trim());
-		expect(cells).toEqual(['20240001', '학생1', '0 / 0', '0', '0', '-', '-', '-']);
-		expect(screen.getAllByLabelText('미산정')).toHaveLength(3);
+		expect(cells).toEqual(['20240001', '학생1', '0 / 0', '0', '0', '-미산정', '-미산정', '-미산정']);
+		const marks = screen.getAllByText('미산정');
+		expect(marks).toHaveLength(3);
+		for (const mark of marks) {
+			expect(mark.classList.contains('sr-only')).toBe(true);
+			expect(mark.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
+			expect(mark.previousElementSibling?.textContent).toBe('-');
+		}
 	});
 
 	it('수강생이 0명이면 안내 문구를 보이고 표가 없다', () => {
