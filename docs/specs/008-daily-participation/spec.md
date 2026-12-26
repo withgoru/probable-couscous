@@ -2,7 +2,7 @@
 id: 008-daily-participation
 title: 오늘의 퀴즈와 참여 점수
 milestone: M3
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 depends_on: [001-classroom-entry, 003-attendance, 004-chat-identity, 005-quiz-min, 006-publish, 007-chat-moderation, 009-information-architecture]
 screens: [교수 관리 페이지(Admin), 교수 수업 화면(Main)]
 updated: 2026-12-25
