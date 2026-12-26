@@ -28,7 +28,7 @@ updated: 2026-12-26
 
 ### 기반 · 산술 · 복제 (묶음 1)
 
-- [ ] **T001. 마이그레이션 `0012_daily_participation.sql`과 스키마 시험**
+- [x] **T001. 마이그레이션 `0012_daily_participation.sql`과 스키마 시험**
   - 대응 AC: AC2, AC3, AC24, AC25 (DB 수준 경계. 처리기는 T004·T012)
   - 의존: 없음
   - 먼저 쓸 테스트: `test_daily_schema.py`
@@ -42,7 +42,7 @@ updated: 2026-12-26
   - 완료 기준: CI(Python 3.12 SQLite)와 로컬에서 통과. 새 표·새 의존성이 없다.
   - 관련 원칙: C5, C6, C13, C17
 
-- [ ] **T002. 참여 점수 산술 `participation_core.py`**
+- [x] **T002. 참여 점수 산술 `participation_core.py`**
   - 대응 AC: AC7, AC8, AC9
   - 의존: 없음
   - 먼저 쓸 테스트: `test_participation_core.py` (DB·시계 없는 순수 함수)
@@ -53,7 +53,7 @@ updated: 2026-12-26
   - 완료 기준: 단위 시험 통과. `round()`·부동소수점을 쓰지 않는다(소스 검사).
   - 관련 원칙: C6, C16
 
-- [ ] **T003. 복제에 면제 횟수와 오늘의 퀴즈 지정 복사**
+- [x] **T003. 복제에 면제 횟수와 오늘의 퀴즈 지정 복사**
   - 대응 AC: AC27
   - 의존: T001
   - 먼저 쓸 테스트: `test_clone_daily.py`
