@@ -182,11 +182,11 @@
 	}
 </script>
 
-<section class="card" aria-labelledby="quiz-heading">
-	<div class="card-header">
+<section class="card min-w-0" aria-labelledby="quiz-heading">
+	<div class="card-header min-w-0">
 		<h2 id="quiz-heading" class="card-title text-xl" tabindex="-1" bind:this={heading}>퀴즈</h2>
 	</div>
-	<div class="card-content flex flex-col gap-4">
+	<div class="card-content flex min-w-0 flex-col gap-4">
 		{#if loadError}
 			<ErrorNotice title="퀴즈를 불러오지 못했습니다." hint="네트워크 연결을 확인하고 다시 시도해 주세요." />
 			<button type="button" class="btn btn-outline self-start" onclick={load}><Icon name="refresh" />다시 불러오기</button>
@@ -207,11 +207,11 @@
 				{/if}
 				<ol bind:this={list} aria-label="퀴즈 목록" class="flex flex-col divide-y divide-border">
 					{#each quizzes as quiz (quiz.id)}
-						<li data-quiz={quiz.id} class="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
+						<li data-quiz={quiz.id} class="flex min-w-0 flex-col gap-3 py-3 first:pt-0 last:pb-0">
 							{#if editing === quiz.id}
 								<QuizForm {quiz} onSave={save} onCancel={() => closeForm()} />
 							{:else}
-								<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+								<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
 									<div class="flex min-w-0 flex-1 flex-col gap-1">
 										<!-- 문제 앞부분: 화면에는 한 줄로 자르고 읽는 도구에는 전체 글이 간다. 결과를 펼치면 전체 글을 보인다 -->
 										<p class="font-medium {expanded.includes(quiz.id) ? 'break-words whitespace-pre-wrap' : 'truncate'}">{quiz.prompt}</p>
@@ -236,7 +236,7 @@
 										</button>
 									{/if}
 									{#if canEdit(quiz) || canDelete(quiz) || canToggleDaily(quiz)}
-										<div class="flex flex-none flex-wrap gap-2">
+										<div class="flex max-w-full min-w-0 flex-wrap gap-2">
 											{#if canToggleDaily(quiz)}
 												<button
 													type="button"
