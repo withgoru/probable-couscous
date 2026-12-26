@@ -250,9 +250,15 @@ def session_table(db: sqlite3.Connection, classroom_id: int, session_id: int) ->
     }
 
 
-def attendance_book(db: sqlite3.Connection, classroom_id: int) -> tuple[list[str], list[tuple[str, str, list[bool]]]]:
-    """강좌 전체 출석부(AC24, AC25): 한 번이라도 시작한 회차의 이름(회차 순서)과, 지금 명단 학생마다
-    (학번, 이름, 회차별 출석 여부). 수기 출석도 출석이다. 부르는 쪽이 읽기 트랜잭션 하나로 묶는다."""
+def attendance_matrix(
+    db: sqlite3.Connection, classroom_id: int
+) -> tuple[list[tuple[int, str]], list[tuple[int, str, str, list[bool]]]]:
+    """강좌의 출석 행렬(008 T009): 시작한 회차 `(id, title)`(회차 순서)과 지금 명단 학생마다
+    `(roster_entry_id, 학번, 이름, 회차별 출석 여부)`. 수기 출석도 출석이다.
+
+    출석 판정(`mark_view`·`attendance_status`)은 이 한 곳만 거친다. 회차마다 `latest_marks`를 한 번 읽어
+    쿼리 수가 학생 수에 비례하지 않는다(`S + 2`). 부르는 쪽이 읽기 트랜잭션 하나로 묶는다.
+    """
     sessions = db.execute(
         "SELECT id, title FROM class_sessions WHERE classroom_id = ? AND first_started_at IS NOT NULL "
         "ORDER BY sort_order, id",
@@ -265,10 +271,20 @@ def attendance_book(db: sqlite3.Connection, classroom_id: int) -> tuple[list[str
     last = [latest_marks(db, classroom_id, s["id"]) for s in sessions]  # 회차마다 한 번(학생마다가 아니다)
     students = [
         (
+            r["id"],
             r["student_no"],
             r["name"],
             [mark_view(marks.get(r["id"]))["status"] != AttendanceStatus.ABSENT.value for marks in last],
         )
         for r in roster
     ]
-    return [s["title"] for s in sessions], students
+    return [(s["id"], s["title"]) for s in sessions], students
+
+
+def attendance_book(db: sqlite3.Connection, classroom_id: int) -> tuple[list[str], list[tuple[str, str, list[bool]]]]:
+    """강좌 전체 출석부(AC24, AC25): 한 번이라도 시작한 회차의 이름(회차 순서)과, 지금 명단 학생마다
+    (학번, 이름, 회차별 출석 여부). 수기 출석도 출석이다. 부르는 쪽이 읽기 트랜잭션 하나로 묶는다."""
+    sessions, students = attendance_matrix(db, classroom_id)
+    return [title for _id, title in sessions], [
+        (student_no, name, attended) for _entry_id, student_no, name, attended in students
+    ]
