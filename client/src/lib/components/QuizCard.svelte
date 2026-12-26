@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { ApiError, createQuiz, deleteQuiz, editQuiz, fetchQuizzes, type ClassSession, type QuizInput } from '#lib/api.js';
+	import { ApiError, createQuiz, deleteQuiz, editQuiz, fetchQuizzes, setQuizDaily, type ClassSession, type QuizInput } from '#lib/api.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -28,12 +28,19 @@
 
 	const EMPTY = '이 회차에는 퀴즈가 없습니다. 퀴즈를 만들어 수업을 준비하세요.';
 	const KIND = { choice: '객관식', short: '단답' } as const;
+	const ONE_DAILY = '오늘의 퀴즈는 회차마다 하나입니다. 지정을 먼저 해제해 주세요.';
+	const DAILY_SET_FAILED = '지정하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.';
+	const DAILY_UNSET_FAILED = '해제하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.';
+	const DAILY_DONE = '오늘의 퀴즈로 지정했습니다.';
+	const DAILY_REMOVED = '오늘의 퀴즈 지정을 해제했습니다.';
 
 	let quizzes = $state<Quiz[] | null>(null);
 	let loadError = $state(false);
 	// 열린 폼: 'new'(만들기) 또는 고치는 퀴즈 번호
 	let editing = $state<'new' | number | null>(null);
 	let deleting = $state<Quiz | null>(null);
+	let dailyBusy = $state<number | null>(null);
+	let dailyNotice = $state<string | null>(null);
 	// 결과를 펼친 마감 퀴즈들(AC25). 끝난 회차·보관된 강좌에서도 된다
 	let expanded = $state<number[]>([]);
 	const toggle = (id: number) => (expanded = expanded.includes(id) ? expanded.filter((x) => x !== id) : [...expanded, id]);
@@ -47,6 +54,9 @@
 	const canCreate = $derived(!archived && session.status !== 'ended');
 	const canEdit = (q: Quiz) => !archived && q.state === 'ready' && session.status !== 'ended';
 	const canDelete = (q: Quiz) => !archived && q.state === 'ready';
+	const canToggleDaily = (q: Quiz) => !archived && q.state === 'ready' && session.status !== 'ended';
+	const dailyQuizId = $derived(quizzes?.find((q) => q.daily)?.id ?? null);
+	const otherDailySet = (q: Quiz) => dailyQuizId !== null && dailyQuizId !== q.id;
 
 	async function load() {
 		try {
@@ -142,8 +152,33 @@
 				: { title: '퀴즈를 지우지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
 		}
 		quizzes = (quizzes ?? []).filter((q) => q.id !== target.id);
+		if (target.daily) dailyNotice = null;
 		changed();
 		return null;
+	}
+
+	async function toggleDaily(target: Quiz) {
+		if (dailyBusy !== null || !canToggleDaily(target)) return;
+		const want = !target.daily;
+		if (want && otherDailySet(target)) return;
+		dailyBusy = target.id;
+		notice = null;
+		dailyNotice = null;
+		saved?.clear();
+		try {
+			const updated = await setQuizDaily(classroomId, session.id, target.id, want);
+			quizzes = (quizzes ?? []).map((q) => (q.id === target.id ? updated : q));
+			dailyNotice = want ? DAILY_DONE : DAILY_REMOVED;
+		} catch (e) {
+			if (isConflict(e)) {
+				await refresh(e);
+				notice = (e as ApiError).message;
+			} else {
+				notice = e instanceof ApiError && e.status < 500 ? e.message : want ? DAILY_SET_FAILED : DAILY_UNSET_FAILED;
+			}
+		} finally {
+			dailyBusy = null;
+		}
 	}
 </script>
 
@@ -159,9 +194,17 @@
 			<p class="text-sm text-muted-foreground">불러오는 중…</p>
 		{:else}
 			{#if notice}<ErrorNotice title={notice} />{/if}
+			{#if dailyNotice}
+				<p role="status" class="flex items-center gap-1 text-sm text-success-text">
+					<Icon name="check" class="size-4 shrink-0" />{dailyNotice}
+				</p>
+			{/if}
 			{#if quizzes.length === 0}
 				<p class="text-sm text-muted-foreground">{EMPTY}</p>
 			{:else}
+				{#if dailyQuizId !== null && quizzes.some((q) => canToggleDaily(q) && q.id !== dailyQuizId)}
+					<p id="daily-one-hint" class="text-sm text-muted-foreground">{ONE_DAILY}</p>
+				{/if}
 				<ol bind:this={list} aria-label="퀴즈 목록" class="flex flex-col divide-y divide-border">
 					{#each quizzes as quiz (quiz.id)}
 						<li data-quiz={quiz.id} class="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
@@ -175,6 +218,9 @@
 										<div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 											<span>{KIND[quiz.kind]}</span>
 											<QuizStateBadge state={quiz.state} />
+											{#if quiz.daily}
+												<span data-daily-badge class="badge badge-info"><Icon name="star" class="size-3.5" />오늘의 퀴즈</span>
+											{/if}
 										</div>
 									</div>
 									{#if quiz.state === 'closed'}
@@ -189,8 +235,20 @@
 											{#if expanded.includes(quiz.id)}<Icon name="nav-arrow-up" />결과 접기{:else}<Icon name="nav-arrow-down" />결과 펼치기{/if}
 										</button>
 									{/if}
-									{#if canEdit(quiz) || canDelete(quiz)}
-										<div class="flex flex-none gap-2">
+									{#if canEdit(quiz) || canDelete(quiz) || canToggleDaily(quiz)}
+										<div class="flex flex-none flex-wrap gap-2">
+											{#if canToggleDaily(quiz)}
+												<button
+													type="button"
+													class="btn btn-outline min-h-11"
+													data-action="daily"
+													disabled={editing !== null || dailyBusy !== null || (!quiz.daily && otherDailySet(quiz))}
+													aria-describedby={!quiz.daily && otherDailySet(quiz) ? 'daily-one-hint' : undefined}
+													onclick={() => toggleDaily(quiz)}
+												>
+													{quiz.daily ? '지정 해제' : '오늘의 퀴즈로 지정'}
+												</button>
+											{/if}
 											{#if canEdit(quiz)}
 												<button type="button" class="btn btn-outline" data-action="edit" disabled={editing !== null} onclick={() => ((editing = quiz.id), (notice = null))}>
 													고치기

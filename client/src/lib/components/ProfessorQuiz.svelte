@@ -250,6 +250,9 @@
 						<div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
 							<span>{KIND[item.kind]}</span>
 							<QuizStateBadge state={item.state} />
+							{#if item.daily}
+								<span data-daily-badge class="badge badge-info"><Icon name="star" class="size-3.5" />오늘의 퀴즈</span>
+							{/if}
 							<!-- 지금 프로젝터·학생 화면에 카드가 있다. 다른 기기에서 바뀌어도 읽어 알리지 않는다 -->
 							{#if isShown(item.id)}
 								<span class="badge badge-outline"><Icon name="presentation" class="size-3.5" />{resultShown(item.id) ? '결과 공개' : '화면에 표시'}</span>

@@ -15,16 +15,17 @@ describe('수업 중 화면(메뉴바 없음, 002 AC12, AC21)', () => {
 	});
 });
 
-describe('강좌 탭 주소 (009 T008)', () => {
-	it('탭은 회차 / 수강생 / 초대 링크 / 수업 후 공개 / 설정 순서다', () => {
-		expect(COURSE_TABS.map((t) => t.label)).toEqual(['회차', '수강생', '초대 링크', '수업 후 공개', '설정']);
-		expect(COURSE_TABS.map((t) => t.slug)).toEqual(['sessions', 'roster', 'invite', 'publish', 'settings']);
+describe('강좌 탭 주소 (009 T008, 008 T025)', () => {
+	it('탭은 회차 / 수강생 / 초대 링크 / 참여 / 수업 후 공개 / 설정 순서다', () => {
+		expect(COURSE_TABS.map((t) => t.label)).toEqual(['회차', '수강생', '초대 링크', '참여', '수업 후 공개', '설정']);
+		expect(COURSE_TABS.map((t) => t.slug)).toEqual(['sessions', 'roster', 'invite', 'participation', 'publish', 'settings']);
 	});
 
 	it('탭 주소에서 현재 탭을 돌려준다(하위 주소 포함)', () => {
 		expect(courseTabOf('/courses/7/sessions')).toBe('sessions');
 		expect(courseTabOf('/courses/7/sessions/')).toBe('sessions');
 		expect(courseTabOf('/courses/7/sessions/12')).toBe('sessions');
+		expect(courseTabOf('/courses/7/participation')).toBe('participation');
 		expect(courseTabOf('/courses/7/publish')).toBe('publish');
 		expect(courseTabOf('/courses/7/settings')).toBe('settings');
 	});

@@ -1340,8 +1340,8 @@ describe('퀴즈 (005 T014)', () => {
 	const open = (id = 1) => ({ id, kind: 'choice', prompt: '안전한 메서드는?', choices: CHOICES, state: 'open', result_shown: false });
 	const studentLive = (shown: unknown) => ({ ...structuredClone(LIVE), quiz: { shown } }) as LiveState;
 	const QUIZZES = [
-		{ id: 1, kind: 'choice', prompt: '안전한 메서드는?', state: 'open', choices: [], result: { total: 0, choices: [], correct_percent: null } },
-		{ id: 2, kind: 'short', prompt: '수도는?', state: 'ready', choices: [], result: null }
+		{ id: 1, kind: 'choice', prompt: '안전한 메서드는?', state: 'open', daily: false, choices: [], result: { total: 0, choices: [], correct_percent: null } },
+		{ id: 2, kind: 'short', prompt: '수도는?', state: 'ready', daily: false, choices: [], result: null }
 	];
 	const profLive = () =>
 		({ ...structuredClone(LIVE), quiz: { quizzes: structuredClone(QUIZZES), shown: { id: 1, result_shown: false }, connected: 3 } }) as LiveState;

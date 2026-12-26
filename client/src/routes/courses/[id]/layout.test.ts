@@ -203,7 +203,7 @@ describe('강좌 레이아웃의 탭 줄 (009 T008)', () => {
 	it('탭 주소에서는 탭 줄을 보이고 현재 탭을 연다', () => {
 		state.url = new URL('http://localhost/courses/7/roster');
 		render(Layout, { data: data(), children: body });
-		expect(screen.getAllByRole('tab')).toHaveLength(5);
+		expect(screen.getAllByRole('tab')).toHaveLength(6);
 		expect(screen.getByRole('tab', { selected: true }).textContent).toContain('수강생');
 		expect(screen.getByRole('tabpanel').textContent).toContain('본문');
 	});

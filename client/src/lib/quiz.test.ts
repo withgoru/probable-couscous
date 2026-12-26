@@ -11,6 +11,7 @@ const QUIZ: Quiz = {
 	kind: 'choice',
 	prompt: '안전한 메서드는?',
 	state: 'closed',
+	daily: false,
 	choices: CHOICES,
 	result: {
 		total: 10,

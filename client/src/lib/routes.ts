@@ -8,6 +8,7 @@ export const COURSE_TABS = [
 	{ slug: 'sessions', label: '회차' },
 	{ slug: 'roster', label: '수강생' },
 	{ slug: 'invite', label: '초대 링크' },
+	{ slug: 'participation', label: '참여' },
 	{ slug: 'publish', label: '수업 후 공개' },
 	{ slug: 'settings', label: '설정' }
 ] as const;

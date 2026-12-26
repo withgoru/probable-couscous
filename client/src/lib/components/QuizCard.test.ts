@@ -2,13 +2,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ fetchQuizzes: vi.fn(), createQuiz: vi.fn(), editQuiz: vi.fn(), deleteQuiz: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchQuizzes: vi.fn(), createQuiz: vi.fn(), editQuiz: vi.fn(), deleteQuiz: vi.fn(), setQuizDaily: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({
 	...(await original<object>()),
 	fetchQuizzes: api.fetchQuizzes,
 	createQuiz: api.createQuiz,
 	editQuiz: api.editQuiz,
-	deleteQuiz: api.deleteQuiz
+	deleteQuiz: api.deleteQuiz,
+	setQuizDaily: api.setQuizDaily
 }));
 
 import { ApiError, type ClassSession } from '#lib/api.js';
@@ -31,6 +32,7 @@ const quiz = (id: number, state: Quiz['state'], extra: Partial<Quiz> = {}): Quiz
 	kind: 'choice',
 	prompt: `문제 ${id}`,
 	state,
+	daily: false,
 	choices: [
 		{ id: id * 10, label: 'GET', correct: true },
 		{ id: id * 10 + 1, label: 'POST', correct: false }
@@ -516,5 +518,73 @@ describe('저장 알림 (002 AC52)', () => {
 		const region = screen.getByRole('status');
 		for (const el of [items()[0], screen.getByRole('button', { name: '퀴즈 만들기' })])
 			expect(el.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+});
+
+describe('오늘의 퀴즈 지정·해제 (008 T030, AC1~AC3·AC34)', () => {
+	it('준비됨 퀴즈를 즉시 지정하고 다른 퀴즈는 비활성+안내, 해제·삭제 시 사라진다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready'), quiz(2, 'ready')]);
+		api.setQuizDaily
+			.mockResolvedValueOnce(quiz(1, 'ready', { daily: true }))
+			.mockResolvedValueOnce(quiz(1, 'ready', { daily: false }));
+		setup('scheduled');
+		await waitFor(() => expect(items()).toHaveLength(2));
+
+		const [first, second] = items();
+		const btn1 = within(first).getByRole('button', { name: '오늘의 퀴즈로 지정' });
+		expect(btn1.className).toContain('min-h-11');
+		await fireEvent.click(btn1);
+		await waitFor(() => expect(api.setQuizDaily).toHaveBeenCalledWith(7, 5, 1, true));
+		expect(await screen.findByText('오늘의 퀴즈로 지정했습니다.')).toBeTruthy();
+		expect(first.querySelector('[data-daily-badge]')?.textContent).toContain('오늘의 퀴즈');
+		expect((within(second).getByRole('button', { name: '오늘의 퀴즈로 지정' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.getByText('오늘의 퀴즈는 회차마다 하나입니다. 지정을 먼저 해제해 주세요.')).toBeTruthy();
+
+		await fireEvent.click(within(first).getByRole('button', { name: '지정 해제' }));
+		await waitFor(() => expect(api.setQuizDaily).toHaveBeenCalledWith(7, 5, 1, false));
+		expect(first.querySelector('[data-daily-badge]')).toBeNull();
+		expect((within(second).getByRole('button', { name: '오늘의 퀴즈로 지정' }) as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	it('끝난 회차·보관 강좌·열림/마감 퀴즈에는 지정 버튼이 없다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'open', { daily: true }), quiz(2, 'closed'), quiz(3, 'ready')]);
+		setup('ended');
+		await waitFor(() => expect(items()).toHaveLength(3));
+		expect(screen.queryByRole('button', { name: /오늘의 퀴즈로 지정|지정 해제/ })).toBeNull();
+		expect(items()[0].querySelector('[data-daily-badge]')?.textContent).toContain('오늘의 퀴즈');
+
+		cleanup();
+		setup('scheduled', true);
+		await waitFor(() => expect(items()).toHaveLength(3));
+		expect(screen.queryByRole('button', { name: /오늘의 퀴즈로 지정|지정 해제/ })).toBeNull();
+	});
+
+	it('지정된 준비됨 퀴즈를 삭제하면 표시가 사라진다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready', { daily: true })]);
+		api.deleteQuiz.mockResolvedValue(undefined);
+		setup('scheduled');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		expect(items()[0].querySelector('[data-daily-badge]')).toBeTruthy();
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
+		await waitFor(() => expect(screen.queryByText('오늘의 퀴즈')).toBeNull());
+	});
+
+	it('네트워크 실패와 409(이미 연 퀴즈) 시 안내를 보이고 409면 목록을 다시 받는다', async () => {
+		api.fetchQuizzes
+			.mockResolvedValueOnce([quiz(1, 'ready')])
+			.mockResolvedValueOnce([quiz(1, 'open')]);
+		api.setQuizDaily
+			.mockRejectedValueOnce(new TypeError('offline'))
+			.mockRejectedValueOnce(new ApiError(409, '이미 연 퀴즈는 지정을 바꿀 수 없습니다.'));
+		setup('live');
+		await waitFor(() => expect(items()).toHaveLength(1));
+
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '오늘의 퀴즈로 지정' }));
+		expect(await screen.findByText('지정하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.')).toBeTruthy();
+
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '오늘의 퀴즈로 지정' }));
+		expect(await screen.findByText('이미 연 퀴즈는 지정을 바꿀 수 없습니다.')).toBeTruthy();
+		await waitFor(() => expect(api.fetchQuizzes).toHaveBeenCalledTimes(2));
 	});
 });
