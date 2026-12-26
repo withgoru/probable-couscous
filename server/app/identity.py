@@ -97,6 +97,20 @@ def roster_entry_of(db: sqlite3.Connection, classroom_id: int, membership_id: in
     return row["roster_entry_id"] if row else None
 
 
+def live_roster_by_membership(db: sqlite3.Connection, classroom_id: int) -> dict[int, int]:
+    """이 강좌의 멤버십 번호 → 이어진 **지금 명단의** 항목 번호(`roster_entry_of`와 같은 조건, 008 T008).
+
+    명단에서 빠진 항목에 이어진 멤버십은 들지 않는다. 다시 넣은 학생은 다시 입장해 새 항목에 이어질 때 들어온다.
+    """
+    rows = db.execute(
+        "SELECT i.membership_id, i.roster_entry_id FROM member_identities i "
+        "JOIN roster_entries r ON r.id = i.roster_entry_id AND r.classroom_id = i.classroom_id AND r.removed_at IS NULL "
+        "WHERE i.classroom_id = ?",
+        (classroom_id,),
+    ).fetchall()
+    return {r["membership_id"]: r["roster_entry_id"] for r in rows}
+
+
 def membership_of_entry(db: sqlite3.Connection, classroom_id: int, roster_entry_id: int) -> int | None:
     """이 명단 항목에 이어진 멤버십 번호(입장한 적이 없으면 None). 출석을 바꾼 뒤 그 학생에게 알릴 때 쓴다."""
     row = db.execute(
