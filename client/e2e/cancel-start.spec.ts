@@ -160,7 +160,9 @@ test('준비 요약을 보고 시작해 넘기다 취소하면 학생은 대기,
 
 		// 더보기에서 취소한다. 서버가 응답한 뒤 1초 안에 두 화면이 바뀐다
 		await teacher.getByRole('button', { name: '더보기' }).click();
-		await teacher.getByRole('menuitem', { name: '수업 시작 취소' }).click();
+		const cancel = teacher.getByRole('menuitem', { name: '수업 시작 취소' });
+		await expect(cancel).not.toHaveAttribute('aria-disabled', 'true'); // 취소할 수 있는지 서버에 묻는 동안은 꺼져 있다
+		await cancel.click();
 		const confirmed = teacher.waitForResponse((r) => r.url().includes('/cancel-start') && r.request().method() === 'POST');
 		await teacher.getByRole('alertdialog').getByRole('button', { name: '수업 시작 취소' }).click();
 		expect((await confirmed).status()).toBe(200);

@@ -131,4 +131,39 @@ describe('참여 탭 페이지 (008 T027, AC8·AC14~AC19·AC34)', () => {
 		expect(screen.getByText('김일')).toBeTruthy();
 		expect(screen.getByText('90점')).toBeTruthy();
 	});
+
+	it('불러오는 중에 강좌를 바꾸면 앞 강좌의 늦은 응답을 버리고 버튼이 다시 눌린다(C5)', async () => {
+		let finish!: (d: ParticipationData) => void;
+		api.fetchParticipation.mockReturnValueOnce(new Promise<ParticipationData>((r) => (finish = r)));
+		const view = show(DATA());
+		await fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+
+		const other = DATA({ students: [{ ...DATA().students[0], roster_entry_id: 2, name: '박다른' }] });
+		await view.rerender({
+			data: {
+				me: { github_id: 1, login: 'prof' },
+				classroom: { ...CLASSROOM, id: 8 },
+				sessions: [],
+				sessionsFailed: false,
+				notice: null,
+				participation: other,
+				participationFailed: false
+			}
+		} as never);
+		expect(screen.getByRole('button', { name: '다시 불러오기' }).getAttribute('aria-disabled')).toBe('false');
+
+		finish(DATA());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(screen.getByText('박다른')).toBeTruthy();
+		expect(screen.queryByText('김일')).toBeNull();
+	});
+
+	it('불러오는 중에 다시 눌러도 요청은 한 번이다', async () => {
+		api.fetchParticipation.mockReturnValue(new Promise(() => {}));
+		show(DATA());
+		const button = screen.getByRole('button', { name: '다시 불러오기' });
+		await fireEvent.click(button);
+		await fireEvent.click(button);
+		expect(api.fetchParticipation).toHaveBeenCalledTimes(1);
+	});
 });

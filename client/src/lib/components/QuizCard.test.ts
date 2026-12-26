@@ -48,6 +48,8 @@ function setup(status: ClassSession['status'] = 'scheduled', archived = false) {
 }
 // 퀴즈 한 줄씩(고치기 폼 안의 선택지 목록은 빼고)
 const items = () => [...screen.getByRole('list', { name: '퀴즈 목록' }).querySelectorAll<HTMLElement>(':scope > li')];
+// 저장 알림 영역(지정 알림 영역과 따로 있다)
+const savedRegion = () => document.querySelector<HTMLElement>('[role="status"]:not([data-daily-notice])')!;
 
 beforeEach(() => {
 	for (const fn of Object.values(api)) fn.mockReset();
@@ -440,7 +442,7 @@ describe('저장 알림 (002 AC52)', () => {
 		api.fetchQuizzes.mockResolvedValue([]);
 		setup();
 		await screen.findByText(/퀴즈가 없습니다/);
-		expect(screen.getByRole('status').textContent?.trim()).toBe('');
+		expect(savedRegion().textContent?.trim()).toBe('');
 	});
 
 	it('만들기에 성공하면 알린다', async () => {
@@ -451,7 +453,7 @@ describe('저장 알림 (002 AC52)', () => {
 		await fireEvent.input(within(form).getByRole('textbox', { name: '문제' }), { target: { value: '새 문제' } });
 		await fireEvent.click(within(form).getByRole('button', { name: '저장' }));
 		expect(await screen.findByText(SAVED)).toBeTruthy();
-		expect(screen.getByRole('status').textContent).toContain(SAVED);
+		expect(savedRegion().textContent).toContain(SAVED);
 	});
 
 	it('고치기에 성공하면 알린다', async () => {
@@ -515,7 +517,7 @@ describe('저장 알림 (002 AC52)', () => {
 		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
 		setup();
 		await waitFor(() => expect(items()).toHaveLength(1));
-		const region = screen.getByRole('status');
+		const region = savedRegion();
 		for (const el of [items()[0], screen.getByRole('button', { name: '퀴즈 만들기' })])
 			expect(el.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
@@ -568,6 +570,45 @@ describe('오늘의 퀴즈 지정·해제 (008 T030, AC1~AC3·AC34)', () => {
 		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
 		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' }));
 		await waitFor(() => expect(screen.queryByText('오늘의 퀴즈')).toBeNull());
+	});
+
+	it('지정 알림 영역은 처음부터 있고, 고치기·만들기·지우기를 시작하면 글이 비워진다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready')]);
+		api.setQuizDaily.mockImplementation((_c: number, _s: number, _q: number, daily: boolean) => Promise.resolve(quiz(1, 'ready', { daily })));
+		setup('scheduled');
+		const region = document.querySelector('[data-daily-notice]')!;
+		expect(region.getAttribute('role')).toBe('status');
+		expect(region.textContent?.trim()).toBe('');
+		await waitFor(() => expect(items()).toHaveLength(1));
+
+		const toggle = async () => {
+			await fireEvent.click(items()[0].querySelector('[data-action="daily"]')!);
+			await waitFor(() => expect(region.textContent).toContain('오늘의 퀴즈'));
+			expect(document.querySelector('[data-daily-notice]')).toBe(region);
+		};
+		await toggle();
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '고치기' }));
+		expect(region.textContent?.trim()).toBe('');
+		await fireEvent.click(screen.getByRole('button', { name: '취소' }));
+
+		await toggle();
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지우기' }));
+		expect(region.textContent?.trim()).toBe('');
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+
+		await toggle();
+		await fireEvent.click(screen.getByRole('button', { name: '퀴즈 만들기' }));
+		expect(region.textContent?.trim()).toBe('');
+	});
+
+	it('해제에 실패하면 해제 실패 안내를 보이고 지정은 그대로다', async () => {
+		api.fetchQuizzes.mockResolvedValue([quiz(1, 'ready', { daily: true })]);
+		api.setQuizDaily.mockRejectedValue(new TypeError('offline'));
+		setup('scheduled');
+		await waitFor(() => expect(items()).toHaveLength(1));
+		await fireEvent.click(within(items()[0]).getByRole('button', { name: '지정 해제' }));
+		expect(await screen.findByText('해제하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.')).toBeTruthy();
+		expect(items()[0].querySelector('[data-daily-badge]')).toBeTruthy();
 	});
 
 	it('네트워크 실패와 409(이미 연 퀴즈) 시 안내를 보이고 409면 목록을 다시 받는다', async () => {
