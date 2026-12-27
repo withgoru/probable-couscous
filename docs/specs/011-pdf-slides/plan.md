@@ -30,8 +30,8 @@ updated: 2026-12-27
 
 | 표 | 주요 열 | 비고 |
 |---|---|---|
-| `course_pdfs` | id, classroom_id, original_name, size_bytes, page_count, uploaded_at, removed_at | 강좌 원본. 파일 `DATA_DIR/pdfs/{classroom}/{id}.pdf` |
-| `session_pdf_links` | id, classroom_id, session_id, course_pdf_id, first_page, last_page, **as_slides**, public, slice_bytes, created_at, removed_at | 회차당 살아 있는 행 하나(부분 고유 색인). 범위나 원본이 바뀌면 새 id → 회차 PDF `pdfs/{classroom}/slices/{id}.pdf`(불변) |
+| `course_pdfs` | id, classroom_id, original_name, size_bytes, page_count(NULL 허용), **backfill_status**, uploaded_at, removed_at | 강좌 원본. 파일 `DATA_DIR/pdfs/{classroom}/{id}.pdf` |
+| `session_pdf_links` | id, classroom_id, session_id, course_pdf_id, first_page, last_page(NULL 허용), **as_slides**, public, slice_bytes(NULL 허용), **backfill_status**, created_at, removed_at | 회차당 살아 있는 행 하나(부분 고유 색인). 범위나 원본이 바뀌면 새 id → 회차 PDF `pdfs/{classroom}/slices/{id}.pdf`(불변) |
 
 - **슬라이드 종류**는 따로 저장하지 않습니다. 살아 있는 `decks` 행이 있으면 Slidev, 살아 있는 `as_slides=1` 연결이 있으면 PDF입니다. 둘이 함께 있지 못하게 두 표의 트리거와 한 트랜잭션의 해제로 막습니다(AC6).
 - `as_slides=0`은 "수업에는 Slidev를 띄우고 PDF는 006 공개용으로만 연결"입니다. 006에서는 Slidev 묶음과 PDF를 함께 공개할 수 있어 그 동작을 유지합니다(AC6).
@@ -44,18 +44,38 @@ updated: 2026-12-27
 - `session_pdfs`의 살아 있는 행을 `course_pdfs`와 `session_pdf_links`(전체 범위, `as_slides=0`, `public=0`)로 옮깁니다. **두 표의 id를 기존 id로** 해서 파일을 옮기지 않고, 지난 공개 선택(`selection.pdf`)의 "체크됨" 표시도 유지합니다.
 - `as_slides=0`인 이유: 지금까지 학생에게 보인 적이 없는 파일이 이전만으로 수업 화면에 나가면 안 됩니다(C3).
 - 새 상한(100MB·500쪽)은 올리기에만 적용하고 이전한 파일은 그대로 둡니다(AC26).
-- SQL은 쪽수와 회차 PDF를 만들 수 없으므로 `page_count`, `slice_bytes`는 비워 두고 시작 뒤 배경 작업(실패하면 처음 쓸 때)에서 채웁니다. 읽을 수 없는 파일(암호·손상)은 "다시 올려 주세요" 상태로 두고 학생·공개 경로에 내지 않습니다.
+- SQL 마이그레이션은 쪽수를 알 수 없으므로 `page_count`, **`last_page`**, `slice_bytes`를 NULL로 두고 `backfill_status='pending'`으로 넣습니다. `last_page`가 NULL이면 "마지막 쪽까지"이고, 새로 만드는 연결은 API가 항상 값을 채웁니다. 시작 뒤 배경 작업이 채웁니다("회차 PDF 배경 생성").
 - `session_pdfs` 표는 되돌리기용으로 남기고 더 쓰지 않습니다. 강좌 정리(`purge.PUBLISH_TABLES`)에는 그대로 둡니다.
 - 마이그레이션 전 DB 백업을 배포 절차에 적습니다.
+
+### 회차 PDF 배경 생성
+
+이전한 자료와 교체 뒤의 연결은 회차 PDF를 배경 작업 하나가 **차례대로** 만듭니다. `backfill_status`는 `pending`(아직 없음), `ready`, `unreadable`(영구 실패) 셋입니다. `course_pdfs`의 값은 쪽수, `session_pdf_links`의 값은 회차 PDF의 상태입니다.
+
+- 작업은 살아 있는 `pending` 행만 다룹니다(쪽 범위가 문서를 넘는 연결은 제외). 시작할 때와 새 `pending` 행이 생길 때 돕니다.
+- 손상·암호·해석 불가·파일 없음·시간 초과·메모리 초과는 `unreadable`로 저장해 **다시 시도하지 않습니다**. 교수가 다시 올리거나 범위를 다시 저장해야 새 행이 `pending`이 됩니다. 디스크 부족 같은 일시 오류는 `pending`으로 두고 다음 시작 때 다시 합니다.
+- 회차 PDF는 **임시 파일**에 만듭니다. 쓰기 트랜잭션 안에서 연결과 원본이 아직 살아 있는지(`removed_at IS NULL`) 다시 확인한 뒤에만 `slices/{id}.pdf`로 옮기고 `slice_bytes`, `last_page`, `ready`를 기록합니다. 그 사이 교체·해제·삭제됐으면 임시 파일을 지웁니다.
+- `ready`가 아니면 수업·학생·공개에 쓰지 않고, 화면은 "만드는 중" 또는 "다시 올려 주세요"를 보입니다. 상태가 바뀌면 `session.updated`를 알립니다.
+- 트리거는 `page_count`, `last_page`, `slice_bytes`가 NULL에서 값으로 한 번, `backfill_status`가 `pending`에서 `ready`·`unreadable`로 한 번 바뀌는 것만 허용합니다.
+
+### PDF 교체(`PUT /pdfs/{pdf_id}`)
+
+1. 새 파일을 올리기 검사(30초)로 확인합니다. 실패하면 아무것도 바뀌지 않습니다.
+2. 한 트랜잭션에서 새 `course_pdfs` 행을 만들고 이전 행과 그 연결을 `removed_at` 처리한 뒤, 쓰던 회차마다 **새 `link_id`** 연결(`first_page`, `last_page`, `as_slides`는 그대로, `public=0`, `pending`)을 넣고 위치를 `1/0`으로 되돌립니다. 이전 회차 PDF는 고쳐 쓰지 않습니다.
+3. 새 문서 쪽수를 넘는 범위의 회차는 회차 PDF를 만들지 않고 **열람 불가("범위를 다시 지정해 주세요")** 로 표시합니다(`last_page > page_count`로 판정).
+4. 응답은 영향받은 회차와 상태를 돌려줍니다. 회차 PDF는 요청 안에서 만들지 않고 배경 생성이 하나씩 만듭니다. **30초 상한은 회차마다** 적용하며, 한 회차가 시간 초과면 그 회차만 `unreadable`이고 나머지는 계속합니다.
+5. 커밋 뒤 이전 원본과 이전 회차 PDF 파일을 지웁니다.
 
 ### 회차 PDF 만들기(`pdf_slice.py`)
 
 `add_page`만으로는 안전하지 않습니다(실측, 위험 1). 다음을 모두 적용합니다.
 
+0. 상위 `/Pages` 트리에서 상속되는 `/Resources`, `/MediaBox`, `/CropBox`, `/Rotate`를 `/Parent`를 따라 **먼저 해석해 쪽에 복사**합니다. 그 다음 아래를 적용합니다.
 1. 쪽 사전은 **허용 목록**만 복사: `/Type`, `/Contents`, `/Resources`, `/MediaBox`, `/CropBox`, `/Rotate`, `/Group`. 주석(`/Annots`)·동작(`/AA`)·썸네일·메타데이터는 버립니다.
 2. `/Resources`는 그 쪽 내용이 이름으로 부르는 항목만 남깁니다(Form XObject, 패턴, Type3 글꼴 안까지 재귀).
-3. 새 문서로 씁니다. 원본의 문서 정보, 책갈피, 첨부, 자바스크립트, 구조 트리는 복사하지 않습니다.
-4. 해석할 수 없는 구조를 만나면 만들지 않고 실패합니다(fail closed).
+3. 남기는 객체(리소스, XObject, 글꼴 등) **안의** `/Metadata`(XMP), `/PieceInfo`, `/StructParents`, `/StructParent`도 재귀로 지웁니다.
+4. 새 문서로 씁니다. `PdfWriter`가 기본으로 넣는 `/Info`(Producer)는 `writer.metadata = None`으로 뺍니다(7.4.2에서 확인). 원본의 문서 정보, 책갈피, 첨부, 자바스크립트, 구조 트리는 복사하지 않습니다.
+5. 해석할 수 없는 구조를 만나면 만들지 않고 실패합니다(fail closed).
 
 그 결과 회차 PDF에서는 쪽 안의 링크와 **주석으로 넣은 도장·글상자가 사라집니다**. 미리 보기가 같은 파일을 보여 주므로 교수가 수업 전에 확인할 수 있습니다.
 
@@ -68,7 +88,7 @@ updated: 2026-12-27
 ### 복제(AC25)
 
 - `POST /api/classrooms/{cid}/clone` 본문에 `materials: "include" | "exclude"`를 더합니다. 보내지 않으면 `include`(지금 동작), 다른 값은 422입니다.
-- `include`: 살아 있는 `course_pdfs`와 `session_pdf_links`를 새 번호로 만들고 원본·회차 PDF 파일을 새 강좌 폴더에 복사합니다. `as_slides`와 범위는 그대로, `public=0`. Slidev 묶음은 지금처럼 복사합니다. 실패하면 강좌와 둔 파일을 모두 되돌립니다. 원본 파일이 없는 자료는 건너뜁니다.
+- `include`: 살아 있는 `course_pdfs`와 `session_pdf_links`를 새 번호로 만들고 원본·회차 PDF 파일을 새 강좌 폴더에 복사합니다. `as_slides`와 범위는 그대로, `public=0`. Slidev 묶음은 지금처럼 복사합니다. 실패하면 강좌와 둔 파일을 모두 되돌립니다. 원본 파일이 없는 자료는 건너뜁니다. `unreadable`인 이전 PDF와 그 연결도 건너뜁니다. `pending`은 `pending`으로 복사해 배경 생성이 만듭니다.
 - `exclude`: `session_clone.copy_sessions`가 묶음·PDF·연결을 건너뜁니다. 회차·퀴즈·금칙어·설정은 같습니다.
 - 화면: `ClassroomForm`을 복제에 쓸 때만 라디오 두 개("자료 제외(템플릿만)", "자료 포함(전체 복사한 뒤 수정)")를 보이고, 미리 고르지 않으며 고르기 전에는 **만들기**를 쓸 수 없습니다. 값이 바뀌면 저장 안 한 입력으로 봅니다. 새 강좌 만들기 폼은 그대로입니다.
 
@@ -157,7 +177,7 @@ Starlette `FileResponse`로 내려 Range(206·416·If-Range)를 지원합니다(
 - 공개 후보 `pdf`의 id는 연결 id입니다. 미리 보기에 파일 이름, 쪽 범위, **회차 PDF 크기**를 보입니다. 확인 상자(`pdf_notes_confirmed`)와 `resolve_pdf` 흐름은 유지합니다(AC18).
 - 올리는 바이트는 **교수가 미리 본 회차 PDF 그대로**입니다. 공개할 때 원본을 읽지 않습니다. 경로는 지금처럼 `published/…/slides.pdf`(AC19).
 - 범위·원본이 바뀌면 연결 id가 바뀌어 `compute_snapshot`이 `stale`이 됩니다.
-- 회차 PDF가 없으면 한 번 다시 만들고, 실패하면 GitHub에 아무것도 올리지 않고 시도·실패 결과(`pdf_slice`)를 기록한 뒤 spec 문구를 보입니다(C3).
+- 회차 PDF가 없으면(`pending` 또는 파일 유실) 한 번 만들고(`unreadable`·범위 초과는 후보에서 막음), 실패하면 GitHub에 아무것도 올리지 않고 시도·실패 결과(`pdf_slice`)를 기록한 뒤 spec 문구를 보입니다(C3).
 - 기존 상한(300개 파일, 합계 60MB)은 그대로입니다. 회차 PDF가 넘으면 "범위를 줄이거나 다시 내보내 주세요"를 안내합니다. 60MB 이하라도 GitHub API 업로드가 되는지는 위험 6.
 - C2: `publish_build`의 입력은 여전히 바이트 하나입니다. 학생 데이터 조회가 늘지 않습니다.
 - C17: 새 서버 의존성은 `pypdf` 하나입니다.

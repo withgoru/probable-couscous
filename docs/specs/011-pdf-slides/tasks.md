@@ -28,7 +28,7 @@ updated: 2026-12-27
 - [ ] **T002. 회차 PDF 잘라 내기와 누출 회귀**
   - 대응 AC: AC17, AC21
   - 의존: T001
-  - 먼저 쓸 테스트: `test_pdf_slice_leak.py`(`constitution` C3): 범위 밖 표식(쪽 내용, 링크 대상, 주석, 공유 XObject·Form 중첩, 문서 정보, 첨부, 책갈피)이 결과 바이트(압축 해제 포함)에 하나도 없고 범위 안 쪽의 글자는 남는다. 해석할 수 없는 구조는 결과 없이 실패한다.
+  - 먼저 쓸 테스트: `test_pdf_slice_leak.py`(`constitution` C3): 범위 밖 표식(쪽 내용, 링크 대상, 주석, 공유 XObject·Form 중첩, 문서 정보, 첨부, 책갈피)이 결과 바이트(압축 해제 포함)에 하나도 없고 범위 안 쪽의 글자는 남는다. 해석할 수 없는 구조는 결과 없이 실패한다. 상위 `/Pages`에서 상속되는 `/Resources`·`/MediaBox`·`/CropBox`·`/Rotate`가 결과에 그대로 적용된다. 유지 객체 안의 `/Metadata`(XMP)·`/PieceInfo`·`/StructParents`와 출력의 `/Info`(Producer)가 없다.
   - 완료 기준: plan "회차 PDF 만들기" 1~4 적용. 인공 fixture와 함께 내보내기 도구 흉내 fixture(상속 리소스 포함)가 통과.
   - 관련 원칙: C3, C5
 
@@ -67,22 +67,22 @@ updated: 2026-12-27
 - [ ] **T007. 마이그레이션 `0013_course_pdfs.sql`과 006 데이터 이전**
   - 대응 AC: AC26, AC22
   - 의존: 없음
-  - 먼저 쓸 테스트: `test_course_pdf_schema.py`: 006 PDF(살아 있는 것·지운 것)가 있는 0012 DB에 적용하면 살아 있는 것만 같은 id의 `course_pdfs`·전체 범위 연결(`as_slides=0`, `public=0`)이 되고 기존 행은 그대로. `foreign_key_check`, 회차당 연결 하나, 묶음과 `as_slides=1` 동시 금지, 다른 강좌 참조 거절.
-  - 완료 기준: 두 번 적용해도 같다. 새 표에 `classroom_id`가 있고 이메일 열이 없다.
+  - 먼저 쓸 테스트: `test_course_pdf_schema.py`: 006 PDF(살아 있는 것·지운 것)가 있는 0012 DB에 적용하면 살아 있는 것만 같은 id의 `course_pdfs`·전체 범위 연결(`as_slides=0`, `public=0`)이 되고 기존 행은 그대로. `foreign_key_check`, 회차당 연결 하나, 묶음과 `as_slides=1` 동시 금지, 다른 강좌 참조 거절. 이전한 행은 `page_count`·`last_page`·`slice_bytes`가 NULL, `backfill_status='pending'`이다. 트리거는 NULL→값, `pending`→`ready`·`unreadable` 한 번만 허용한다.
+  - 완료 기준: 두 번 적용해도 같다. 새 표에 `classroom_id`가 있고 이메일 열이 없다. `test_c7_email_scan.py`가 새 표를 두고 통과한다.
   - 관련 원칙: C5, C6, C7, C13
 
 - [ ] **T008. 이전 자료의 쪽수·회차 PDF 채우기**
   - 대응 AC: AC26, AC16
   - 의존: T002, T003, T007
-  - 먼저 쓸 테스트: `test_course_pdf_backfill.py`: 시작 뒤 `page_count`·`slice_bytes`·회차 PDF가 채워지고, 손상·암호·파일 없음은 "다시 올려 주세요" 상태로 남아 학생·공개에 쓰이지 않으며 다른 항목은 계속된다. 500쪽 초과 기존 파일도 처리한다. 재시작해도 한 번만 만든다.
+  - 먼저 쓸 테스트: `test_course_pdf_backfill.py`: 시작 뒤 `page_count`·`slice_bytes`·회차 PDF가 채워지고, 손상·암호·파일 없음은 "다시 올려 주세요" 상태로 남아 학생·공개에 쓰이지 않으며 다른 항목은 계속된다. 500쪽 초과 기존 파일도 처리한다. 재시작해도 한 번만 만든다. `unreadable`은 재시작해도 다시 시도하지 않고 일시 오류는 `pending`으로 남는다. 만드는 도중 연결·원본이 `removed_at` 처리되면 `slices/`로 옮기지 않고 임시 파일을 지운다.
   - 완료 기준: 배경 작업이 요청 처리를 막지 않는다. 배포 전 DB 백업 절차를 적는다.
   - 관련 원칙: C3, C12, C13
 
 - [ ] **T009. 강좌 PDF API와 권한**
   - 대응 AC: AC1, AC3, AC4, AC5, AC20
-  - 의존: T003, T007
-  - 먼저 쓸 테스트: `test_course_pdfs.py`·`test_authz_course_pdf.py`: 올리기·목록·교체·삭제, 100MB 초과 413(받는 도중 중단), 실패 시 이전 파일 유지, 쓰는 회차 목록 409와 `confirmed`, 수업 중 409, 교체 시 `public=0`·위치 `1/0`·범위 초과 연결은 열지 않음. 다른 교수·조교·학생은 "이 강좌에 대한 권한이 없습니다."
-  - 완료 기준: `Action.COURSE_PDF_MANAGE`, 라우트 전수 시험 통과, `events`에 파일 이름 없음. `pdf_max_bytes` 기본값 100MB, `pdf_max_pages` 500.
+  - 의존: T003, T007, T008
+  - 먼저 쓸 테스트: `test_course_pdfs.py`·`test_authz_course_pdf.py`: 올리기·목록·교체·삭제, 100MB 초과 413(받는 도중 중단), 실패 시 이전 파일 유지, 쓰는 회차 목록 409와 `confirmed`, 수업 중 409, 교체 시 `public=0`·위치 `1/0`·범위 초과 연결은 열지 않음. 다른 교수·조교·학생은 "이 강좌에 대한 권한이 없습니다." 교체하면 쓰던 회차마다 새 `link_id`가 생기고 회차 PDF가 배경에서 다시 만들어진다. 범위 초과 회차는 열람 불가 표시이고 만들지 않는다. 여러 회차 중 하나가 30초를 넘으면 그 회차만 `unreadable`이고 나머지는 `ready`다. 이전 파일은 지워진다.
+  - 완료 기준: `Action.COURSE_PDF_MANAGE`, 라우트 전수 시험 통과, `events`에 파일 이름 없음. `pdf_max_bytes` 기본값 100MB, `pdf_max_pages` 500. `test_authz_assistant.py`의 `ASSISTANT_DENIED`에 `COURSE_PDF_MANAGE`를 더해 통과한다. 배경 생성은 T008의 작업을 재사용한다.
   - 관련 원칙: C5, C6, C8
 
 - [ ] **T010. 회차 공개용 PDF 연결 API**
@@ -95,7 +95,7 @@ updated: 2026-12-27
 - [ ] **T011. 삭제·정리·복제**
   - 대응 AC: AC22, AC25
   - 의존: T010
-  - 먼저 쓸 테스트: `test_course_pdf_purge.py`·`test_clone_materials.py`: 회차 삭제는 연결·회차 PDF만, 강좌 삭제·6개월 정리는 행과 파일 전부. `materials` 생략·`include`는 원본·범위·`as_slides`를 새 번호와 파일로 복사(`public=0`), 원본 불변. `exclude`는 묶음·PDF·연결이 없고 회차·퀴즈·설정은 있다. 그 밖의 값 422, 중간 실패는 행·파일 모두 되돌림.
+  - 먼저 쓸 테스트: `test_course_pdf_purge.py`·`test_clone_materials.py`: 회차 삭제는 연결·회차 PDF만, 강좌 삭제·6개월 정리는 행과 파일 전부. `materials` 생략·`include`는 원본·범위·`as_slides`를 새 번호와 파일로 복사(`public=0`), 원본 불변. `exclude`는 묶음·PDF·연결이 없고 회차·퀴즈·설정은 있다. 그 밖의 값 422, 중간 실패는 행·파일 모두 되돌림. `include` 복제는 `unreadable` 이전 PDF와 그 연결을 건너뛰고 나머지는 복사한다(`pending`은 `pending`으로).
   - 완료 기준: 기존 `test_clone_*.py`·정리 시험 통과.
   - 관련 원칙: C5, C11
 
