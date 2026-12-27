@@ -379,7 +379,7 @@ updated: 2026-12-26
 
 ### E2E · 접근성 (묶음 6)
 
-- [ ] **T033. E2E: 지정 → 수업 → 열기·응답·마감 → 참여 탭 → CSV**
+- [x] **T033. E2E: 지정 → 수업 → 열기·응답·마감 → 참여 탭 → CSV**
   - 대응 AC: AC4, AC5, AC6, AC7, AC11, AC21
   - 의존: T021, T027, T028, T029, T030, T031, T032
   - 먼저 쓸 테스트: `e2e/daily-participation.spec.ts`
@@ -388,7 +388,7 @@ updated: 2026-12-26
   - 완료 기준: Playwright 통과.
   - 관련 원칙: C13, C18
 
-- [ ] **T034. E2E: 조교·학생·다른 교수 접근 거절**
+- [x] **T034. E2E: 조교·학생·다른 교수 접근 거절**
   - 대응 AC: AC28, AC29, AC30
   - 의존: T033
   - 먼저 쓸 테스트: `e2e/daily-participation-authz.spec.ts`
@@ -397,7 +397,7 @@ updated: 2026-12-26
   - 완료 기준: Playwright 통과.
   - 관련 원칙: C8, C9
 
-- [ ] **T035. 접근성: 키보드·390px·axe**
+- [x] **T035. 접근성: 키보드·390px·axe**
   - 대응 AC: AC20, AC34
   - 의존: T033
   - 먼저 쓸 테스트: `e2e/daily-participation-a11y.spec.ts`

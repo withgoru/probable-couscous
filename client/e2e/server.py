@@ -44,6 +44,8 @@ class FakeGitHub:
         return f"{redirect_uri}?code=kim&state={state}"
 
     def exchange(self, code: str, redirect_uri: str) -> GitHubProfile:
+        if code == "lee":  # 008 T034: 다른 교수 거절을 보려면 콜백에 code=lee를 직접 준다
+            return GitHubProfile(github_id=102, login="lee")
         return GitHubProfile(github_id=101, login="kim")
 
 
@@ -51,7 +53,7 @@ def build_app(port: int, db: Path | None = None, github=None):
     db = db or Path(tempfile.mkdtemp(prefix="e2e-")) / "app.db"
     settings = Settings(
         base_url=f"http://127.0.0.1:{port}",
-        professor_github_ids=(101,),
+        professor_github_ids=(101, 102),
         github_client_id="e2e",
         github_client_secret="e2e",
         server_secret="e2e-only-secret",

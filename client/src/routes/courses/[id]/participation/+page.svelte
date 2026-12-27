@@ -37,6 +37,7 @@
 		untrack(() => {
 			if (nextCid !== lastClassroomId) {
 				lastClassroomId = nextCid;
+				dropInFlight(); // 앞 강좌의 늦은 응답이 새 강좌 표를 덮지 않게 한다(C5)
 				lastDataRef = next;
 				current = next;
 				failed = nextFailed;
@@ -50,9 +51,16 @@
 		});
 	});
 
+	/** 진행 중인 요청의 응답을 버리고 버튼을 다시 누를 수 있게 한다. */
+	function dropInFlight() {
+		requestSeq++;
+		loading = false;
+	}
+	$effect(() => dropInFlight); // 화면을 떠날 때
+
 	async function reload() {
 		const cid = classroom?.id;
-		if (!cid) return;
+		if (!cid || loading) return;
 		const mine = ++requestSeq;
 		loading = true;
 		try {

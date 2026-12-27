@@ -152,7 +152,6 @@
 				: { title: '퀴즈를 지우지 못했습니다.', hint: '네트워크 연결을 확인하고 다시 시도해 주세요.' };
 		}
 		quizzes = (quizzes ?? []).filter((q) => q.id !== target.id);
-		if (target.daily) dailyNotice = null;
 		changed();
 		return null;
 	}
@@ -194,11 +193,6 @@
 			<p class="text-sm text-muted-foreground">불러오는 중…</p>
 		{:else}
 			{#if notice}<ErrorNotice title={notice} />{/if}
-			{#if dailyNotice}
-				<p role="status" class="flex items-center gap-1 text-sm text-success-text">
-					<Icon name="check" class="size-4 shrink-0" />{dailyNotice}
-				</p>
-			{/if}
 			{#if quizzes.length === 0}
 				<p class="text-sm text-muted-foreground">{EMPTY}</p>
 			{:else}
@@ -250,12 +244,12 @@
 												</button>
 											{/if}
 											{#if canEdit(quiz)}
-												<button type="button" class="btn btn-outline" data-action="edit" disabled={editing !== null} onclick={() => ((editing = quiz.id), (notice = null))}>
+												<button type="button" class="btn btn-outline" data-action="edit" disabled={editing !== null} onclick={() => ((editing = quiz.id), (notice = null), (dailyNotice = null))}>
 													고치기
 												</button>
 											{/if}
 											{#if canDelete(quiz)}
-												<button type="button" class="btn btn-outline text-destructive-strong" data-action="delete" disabled={editing !== null} onclick={() => ((deleting = quiz), (notice = null))}>
+												<button type="button" class="btn btn-outline text-destructive-strong" data-action="delete" disabled={editing !== null} onclick={() => ((deleting = quiz), (notice = null), (dailyNotice = null))}>
 													지우기
 												</button>
 											{/if}
@@ -276,12 +270,16 @@
 			{#if editing === 'new'}
 				<QuizForm onSave={save} onCancel={() => closeForm()} />
 			{:else if canCreate}
-				<button type="button" class="btn btn-default self-start" bind:this={createButton} disabled={editing !== null} onclick={() => ((editing = 'new'), (notice = null))}>
+				<button type="button" class="btn btn-default self-start" bind:this={createButton} disabled={editing !== null} onclick={() => ((editing = 'new'), (notice = null), (dailyNotice = null))}>
 					<Icon name="plus" />퀴즈 만들기
 				</button>
 			{/if}
 		{/if}
-		<!-- 맨 뒤에 둔다: 나타나고 사라져도 위의 줄과 버튼이 움직이지 않는다 -->
+		<!-- 맨 뒤에 둔다: 나타나고 사라져도 위의 줄과 버튼이 움직이지 않는다.
+		     알림 영역은 처음부터 있어야 읽는 도구가 글이 바뀔 때 읽는다 -->
+		<p role="status" data-daily-notice class={dailyNotice ? 'flex items-center gap-1 text-sm text-success-text' : 'sr-only'}>
+			{#if dailyNotice}<Icon name="check" class="size-4 shrink-0" />{dailyNotice}{/if}
+		</p>
 		<SavedNotice bind:this={saved} />
 	</div>
 </section>

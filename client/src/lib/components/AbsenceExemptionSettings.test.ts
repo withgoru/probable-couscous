@@ -59,6 +59,17 @@ describe('결석 자동 면제 횟수 카드 (008 T029, AC24~AC26·AC34)', () =>
 		expect(input.value).toBe('3');
 	});
 
+	it('서버 500은 서버 문구 대신 저장 실패 안내를 보이고 이전 값을 유지한다', async () => {
+		api.setAbsenceExemption.mockRejectedValue(new ApiError(500, 'Internal Server Error'));
+		render(AbsenceExemptionSettings, { classroomId: 7, limit: 3 });
+		const input = screen.getByLabelText('면제 횟수 (0~100)') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: '5' } });
+		await fireEvent.click(screen.getByRole('button', { name: '저장' }));
+		expect(await screen.findByText('저장하지 못했습니다. 네트워크 연결을 확인하고 다시 눌러 주세요.')).toBeTruthy();
+		expect(screen.queryByText('Internal Server Error')).toBeNull();
+		expect(input.value).toBe('3');
+	});
+
 	it('보관된 강좌에서도 안내 문구를 보이고 값을 바꿀 수 있다', async () => {
 		api.setAbsenceExemption.mockResolvedValue(1);
 		render(AbsenceExemptionSettings, { classroomId: 7, limit: 2, archived: true });

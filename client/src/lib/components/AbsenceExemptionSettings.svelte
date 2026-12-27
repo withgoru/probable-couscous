@@ -66,7 +66,7 @@
 				fieldError = e.message;
 			} else {
 				draft = String(saved);
-				notice = { ok: false, text: e instanceof ApiError ? e.message : NETWORK };
+				notice = { ok: false, text: e instanceof ApiError && e.status < 500 ? e.message : NETWORK };
 			}
 		} finally {
 			busy = false;
