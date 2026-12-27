@@ -16,6 +16,7 @@
 | 009-information-architecture | 화면 구조와 이동 (계정·강좌·회차) | M2 | approved | approved | approved | 완료 |
 | 010-class-screen | 수업 화면 개선 (프로젝터 사이드바, 학생 데스크톱 화면, 출석 안내) | M2 | approved | approved | approved | 완료 |
 | 011-pdf-slides | PDF 수업 슬라이드 (#324) | M3 | draft | 없음 | 없음 | 대기 |
+| 012-slidev-repo-sync | Slidev 저장소 연동과 회차 자동 구성 (#323) | M3 | draft | 없음 | 없음 | 대기 |
 
 상태 값: 없음 / draft / approved / stale
 
