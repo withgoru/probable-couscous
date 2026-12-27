@@ -85,14 +85,15 @@ chore: 의존성 갱신
 
 `server/`, `client/` 폴더가 아직 없으면 해당 작업은 건너뛰고 통과합니다. 필수 회귀 테스트는 해당 기능이 만들어지는 스펙에서 먼저 작성하고, 반드시 `constitution` 표시(마커)를 붙입니다.
 
-## Node 22 / npm 10과 lockfile
+## Node 26 / npm 11과 lockfile
 
-CI는 Node 22(npm 10)로 `npm ci`를 실행합니다. npm 11로 `client/package-lock.json`을 다시 쓰면 `@emnapi/core`, `@emnapi/runtime` 같은 optional 항목이 빠져 CI가 실패할 수 있습니다.
+CI는 Node 26 LTS(`>=26.15.1`, 번들 npm 11)로 `npm ci`를 실행합니다. `client/package-lock.json`은 같은 major의 npm으로 씁니다. 다른 major로 다시 쓰면 optional 항목이 달라져 CI가 실패할 수 있습니다.
 
-- 저장소 루트에서 `fnm use`(또는 `nvm use`)를 실행하면 `.nvmrc`의 Node 22를 씁니다.
-- 의존성을 바꿀 때는 기존 lockfile을 지우지 말고, `client/`에서 `npx -y npm@10.9.4 install --package-lock-only`로 갱신합니다.
-- 커밋 전에 `npx -y npm@10.9.4 ci`가 통과하는지 확인하고 lockfile diff를 검토합니다. 바꾸지 않은 패키지의 `@emnapi` 항목이 지워졌다면 npm 11로 쓴 것이므로, 되돌리고 위 명령으로 다시 만듭니다.
-- `package.json`의 `engines`와 `packageManager`는 안내용입니다. 버전이 달라도 설치는 막지 않고 경고만 냅니다(`engine-strict`를 켜지 않습니다).
+- 저장소 루트에서 `fnm use`(또는 `nvm use`)를 실행하면 `.nvmrc`의 Node 26을 씁니다. 설치돼 있지 않으면 `fnm install 26`(또는 `nvm install 26`)으로 26.15.1 이상을 받습니다.
+- 의존성을 바꿀 때는 기존 lockfile을 지우지 말고, `client/`에서 `npx -y npm@11.21.3 install --package-lock-only`로 갱신합니다.
+- 커밋 전에 `npx -y npm@11.21.3 ci`가 통과하는지 확인하고 lockfile diff를 검토합니다. 바꾸지 않은 패키지의 항목이 사라졌다면 되돌리고 위 명령으로 다시 만듭니다.
+- `package.json`의 `engines`와 `packageManager`는 안내용입니다. 버전이 달라도 설치는 막지 않고 경고만 냅니다(`engine-strict`를 켜지 않습니다). Node 26에는 Corepack이 들어 있지 않습니다.
+- `slides-template/`은 별도 lockfile을 쓰며 이 절의 대상이 아닙니다(`slides-template/README.md`).
 
 ## Claude Code가 해도 되는 것 / 안 되는 것
 

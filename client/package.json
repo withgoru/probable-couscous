@@ -4,10 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "engines": {
-    "node": "^22.24.0",
-    "npm": "^10.9.0"
+    "node": "^26.15.1",
+    "npm": "^11.21.0"
   },
-  "packageManager": "npm@10.9.4",
+  "packageManager": "npm@11.21.3",
   "imports": {
     "#lib": "./src/lib",
     "#lib/*": "./src/lib/*"
@@ -27,7 +27,7 @@
     "@sveltejs/kit": "3.5.3",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/svelte": "5.4.2",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "bits-ui": "2.24.2",
     "clsx": "2.1.1",
     "iconoir": "7.12.2",
