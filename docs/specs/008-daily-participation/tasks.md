@@ -1,6 +1,6 @@
 ---
 spec: 008-daily-participation
-status: approved        # draft | approved | stale
+status: stale        # draft | approved | stale
 updated: 2026-12-26
 ---
 
