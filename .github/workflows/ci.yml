@@ -111,7 +111,7 @@ jobs:
       - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.exists == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ^26.15.1
           cache: npm
           cache-dependency-path: client/package-lock.json
       - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.exists == 'true'
@@ -153,7 +153,7 @@ jobs:
       - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ^26.15.1
           cache: npm
           cache-dependency-path: client/package-lock.json
       - if: needs.changes.outputs.e2e == 'true' && steps.detect.outputs.exists == 'true'
@@ -239,7 +239,7 @@ jobs:
       - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.client == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ^26.15.1
           cache: npm
           cache-dependency-path: client/package-lock.json
       - if: needs.changes.outputs.client == 'true' && steps.detect.outputs.client == 'true'
