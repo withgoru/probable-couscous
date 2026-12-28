@@ -14,7 +14,8 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import type { LiveChat } from '#lib/chat.js';
 	import ReplayView from '#lib/components/ReplayView.svelte';
-	import { prefetchDeck } from '#lib/deckPrefetch.js';
+	import { prefetchSlideSource } from '#lib/deckPrefetch.js';
+	import { deckKey, slideSrc } from '#lib/slideSrc.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import NicknameCard from '#lib/components/NicknameCard.svelte';
 	import { connectDeck, type DeckBridge, type DeckSnapshot, type Direction, type Position } from '#lib/deckBridge.js';
@@ -638,16 +639,18 @@
 		untrack(() => loadSessions(true));
 	});
 
-	// 공개 묶음 미리 받기(T038, plan 위험 4): 기다리는 동안 다음 수업(미리 볼 수 있는 회차 가운데 회차 순서로 첫 회차)의
-	// 묶음 첫 화면을 화면 변화 없이 받아 둔다. 수업 시작에 학생이 한꺼번에 받는 몰림을 줄인다. 받은 묶음은 다시 받지 않는다
-	const prefetched = new Set<number>();
+	// 공개 묶음·공개 PDF 미리 받기(T038, 011 T020): 기다리는 동안 다음 수업의 공개 자료를 화면 변화 없이 받아 둔다.
+	const prefetched = new Set<string>();
 	$effect(() => {
-		const deckId = waiting ? (previews[0]?.deck?.id ?? null) : null;
-		if (deckId === null || prefetched.has(deckId)) return;
-		prefetched.add(deckId);
+		const target = waiting ? previews[0] : null;
+		const d = target?.deck ?? null;
+		if (!target || !d) return;
+		const key = deckKey(d);
+		if (prefetched.has(key)) return;
+		prefetched.add(key);
 		// 받지 못했으면(잠깐 끊김 등) 목록을 다시 받을 때 다시 해 본다
-		void prefetchDeck(deckId).then((ok) => {
-			if (!ok) prefetched.delete(deckId);
+		void prefetchSlideSource({ classroomId, sessionId: target.id, deck: d }).then((ok) => {
+			if (!ok) prefetched.delete(key);
 		});
 	});
 
@@ -757,13 +760,13 @@
 		{:else if !deck.available}
 			<p data-student-part="slide" class="rounded-md bg-foreground p-4 text-background max-lg:order-1">슬라이드를 열 수 없습니다. 자료는 계속 볼 수 있습니다.</p>
 		{:else}
-			{#key deck.id}
+			{#key deckKey(deck)}
 				<!-- 화면 폭 전체(AC24): 좁은 화면에서는 입장 화면의 옆 여백을 넘어선다 -->
 				<div
 					data-student-part="slide"
 					class="relative -mx-6 aspect-video overflow-hidden bg-foreground max-lg:order-1 lg:mx-0 lg:w-[min(100%,calc((100dvh-8rem)*16/9))]"
 				>
-					<iframe bind:this={frame} use:frameFocus title="수업 슬라이드" src="/decks/{deck.id}/" class="peer h-full w-full border-0"></iframe>
+					<iframe bind:this={frame} use:frameFocus title="수업 슬라이드" src={slideSrc(deck, classroomId, liveState.session.id)} class="peer h-full w-full border-0"></iframe>
 					<!-- 키보드로 슬라이드에 들어가면 보이는 링(primary 2px + 간격 2px, C14). iframe은 :focus가 걸리지 않아 표시로 그린다 -->
 					<div data-frame-ring aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 hidden rounded-[inherit] peer-data-[focused]:block" style="box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 4px var(--background)"></div>
 					{#if !mainDeck.ready}

@@ -19,7 +19,7 @@
 	<!-- 준비 요약의 PDF 줄이 오는 자리(002 AC51) -->
 	<div id="zone-pdf" tabindex="-1" class="card rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">
 		<div class="card-content">
-			<SessionPdfCard {classroomId} sessionId={session.id} title={session.title} editable={!archived} initialPdf={session.pdf ?? null} {onChanged} />
+			<SessionPdfCard {classroomId} sessionId={session.id} sessionStatus={session.status} title={session.title} editable={!archived} initialPdf={session.pdf ?? null} {onChanged} />
 		</div>
 	</div>
 </section>

@@ -19,6 +19,7 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { pendingCount, type LiveChat } from '#lib/chat.js';
 	import { connectDeck, type DeckBridge, type DeckSnapshot, type Position } from '#lib/deckBridge.js';
+	import { deckKey, deckKindOf, slideSrc } from '#lib/slideSrc.js';
 	import { nextPosition, prevPosition } from '#lib/slides.js';
 	import type { PageProps } from './$types';
 
@@ -244,11 +245,12 @@
 	let notesFor = '';
 	$effect(() => {
 		if (!data.classroom || !liveState || !deck?.available) return;
-		const key = `${liveState.session.id}:${deck.id}`;
+		const key = `${liveState.session.id}:${deckKey(deck)}`;
 		if (key === notesFor) return;
 		notesFor = key;
 		notes = null;
 		notesError = false;
+		if (deckKindOf(deck) === 'pdf') return; // PDF 슬라이드는 발표자 노트를 요청하지 않는다(011 T019)
 		// 묶음이 그 사이 바뀌었으면 늦게 온 예전 응답은 버린다
 		fetchDeckNotes(data.classroom.id, liveState.session.id)
 			.then((n) => {
@@ -496,9 +498,9 @@
 					/>
 					{@render presenceLine()}
 				{:else}
-					{#key deck.id}
+					{#key deckKey(deck)}
 						<div class="relative aspect-video w-full overflow-hidden rounded-md bg-foreground">
-							<iframe bind:this={currentFrame} use:frameFocus title="현재 슬라이드" src="/decks/{deck.id}/" class="peer h-full w-full border-0"></iframe>
+							<iframe bind:this={currentFrame} use:frameFocus title="현재 슬라이드" src={slideSrc(deck, data.classroom!.id, liveState.session.id)} class="peer h-full w-full border-0"></iframe>
 							<!-- 키보드로 슬라이드에 들어가면 보이는 링(primary 2px + 간격 2px, C14). iframe은 :focus가 걸리지 않아 표시로 그린다 -->
 							<div data-frame-ring aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 hidden rounded-[inherit] peer-data-[focused]:block" style="box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 4px var(--background)"></div>
 						</div>
@@ -535,10 +537,10 @@
 						<section class="card" aria-labelledby="next-heading">
 							<div class="card-header"><h2 id="next-heading" class="card-title">다음 슬라이드</h2></div>
 							<div class="card-content flex flex-col gap-2">
-								{#key deck.id}
+								{#key deckKey(deck)}
 									<!-- 보기용 사본이다. 화면 낭독기가 같은 슬라이드를 두 번 읽지 않게 숨긴다 -->
 									<div class="aspect-video w-full overflow-hidden rounded-md bg-foreground" aria-hidden="true" inert>
-										<iframe bind:this={nextFrame} title="다음 슬라이드 미리보기" src="/decks/{deck.id}/" class="pointer-events-none h-full w-full border-0" tabindex="-1"></iframe>
+										<iframe bind:this={nextFrame} title="다음 슬라이드 미리보기" src={slideSrc(deck, data.classroom!.id, liveState.session.id)} class="pointer-events-none h-full w-full border-0" tabindex="-1"></iframe>
 									</div>
 								{/key}
 							</div>
@@ -546,7 +548,9 @@
 						<section class="card" aria-labelledby="notes-heading">
 							<div class="card-header"><h2 id="notes-heading" class="card-title">발표자 노트</h2></div>
 							<div class="card-content">
-								{#if notesError}
+								{#if deckKindOf(deck) === 'pdf'}
+									<p class="text-sm text-muted-foreground">PDF 슬라이드에는 발표자 노트가 없습니다.</p>
+								{:else if notesError}
 									<p class="text-sm text-muted-foreground">발표자 노트를 불러오지 못했습니다.</p>
 								{:else if note === null}
 									<p class="text-sm text-muted-foreground">노트를 불러오는 중…</p>

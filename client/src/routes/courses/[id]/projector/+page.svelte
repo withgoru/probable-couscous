@@ -9,6 +9,7 @@
 	import { INITIAL_SIDEBAR, nextSidebar, sidebarInput, toggleSidebar, type SidebarState } from '#lib/projectorSidebar.js';
 	import Icon from '#lib/components/Icon.svelte';
 	import { connectDeck } from '#lib/deckBridge.js';
+	import { deckKey, slideSrc } from '#lib/slideSrc.js';
 	import type { PageProps } from './$types';
 
 	// 프로젝터 화면(002 AC19~AC22, 010). 학생 모두가 보는 화면이라 슬라이드만 16:9로 화면 가득 보인다.
@@ -185,12 +186,12 @@
 			{:else if !deck.available}
 				<p>슬라이드를 열 수 없습니다.</p>
 			{:else}
-				{#key deck.id}
+				{#key deckKey(deck)}
 					<div class="aspect-video w-[min(100cqw,calc(100cqh*16/9))]">
 						<iframe
 							bind:this={frame}
 							title="슬라이드"
-							src="/decks/{deck.id}/"
+							src={slideSrc(deck, data.classroom!.id, liveState.session.id)}
 							tabindex="-1"
 							class="pointer-events-none h-full w-full border-0"
 						></iframe>

@@ -4,6 +4,7 @@
 	import { ApiError, fetchChatReplay, fetchClassLive } from '#lib/api.js';
 	import type { ChatMessage } from '#lib/chat.js';
 	import { frameFocus } from '#lib/frameFocus.js';
+	import { deckKey, slideSrc } from '#lib/slideSrc.js';
 	import type { LiveState } from '#lib/classLive.js';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import MaterialsPanel from '#lib/components/MaterialsPanel.svelte';
@@ -276,9 +277,9 @@
 			<!-- 비공개 묶음은 서버가 학생에게 내주지 않는다(AC50) -->
 			<p class="rounded-md bg-foreground p-4 text-background">{HIDDEN}</p>
 		{:else}
-			{#key deck.id}
+			{#key deckKey(deck)}
 				<div class="relative -mx-6 aspect-video overflow-hidden bg-foreground">
-					<iframe bind:this={frame} use:frameFocus title={preview ? '미리 보는 슬라이드' : '다시 보는 슬라이드'} src="/decks/{deck.id}/" class="peer h-full w-full border-0"></iframe>
+					<iframe bind:this={frame} use:frameFocus title={preview ? '미리 보는 슬라이드' : '다시 보는 슬라이드'} src={slideSrc(deck, classroomId, sessionId)} class="peer h-full w-full border-0"></iframe>
 					<!-- 키보드로 슬라이드에 들어가면 보이는 링(primary 2px + 간격 2px, C14). iframe은 :focus가 걸리지 않아 표시로 그린다 -->
 					<div data-frame-ring aria-hidden="true" class="pointer-events-none absolute inset-0 z-10 hidden rounded-[inherit] peer-data-[focused]:block" style="box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 4px var(--background)"></div>
 					{#if !mainDeck.ready}

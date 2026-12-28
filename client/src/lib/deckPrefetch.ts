@@ -1,10 +1,26 @@
 /**
- * 공개 묶음 미리 받기(002 T038, plan 위험 4).
+ * 공개 묶음 / 공개 PDF 미리 받기(002 T038, 011 T020).
  *
- * 수업이 시작되면 학생 200명이 한꺼번에 슬라이드 묶음을 받아 일부가 받지 못할 수 있다(T030 측정). 학생 대기 화면이
- * 다음 수업의 공개 묶음 첫 화면 파일을 미리 받아 두면, 해시 파일은 브라우저 캐시에 오래 남아(서버가 공개 묶음에 한해
- * 오래 캐시하라고 한다) 수업 시작에는 첫 화면(index.html)만 다시 확인한다. 비공개 묶음은 수업 밖에서 받을 수 없다(AC50).
+ * 수업이 시작되면 학생 200명이 한꺼번에 슬라이드를 받아 일부가 받지 못할 수 있다(T030 측정).
+ * - Slidev 공개 묶음: 첫 화면(index.html)과 바로 부르는 JS·CSS를 미리 받는다.
+ * - PDF 공개 슬라이드: 공개이고 10MB 이하일 때만 회차 PDF를 미리 받는다. 큰 파일은 받지 않는다.
+ * 비공개 자료는 수업 밖에서 받을 수 없다(AC50, 011 AC15). 실패해도 조용히 넘어간다.
  */
+
+import { deckKindOf, pdfSlideFileUrl, type DeckKind } from './slideSrc';
+
+export const PDF_PREFETCH_MAX_BYTES = 10 * 1024 * 1024;
+
+export type PrefetchTarget = {
+	classroomId: number;
+	sessionId: number;
+	deck: {
+		id: number;
+		kind?: DeckKind;
+		public: boolean;
+		size_bytes?: number | null;
+	};
+};
 
 /** index.html이 바로 부르는 그 묶음의 JS·CSS. 나머지 조각과 그림은 슬라이드를 넘길 때 받는다. */
 export function firstScreenFiles(indexHtml: string, deckId: number): string[] {
@@ -25,4 +41,24 @@ export async function prefetchDeck(deckId: number, fetchFn: typeof fetch = fetch
 	} catch {
 		return false;
 	}
+}
+
+/** Slidev 묶음과 공개 PDF(10MB 이하)를 분기해 미리 받는다(011 T020). */
+export async function prefetchSlideSource(target: PrefetchTarget, fetchFn: typeof fetch = fetch): Promise<boolean> {
+	const { classroomId, sessionId, deck } = target;
+	if (deckKindOf(deck) === 'pdf') {
+		if (!deck.public) return false;
+		if (typeof deck.size_bytes !== 'number' || deck.size_bytes <= 0 || deck.size_bytes > PDF_PREFETCH_MAX_BYTES) {
+			return false;
+		}
+		try {
+			const res = await fetchFn(pdfSlideFileUrl(classroomId, sessionId, deck.id), { credentials: 'same-origin' });
+			if (!res.ok) return false;
+			await res.arrayBuffer();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	return prefetchDeck(deck.id, fetchFn);
 }
