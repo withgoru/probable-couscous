@@ -128,6 +128,9 @@ async def _receive(request: Request, store: PdfStore) -> AsyncIterator[tuple[Pat
         raise HTTPException(status_code=413, detail=str(too_big(limit)))
     store.uploads.mkdir(parents=True, exist_ok=True)
     path = store.uploads / f"{uuid.uuid4().hex}.tmp"
+    # mkdir과 touch 사이에 await가 없어, 다른 요청의 아래 rmdir(같은 이벤트 루프)이 끼어들지 못한다.
+    # 파일이 있는 동안에는 폴더가 비지 않아 지워지지 않는다
+    path.touch()
     size = 0
     try:
         async with await anyio.open_file(path, "wb") as out:

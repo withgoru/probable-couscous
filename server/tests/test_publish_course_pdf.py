@@ -1,6 +1,8 @@
 # ruff: noqa: F811  (다른 시험 파일의 픽스처를 인자로 받는다)
 """011 T012: 006 공개는 회차 PDF를 올린다(AC17~AC19, AC26, C2, C3)."""
 
+from pathlib import Path
+
 import pytest
 from attendance_world import entered_student
 from conftest import ORIGIN
@@ -179,6 +181,21 @@ def test_회차_PDF가_상한을_넘으면_범위를_줄이라고_한다(pub, fa
     monkeypatch.setattr(publish_run, "MAX_BYTES", 10)
     refused(publish(room, sel(pdf=link), pdf_notes_confirmed=True), 422, "limit", publish_run.PDF_LIMIT)
     no_github_writes(fake_github)
+
+
+def test_c12_상한을_넘는_회차_PDF는_읽지_않고_거절한다(pub, tmp_path, monkeypatch):
+    room, _ = ready(pub)
+    link = linked(room, tmp_path)
+    payload = {"selection": sel(pdf=link), "snapshot": snapshot(room), "confirmed": True, "pdf_notes_confirmed": True}
+    monkeypatch.setattr(publish_run, "MAX_BYTES", 10)
+    real = Path.read_bytes
+
+    def read_bytes(path):
+        assert path != slice_file(room, link), "크기를 보기 전에 읽었다"
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    refused(publish(room, sel(pdf=link), raw=payload), 422, "limit", publish_run.PDF_LIMIT)
 
 
 @pytest.mark.constitution

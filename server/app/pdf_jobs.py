@@ -55,12 +55,26 @@ def build_slice(store: PdfStore, classroom_id: int, pdf_id: int, link_id: int, f
         raise PdfError("damaged", "PDF 파일을 찾을 수 없습니다. 다시 올려 주세요.")
     folder = store.slice_path(classroom_id, link_id).parent
     temp = folder / f".{uuid.uuid4().hex}{PART}"
+    _claim(temp)
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError as err:
-        raise PdfError("io", pdf_worker.MESSAGES["io"]) from err
-    pdf_worker.slice_pdf(source, temp, first, last)
+        pdf_worker.slice_pdf(source, temp, first, last)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
     return temp
+
+
+def _claim(temp: Path) -> None:
+    """빈 임시 파일을 먼저 둔다. 폴더가 비어 있지 않아 다른 스레드의 `store.tidy`가 만드는 동안 지우지 못한다.
+    폴더를 만든 직후에 지워질 수 있어 몇 번 다시 한다."""
+    for attempt in range(3):
+        try:
+            temp.parent.mkdir(parents=True, exist_ok=True)
+            temp.touch()
+            return
+        except OSError as err:
+            if attempt == 2:
+                raise PdfError("io", pdf_worker.MESSAGES["io"]) from err
 
 
 class PdfBackfill:
@@ -193,17 +207,24 @@ class PdfBackfill:
         temp = None
         try:
             temp = build_slice(self._store, cid, link["course_pdf_id"], link_id, link["first_page"], last)
-            with transaction(db):  # 그 사이 교체·해제·삭제됐으면 옮기지 않는다
-                alive = db.execute(_LINK, (link_id,)).fetchone()
-                if alive is None:
-                    return None
-                os.replace(temp, self._store.slice_path(cid, link_id))
-                size = self._store.slice_path(cid, link_id).stat().st_size
-                db.execute(
-                    "UPDATE session_pdf_links SET last_page = ?, slice_bytes = ?, backfill_status = 'ready' "
-                    "WHERE id = ? AND backfill_status = 'pending'",
-                    (last, size, link_id),
-                )
+            size = temp.stat().st_size
+            final = self._store.slice_path(cid, link_id)
+            moved_new = False  # 이번에 처음 둔 파일. 기록에 실패하면 지운다
+            try:
+                with transaction(db):  # 그 사이 교체·해제·삭제됐으면 옮기지 않는다
+                    if db.execute(_LINK, (link_id,)).fetchone() is None:
+                        return None
+                    recorded = db.execute(
+                        "UPDATE session_pdf_links SET last_page = ?, slice_bytes = ?, backfill_status = 'ready' "
+                        "WHERE id = ? AND backfill_status = 'pending'",
+                        (last, size, link_id),
+                    ).rowcount
+                    os.replace(temp, final)
+                    moved_new = recorded == 1
+            except BaseException:
+                if moved_new:  # 옮긴 뒤 커밋에 실패했다
+                    final.unlink(missing_ok=True)
+                raise
         except OSError:
             log.warning("회차 PDF %s를 저장하지 못했습니다. 다음에 다시 합니다.", link_id, exc_info=True)
             return PdfError("io", pdf_worker.MESSAGES["io"])

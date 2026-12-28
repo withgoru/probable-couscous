@@ -219,3 +219,27 @@ def test_서버를_시작하면_배경_생성이_함께_돈다(tmp_path):
     with TestClient(app, base_url=BASE):
         assert app.state.pdf_backfill.is_running()
     assert not app.state.pdf_backfill.is_running()
+
+
+def test_만드는_동안_빈_폴더_정리가_돌아도_만든다(env, monkeypatch):
+    link = env.link(env.pdf(pdf_bytes(env.tmp, 1)))
+    real = pdf_jobs.pdf_worker.slice_pdf
+
+    def tidy_then_slice(*args, **kwargs):
+        env.store.tidy(env.cid)  # 다른 요청이 해제·삭제 뒤에 빈 폴더를 치운다
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pdf_jobs.pdf_worker, "slice_pdf", tidy_then_slice)
+    env.job.run_once()
+    assert env.status("session_pdf_links", link) == "ready"
+
+
+def test_기록에_실패하면_회차_PDF_파일을_남기지_않는다(env):
+    link = env.link(env.pdf(pdf_bytes(env.tmp, 1)))
+    env.db.execute(
+        "CREATE TRIGGER fail_ready BEFORE UPDATE OF slice_bytes ON session_pdf_links "
+        "BEGIN SELECT RAISE(ABORT, 'x'); END"
+    )
+    env.job.run_once()
+    assert env.status("session_pdf_links", link) == "pending"
+    assert not [f for f in env.files() if "slices" in f]

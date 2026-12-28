@@ -453,11 +453,11 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
         if not path.is_file():
             request.app.state.pdf_backfill.ensure_slice(db, pdf_row["id"])
         try:
+            if path.stat().st_size > MAX_BYTES:  # 상한을 넘는 파일은 메모리에 올리지 않는다(C12)
+                raise refuse(422, "limit", PDF_LIMIT)
             pdf_bytes = path.read_bytes()
         except OSError:
             pass  # 아래에서 실패한 시도로 남긴다. GitHub에는 아무것도 보내지 않는다(C3)
-        if pdf_bytes is not None and len(pdf_bytes) > MAX_BYTES:
-            raise refuse(422, "limit", PDF_LIMIT)
 
     selection = json.dumps(
         {"items": sorted(set(choice.items)), "pdf": choice.pdf, "deck": choice.deck, "quizzes": sorted(set(choice.quizzes))},
