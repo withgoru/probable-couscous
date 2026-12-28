@@ -27,6 +27,7 @@ from app.classrooms import load_classroom
 from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db
 from app.decks import live_deck
+from app.pdf_links import link_item, live_link
 from app.publish_build import (
     BAND_LABELS,
     DECK_REWRITE_SUFFIXES,
@@ -40,7 +41,6 @@ from app.publish_connect import current_link, open_connection
 from app.publish_deck import BLOCKED, deck_base_path, prepare_deck
 from app.publish_oauth import WEB_URL
 from app.publish_paths import UnsafePath, session_folder
-from app.publish_pdf import live_pdf
 from app.publish_privacy import candidate_warnings
 from app.publish_quizzes import closed_quizzes, quiz_inputs
 from app.publish_state import checking_ids, session_states
@@ -77,7 +77,7 @@ def compute_snapshot(
         "SELECT status, version FROM class_sessions WHERE id = ? AND classroom_id = ?",
         (session_id, classroom_id),
     ).fetchone()
-    pdf, deck = live_pdf(db, classroom_id, session_id), live_deck(db, classroom_id, session_id)
+    pdf, deck = live_link(db, classroom_id, session_id), live_deck(db, classroom_id, session_id)
     items = db.execute(
         "SELECT id FROM session_items WHERE classroom_id = ? AND session_id = ? AND retracted_at IS NULL ORDER BY id",
         (classroom_id, session_id),
@@ -302,22 +302,26 @@ def publish_preview(session_id: int, request: Request, granted: ReadGuard, db: D
             )
         )
 
-    pdf = live_pdf(db, classroom_id, session_id)
-    pdfs = (
-        []
-        if pdf is None
-        else [
+    link_row = live_link(db, classroom_id, session_id)
+    pdfs = []
+    if link_row is not None:
+        linked = link_item(link_row)
+        pdfs.append(
             _candidate(
-                pdf["id"],
-                checked=previous is not None and previous.pdf == pdf["id"],
-                is_new=_later(previous, pdf["uploaded_at"]),
-                preview={"name": pdf["original_name"], "size_bytes": pdf["size_bytes"]},
+                linked["link_id"],
+                checked=previous is not None and previous.pdf == linked["link_id"],
+                is_new=_later(previous, link_row["created_at"]),
+                preview={
+                    "name": linked["original_name"],
+                    "size_bytes": linked["size_bytes"],
+                    "first_page": linked["first_page"],
+                    "last_page": linked["last_page"],
+                },
                 file_count=1,
-                bytes_=pdf["size_bytes"],
+                bytes_=linked["size_bytes"] or 0,
                 needs_notes_confirmation=True,
             )
-        ]
-    )
+        )
 
     deck = live_deck(db, classroom_id, session_id)
     decks = []

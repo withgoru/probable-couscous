@@ -1,6 +1,7 @@
 """009 T001: 회차 목록 응답의 `pdf`와 `quiz_count`(AC19, 서버 쪽)."""
 
 from conftest import ORIGIN
+from course_pdf_world import add_course_pdf, add_link
 
 NOW = "2026-03-01T09:00:00+00:00"
 
@@ -16,16 +17,19 @@ def create(prof, cid, title="1회차"):
 
 
 def add_pdf(world, cid, sid, name="slides.pdf", size=1000):
+    """원본(3쪽)과 회차 연결 행. 파일은 두지 않는다."""
     with world.db() as db:
-        return db.execute(
-            "INSERT INTO session_pdfs(classroom_id, session_id, original_name, size_bytes, uploaded_at) VALUES (?, ?, ?, ?, ?)",
-            (cid, sid, name, size, NOW),
-        ).lastrowid
+        pdf = add_course_pdf(db, None, cid, None, name=name, page_count=3, backfill_status="ready")
+        return add_link(db, cid, sid, pdf, 1, 3, slice_bytes=size, backfill_status="ready")
 
 
-def remove_pdf(world, pdf_id):
+def remove_pdf(world, link_id):
     with world.db() as db:
-        db.execute("UPDATE session_pdfs SET removed_at = ? WHERE id = ?", (NOW, pdf_id))
+        db.execute("UPDATE session_pdf_links SET removed_at = ? WHERE id = ?", (NOW, link_id))
+
+
+def shown(item):
+    return None if item["pdf"] is None else (item["pdf"]["original_name"], item["pdf"]["size_bytes"])
 
 
 def add_quizzes(world, cid, sid, n):
@@ -53,7 +57,7 @@ def test_pdf_shows_name_and_size(world):
     prof, cid = classroom(world)
     sid = create(prof, cid)
     add_pdf(world, cid, sid, name="3주차.pdf", size=12345)
-    assert listed(prof, cid)[sid]["pdf"] == {"original_name": "3주차.pdf", "size_bytes": 12345}
+    assert shown(listed(prof, cid)[sid]) == ("3주차.pdf", 12345)
 
 
 def test_removed_pdf_is_not_shown(world):
@@ -68,7 +72,7 @@ def test_replaced_pdf_shows_only_the_latest(world):
     sid = create(prof, cid)
     remove_pdf(world, add_pdf(world, cid, sid, name="옛것.pdf"))
     add_pdf(world, cid, sid, name="새것.pdf", size=7)
-    assert listed(prof, cid)[sid]["pdf"] == {"original_name": "새것.pdf", "size_bytes": 7}
+    assert shown(listed(prof, cid)[sid]) == ("새것.pdf", 7)
 
 
 def test_quiz_count_counts_every_quiz_of_the_session(world):

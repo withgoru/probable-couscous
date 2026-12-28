@@ -437,7 +437,7 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
     pdf_bytes = None
     if pdf_row is not None:
         try:
-            pdf_bytes = request.app.state.pdf_store.path(classroom_id, pdf_row["id"]).read_bytes()
+            pdf_bytes = request.app.state.pdf_store.slice_path(classroom_id, pdf_row["id"]).read_bytes()
         except OSError:
             raise refuse(409, "stale", STALE) from None
     prepared = None

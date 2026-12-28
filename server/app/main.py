@@ -43,7 +43,6 @@ from app.publish_connect import router as publish_connect_router
 from app.publish_github import API_URL, GitHubClient
 from app.publish_oauth import WEB_URL, AppOAuth
 from app.publish_pdf import PdfStore
-from app.publish_pdf import router as publish_pdf_router
 from app.publish_preview import router as publish_preview_router
 from app.publish_records import router as publish_records_router
 from app.publish_run import PublishRunner
@@ -56,6 +55,7 @@ from app.resend import mailer_from_settings
 from app.routes_auth import router as auth_router
 from app.session_items import router as session_items_router
 from app.session_lifecycle import router as session_lifecycle_router
+from app.session_pdfs import router as session_pdfs_router
 from app.sessions import router as sessions_router
 from app.ws_admin import router as ws_admin_router
 from app.ws_class import Presence
@@ -236,7 +236,7 @@ def create_app(
     app.include_router(ws_class_router)
     app.include_router(decks_router)
     app.include_router(deck_files_router)
-    app.include_router(publish_pdf_router)
+    app.include_router(session_pdfs_router)
     app.include_router(course_pdfs_router)
     app.include_router(publish_connect_router)
     app.include_router(publish_preview_router)

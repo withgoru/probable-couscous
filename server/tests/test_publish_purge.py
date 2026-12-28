@@ -14,7 +14,7 @@ from attendance_world import make_classroom, make_session
 from conftest import ORIGIN
 from test_attendance_purge import DUE, archive, count
 from test_publish_connect import pub  # noqa: F401  (픽스처)
-from test_publish_pdf import PDF, put
+from test_publish_pdf import put
 from test_publish_schema import add_attempt, add_link, add_pdf, add_result
 
 from app import purge
@@ -37,6 +37,8 @@ def published_classroom(pub, owner="kim", name="웹 프로그래밍"):  # noqa: 
     prof, cid = make_classroom(pub, owner=owner, name=name)
     sid = make_session(prof, cid)
     assert put(prof, cid, sid).status_code in (200, 201)
+    with pub.db() as db:
+        add_pdf(db, cid, sid)  # 006의 옛 표(011에서 새로 쓰지 않지만 남아 있다)
     with pub.db() as db:
         first = add_link(db, cid, "connect")
         add_link(db, cid, "disconnect", reason="change")
@@ -137,7 +139,7 @@ def test_files_left_by_a_failed_earlier_run_are_removed_on_the_next_run(pub):  #
     due(pub)
     run(pub)
     pdf_dir(pub, cid).mkdir(parents=True)
-    (pdf_dir(pub, cid) / "9.pdf").write_bytes(PDF)
+    (pdf_dir(pub, cid) / "9.pdf").write_bytes(b"%PDF-1.4")
     assert run(pub) == []
     assert not pdf_dir(pub, cid).exists()
 
@@ -161,6 +163,7 @@ def test_a_removed_pdf_row_is_purged_too(pub):  # noqa: F811
     prof, cid, sid = published_classroom(pub)
     assert prof.delete(f"/api/classrooms/{cid}/sessions/{sid}/pdf", headers=ORIGIN).status_code == 204
     with pub.db() as db:
+        db.execute("UPDATE session_pdfs SET removed_at = '2026-01-01T00:00:00+00:00' WHERE classroom_id = ?", (cid,))
         add_pdf(db, cid, sid)
     archive(prof, cid)
     due(pub)

@@ -85,7 +85,7 @@ updated: 2026-12-27
   - 완료 기준: `Action.COURSE_PDF_MANAGE`, 라우트 전수 시험 통과, `events`에 파일 이름 없음. `pdf_max_bytes` 기본값 100MB, `pdf_max_pages` 500. `test_authz_assistant.py`의 `ASSISTANT_DENIED`에 `COURSE_PDF_MANAGE`를 더해 통과한다. 배경 생성은 T008의 작업을 재사용한다.
   - 관련 원칙: C5, C6, C8
 
-- [ ] **T010. 회차 공개용 PDF 연결 API**
+- [x] **T010. 회차 공개용 PDF 연결 API**
   - 대응 AC: AC6, AC7, AC20, AC21
   - 의존: T009
   - 먼저 쓸 테스트: `test_session_pdf_links.py`: 범위 오류 3종은 칸 이름과 함께 422, 다른 강좌의 `pdf_id` 404, 수업 중 409, Slidev 묶음이 있어도 `as_slides=false` 연결 가능, `as_slides=true`는 아직 거절, 새 범위는 새 id·새 회차 PDF. 교수 `GET`은 회차 PDF만 `private, no-store`. 회차 목록의 `pdf` 항목이 연결을 보여 준다.

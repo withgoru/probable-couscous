@@ -1,7 +1,9 @@
 """011 강좌 PDF 시험의 공용 도우미. DB에 직접 넣는 행과 파일."""
 
+import tempfile
 from pathlib import Path
 
+from conftest import ORIGIN
 from pypdf import PdfReader, PdfWriter
 
 NOW = "2026-03-01T09:00:00+00:00"
@@ -21,6 +23,25 @@ def texts(path_or_bytes) -> list[str]:
 
     source = io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes
     return [page.extract_text() for page in PdfReader(source).pages]
+
+
+def real_pdf(pages: int = 1, marker: str = "PAGE") -> bytes:
+    """`pdf_bytes`와 같지만 임시 폴더가 필요 없다."""
+    with tempfile.TemporaryDirectory() as folder:
+        return pdf_bytes(Path(folder), pages, marker)
+
+
+def upload_course_pdf(client, cid: int, data: bytes, name="slides.pdf") -> int:
+    res = client.post(f"/api/classrooms/{cid}/pdfs", params={"filename": name}, content=data, headers=ORIGIN)
+    assert res.status_code == 201, res.text
+    return res.json()["pdf"]["id"]
+
+
+def attach_pdf(client, cid: int, sid: int, data: bytes | None = None, name="slides.pdf", **body):
+    """강좌 PDF를 올리고 회차에 공개용으로 연결한다. 연결 응답을 그대로 돌려준다."""
+    pdf_id = upload_course_pdf(client, cid, real_pdf() if data is None else data, name)
+    url = f"/api/classrooms/{cid}/sessions/{sid}/pdf"
+    return client.put(url, json={"pdf_id": pdf_id} | body, headers=ORIGIN)
 
 
 def add_course_pdf(db, store, cid: int, data: bytes | None, name="강의.pdf", **extra) -> int:
