@@ -20,7 +20,7 @@ from app.publish_pdf import PdfChoiceError, resolve_pdf
 
 PDF = b"%PDF-1.7\n%fake slides\n" + b"x" * 100
 HEADERS = {"Content-Type": "application/pdf", **ORIGIN}
-NOT_PDF = "PDF 파일만 올릴 수 있습니다(최대 30MB)."
+NOT_PDF = "PDF 파일만 올릴 수 있습니다(최대 100MB)."
 NO_PERMISSION = "이 강좌에 대한 권한이 없습니다."
 
 
@@ -124,7 +124,7 @@ def test_size_limit_boundary_and_message(world, tmp_path):
 
 def test_default_limit_is_exactly_30mb(world):
     prof, cid, sid = setup(world)
-    exact = b"%PDF-" + b"x" * (30 * 1024 * 1024 - 5)
+    exact = b"%PDF-" + b"x" * (100 * 1024 * 1024 - 5)
     assert put(prof, cid, sid, data=exact).status_code == 200
     res = put(prof, cid, sid, data=exact + b"x")
     assert res.status_code == 413 and res.json()["detail"] == NOT_PDF
@@ -295,8 +295,12 @@ def test_c3_an_uploaded_pdf_reaches_no_student_before_publishing(world):
     # PDF를 내보내는 경로는 이 라우트들뿐이고, 모두 교수 권한을 건다
     pdf_routes = sorted(route for route in registered_routes(world.app) if "pdf" in route[1].lower())
     assert pdf_routes == [
+        ("DELETE", "/api/classrooms/{classroom_id}/pdfs/{pdf_id}"),
         ("DELETE", "/api/classrooms/{classroom_id}/sessions/{session_id}/pdf"),
+        ("GET", "/api/classrooms/{classroom_id}/pdfs"),
         ("GET", "/api/classrooms/{classroom_id}/sessions/{session_id}/pdf"),
+        ("POST", "/api/classrooms/{classroom_id}/pdfs"),
+        ("PUT", "/api/classrooms/{classroom_id}/pdfs/{pdf_id}"),
         ("PUT", "/api/classrooms/{classroom_id}/sessions/{session_id}/pdf"),
     ]
 

@@ -40,7 +40,8 @@ class Settings:
     github_app_client_id: str = ""
     github_app_client_secret: str = field(default="", repr=False)
     github_app_private_key: str = field(default="", repr=False)
-    pdf_max_bytes: int = 30 * 1024 * 1024  # 슬라이드 PDF(006 AC7)
+    pdf_max_bytes: int = 100 * 1024 * 1024  # 강좌 PDF(011 AC3)
+    pdf_max_pages: int = 500
 
     @property
     def deck_root(self) -> Path:
@@ -128,7 +129,7 @@ def load_settings(
             kwargs[f.name] = _to_id_list(key, raw)
         elif f.name in ("mail_rate_per_sec", "deck_max_bytes", "deck_max_unzipped_bytes", "deck_max_files"):
             kwargs[f.name] = _to_int(key, raw)
-        elif f.name == "pdf_max_bytes":
+        elif f.name in ("pdf_max_bytes", "pdf_max_pages"):
             kwargs[f.name] = _to_positive_int(key, raw)
         elif f.name == "github_app_id":
             if not raw.strip().isdigit():

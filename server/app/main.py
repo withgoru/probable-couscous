@@ -26,6 +26,7 @@ from app.class_state import router as class_state_router
 from app.classrooms import router as classrooms_router
 from app.clock import Clock, SystemClock
 from app.config import Settings, load_settings
+from app.course_pdfs import router as course_pdfs_router
 from app.db import MIGRATIONS_DIR, connect, migrate
 from app.deck_files import router as deck_files_router
 from app.deck_store import DeckStore
@@ -236,6 +237,7 @@ def create_app(
     app.include_router(decks_router)
     app.include_router(deck_files_router)
     app.include_router(publish_pdf_router)
+    app.include_router(course_pdfs_router)
     app.include_router(publish_connect_router)
     app.include_router(publish_preview_router)
     app.include_router(publish_run_router)
