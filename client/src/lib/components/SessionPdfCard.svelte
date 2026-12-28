@@ -4,19 +4,22 @@
 		ApiError,
 		fetchCoursePdfs,
 		linkSessionPdf,
+		setDeckVisibility,
 		unlinkSessionPdf,
 		type CoursePdf,
 		type SessionPdfLink
 	} from '#lib/api.js';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import { PRIVATE_TEXT, PUBLIC_TEXT } from '#lib/deckText.js';
 	import { fileSize } from '#lib/publishFormat.js';
 
-	// 011 T014: 회차 자료 구역의 공개용 PDF 연결·범위 지정·미리 보기(AC7, AC9, AC24).
-	// 기존 SessionPdfLine을 대체하며, 미리 보기는 /viewer/pdf?preview=1(browse)로 같은 회차 PDF를 띄운다.
+	// 011 T014/T018: 회차 자료 구역의 PDF 연결·범위 지정·슬라이드 종류 선택·공개 스위치·미리 보기(AC6~AC9, AC14, AC24).
 	let {
 		classroomId,
 		sessionId,
+		sessionStatus = 'scheduled',
 		title,
 		editable,
 		initialPdf = null,
@@ -24,6 +27,7 @@
 	}: {
 		classroomId: number;
 		sessionId: number;
+		sessionStatus?: 'scheduled' | 'live' | 'ended';
 		title: string;
 		editable: boolean;
 		initialPdf?: SessionPdfLink | { original_name: string; size_bytes: number } | null;
@@ -31,29 +35,34 @@
 	} = $props();
 
 	const NOTES_NOTICE = 'PDF는 발표자 노트가 포함되어 있는지 자동으로 확인할 수 없습니다. 수업 전에 직접 확인해 주세요.';
+	const LIVE_LOCKED = '수업 중에는 슬라이드를 바꿀 수 없습니다.';
 	const uid = $props.id();
 
-	const toLink = (v: typeof initialPdf): SessionPdfLink | null =>
-		v && 'link_id' in v ? v : null;
+	const toLink = (v: typeof initialPdf): SessionPdfLink | null => (v && 'link_id' in v ? v : null);
+	const initialLink = untrack(() => toLink(initialPdf));
 
 	let pdfs = $state<CoursePdf[]>([]);
-	const initialLink = untrack(() => toLink(initialPdf));
 	let loaded = $state(false);
 	let current = $state<SessionPdfLink | null>(initialLink);
 	let selectedPdfId = $state(initialLink ? String(initialLink.pdf_id) : '');
 	let firstPage = $state(initialLink ? String(initialLink.first_page) : '1');
 	let lastPage = $state(
-		initialLink?.last_page !== null && initialLink?.last_page !== undefined
-			? String(initialLink.last_page)
-			: ''
+		initialLink?.last_page !== null && initialLink?.last_page !== undefined ? String(initialLink.last_page) : ''
 	);
+	let asSlides = $state(initialLink?.as_slides ?? false);
 
 	let busy = $state(false);
+	let publicBusy = $state(false);
 	let previewOpen = $state(false);
 	let notice = $state<string | null>(null);
 	let problem = $state<string | null>(null);
 	let fieldErrors = $state<{ pdf_id?: string; first_page?: string; last_page?: string }>({});
 
+	type PendingReplace = { pdf_id: number; first_page: number; last_page: number | null; as_slides: boolean; message: string };
+	let confirmingReplace = $state<PendingReplace | null>(null);
+
+	const locked = $derived(sessionStatus === 'live');
+	const canEdit = $derived(editable && !locked);
 	const notifyChanged = () => void Promise.resolve(onChanged?.()).catch(() => {});
 
 	const selectedPdf = $derived(pdfs.find((p) => String(p.id) === selectedPdfId) ?? null);
@@ -71,9 +80,7 @@
 	});
 
 	const previewSrc = $derived(
-		current
-			? `/viewer/pdf?c=${classroomId}&s=${sessionId}&l=${current.link_id}&preview=1`
-			: ''
+		current ? `/viewer/pdf?c=${classroomId}&s=${sessionId}&l=${current.link_id}&preview=1` : ''
 	);
 
 	function applySelection(pdfId: string) {
@@ -112,6 +119,7 @@
 						selectedPdfId = String(linked.p.id);
 						firstPage = String(linked.s.first_page);
 						lastPage = linked.s.last_page !== null ? String(linked.s.last_page) : '';
+						asSlides = linked.s.as_slides;
 					}
 				}
 			})
@@ -127,9 +135,26 @@
 		};
 	});
 
+	async function performSave(input: {
+		pdf_id: number;
+		first_page: number;
+		last_page: number | null;
+		as_slides: boolean;
+		replace_deck?: boolean;
+	}) {
+		const saved = await linkSessionPdf(classroomId, sessionId, input);
+		current = saved;
+		selectedPdfId = String(saved.pdf_id);
+		firstPage = String(saved.first_page);
+		lastPage = saved.last_page !== null ? String(saved.last_page) : '';
+		asSlides = saved.as_slides;
+		notice = 'PDF 연결을 저장했습니다.';
+		notifyChanged();
+	}
+
 	async function saveLink(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy || !editable) return;
+		if (busy || !canEdit) return;
 		problem = null;
 		notice = null;
 		fieldErrors = {};
@@ -158,19 +183,23 @@
 
 		busy = true;
 		try {
-			const saved = await linkSessionPdf(classroomId, sessionId, {
+			await performSave({
 				pdf_id: pdfId,
 				first_page: first,
 				last_page: last,
-				as_slides: false
+				as_slides: asSlides
 			});
-			current = saved;
-			selectedPdfId = String(saved.pdf_id);
-			firstPage = String(saved.first_page);
-			lastPage = saved.last_page !== null ? String(saved.last_page) : '';
-			notice = 'PDF 연결을 저장했습니다.';
-			notifyChanged();
 		} catch (e) {
+			if (e instanceof ApiError && e.status === 409 && e.field === 'replace_deck') {
+				confirmingReplace = {
+					pdf_id: pdfId,
+					first_page: first,
+					last_page: last,
+					as_slides: asSlides,
+					message: e.message
+				};
+				return;
+			}
 			if (e instanceof ApiError && e.status === 422 && e.field) {
 				if (e.field === 'pdf_id' || e.field === 'first_page' || e.field === 'last_page') {
 					fieldErrors = { [e.field]: e.message };
@@ -183,8 +212,40 @@
 		}
 	}
 
+	async function confirmReplaceDeck() {
+		const pending = confirmingReplace;
+		if (!pending) return null;
+		const { message: _msg, ...input } = pending;
+		try {
+			await performSave({ ...input, replace_deck: true });
+			return null;
+		} catch (e) {
+			return e instanceof ApiError
+				? { title: e.message }
+				: { title: 'PDF 연결을 저장하지 못했습니다. 네트워크 연결을 확인하고 다시 시도해 주세요.' };
+		}
+	}
+
+	async function togglePublic() {
+		if (!current || !current.as_slides || !editable || publicBusy) return;
+		const next = !current.public;
+		publicBusy = true;
+		problem = null;
+		notice = null;
+		try {
+			await setDeckVisibility(classroomId, sessionId, next);
+			current = { ...current, public: next };
+			notice = next ? '학생에게 공개했습니다.' : '비공개로 바꿨습니다.';
+			notifyChanged();
+		} catch (e) {
+			problem = e instanceof ApiError ? e.message : '공개 여부를 바꾸지 못했습니다. 다시 눌러 주세요.';
+		} finally {
+			publicBusy = false;
+		}
+	}
+
 	async function unlink() {
-		if (busy || !editable || !current) return;
+		if (busy || !canEdit || !current) return;
 		busy = true;
 		problem = null;
 		notice = null;
@@ -196,6 +257,7 @@
 			selectedPdfId = '';
 			firstPage = '1';
 			lastPage = '';
+			asSlides = false;
 			notice = 'PDF 연결을 해제했습니다.';
 			notifyChanged();
 		} catch (e) {
@@ -215,7 +277,9 @@
 <div class="flex min-w-0 flex-col gap-3">
 	<div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
 		<Icon name="page" class="size-4 text-muted-foreground" />
-		<span class="font-medium">슬라이드 PDF (공개용)</span>
+		<span class="font-medium">
+			{current?.as_slides ? '슬라이드 PDF (수업 슬라이드)' : '슬라이드 PDF (공개용)'}
+		</span>
 		{#if current}
 			<span class="break-all font-mono text-xs">
 				{current.original_name} · {rangeText}{current.size_bytes !== null ? ` · ${fileSize(current.size_bytes)}` : ''}
@@ -235,7 +299,33 @@
 	{/if}
 	{#if problem}<ErrorNotice title={problem} />{/if}
 
-	{#if editable && loaded}
+	{#if current?.as_slides}
+		<div class="flex flex-col gap-1">
+			<label class="flex min-h-11 cursor-pointer items-center gap-3 self-start">
+				<button
+					type="button"
+					role="switch"
+					class="switch"
+					aria-checked={current.public}
+					aria-labelledby="{uid}-pub-label"
+					aria-describedby="{uid}-pub-state"
+					disabled={!editable || publicBusy}
+					onclick={togglePublic}><span class="switch-thumb"></span></button
+				>
+				<span id="{uid}-pub-label" class="text-sm font-medium">학생에게 공개</span>
+			</label>
+			<p id="{uid}-pub-state" class="flex items-center gap-1.5 text-sm text-muted-foreground">
+				<Icon name={current.public ? 'eye' : 'eye-closed'} class="size-4 shrink-0" />
+				{current.public ? PUBLIC_TEXT : PRIVATE_TEXT}
+			</p>
+		</div>
+	{/if}
+
+	{#if locked && editable}
+		<p class="text-sm text-muted-foreground">{LIVE_LOCKED}</p>
+	{/if}
+
+	{#if canEdit && loaded}
 		<form class="flex min-w-0 flex-col gap-3" onsubmit={saveLink} novalidate>
 			<div class="flex min-w-0 flex-col gap-1.5">
 				<label for="{uid}-pdf" class="label">강좌 PDF</label>
@@ -298,6 +388,18 @@
 				</div>
 			</div>
 
+			<fieldset class="flex min-w-0 flex-col gap-1">
+				<legend class="label mb-1">사용 방식</legend>
+				<label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+					<input type="radio" name="{uid}-mode" class="size-6 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" checked={!asSlides} onchange={() => (asSlides = false)} />
+					공개용으로만 연결
+				</label>
+				<label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+					<input type="radio" name="{uid}-mode" class="size-6 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" checked={asSlides} onchange={() => (asSlides = true)} />
+					수업 슬라이드로 사용
+				</label>
+			</fieldset>
+
 			<div class="flex flex-wrap gap-2">
 				<button type="submit" class="btn btn-outline min-h-11" disabled={busy || pdfs.length === 0}>
 					{busy ? '저장하는 중…' : current ? 'PDF 범위 저장' : 'PDF 연결'}
@@ -350,3 +452,16 @@
 		</div>
 	{/if}
 </div>
+
+{#if confirmingReplace}
+	<ConfirmDialog
+		title="PDF 슬라이드로 바꿀까요?"
+		description={`${confirmingReplace.message} 기존 Slidev 묶음 연결이 해제됩니다.`}
+		confirmLabel="바꾸기"
+		busyLabel="바꾸는 중…"
+		tone="default"
+		onConfirm={confirmReplaceDeck}
+		onDone={() => (confirmingReplace = null)}
+		onCancel={() => (confirmingReplace = null)}
+	/>
+{/if}

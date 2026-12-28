@@ -23,6 +23,7 @@ from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, read_snapshot
 from app.deck_store import DeckStore
+from app.pdf_links import pdf_deck
 from app.quizzes import quiz_live
 
 router = APIRouter()
@@ -38,9 +39,14 @@ LIVE_ONLY = "진행 중인 수업만 열 수 있습니다."
 _SESSION_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.version, s.current_slide, s.current_click,
        s.started_at, s.ended_at, s.chat_mode, s.chat_on_projector, s.quiz_shown_id, s.quiz_result_shown,
-       d.id AS deck_id, d.slide_count, d.uploaded_at, d.public
+       d.id AS deck_id, d.slide_count, d.uploaded_at, d.public,
+       l.id AS link_id, l.first_page, l.last_page, l.backfill_status, l.public AS pdf_public, l.slice_bytes,
+       p.page_count
   FROM class_sessions s
   LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL
+  LEFT JOIN session_pdf_links l
+    ON l.session_id = s.id AND l.classroom_id = s.classroom_id AND l.as_slides = 1 AND l.removed_at IS NULL
+  LEFT JOIN course_pdfs p ON p.id = l.course_pdf_id AND p.classroom_id = l.classroom_id AND p.removed_at IS NULL
  WHERE s.classroom_id = ?
 """
 
@@ -53,11 +59,20 @@ def _is_assistant(granted: Granted) -> bool:
     return granted.actor.kind == "assistant"
 
 
-def _deck(row: sqlite3.Row, store: DeckStore, classroom_id: int) -> dict | None:
+def _deck(row: sqlite3.Row, state, classroom_id: int) -> dict | None:
+    """수업 슬라이드. Slidev 묶음이거나 PDF 연결이다(둘은 함께 있지 않다, AC6). 공개용 PDF는 나오지 않는다."""
+    if row["link_id"] is not None:
+        has_file = state.pdf_store.slice_path(classroom_id, row["link_id"]).is_file()
+        return pdf_deck(
+            row["link_id"], row["first_page"], row["last_page"], row["page_count"], row["backfill_status"],
+            row["pdf_public"], row["slice_bytes"], has_file,
+        )
     if row["deck_id"] is None:
         return None
+    store: DeckStore = state.deck_store
     return {
         "id": row["deck_id"],
+        "kind": "slidev",
         "slide_count": row["slide_count"],
         "available": store.exists(classroom_id, row["deck_id"]),
         "public": bool(row["public"]),
@@ -65,18 +80,17 @@ def _deck(row: sqlite3.Row, store: DeckStore, classroom_id: int) -> dict | None:
 
 
 def _student_sees(row: sqlite3.Row) -> bool:
-    """학생에게 보이는 회차: 진행 중, 종료, 공개 묶음이 있는 예정 회차(AC23, AC39, AC49)."""
-    return row["status"] in ("live", "ended") or bool(row["deck_id"] is not None and row["public"])
+    """학생에게 보이는 회차: 진행 중, 종료, 공개 슬라이드(묶음·PDF)가 있는 예정 회차(AC23, AC39, AC49)."""
+    return row["status"] in ("live", "ended") or bool(row["public"] or row["pdf_public"])
 
 
 @router.get("/api/class/{classroom_id}/sessions")
 def list_class_sessions(granted: ViewGuard, db: Db, request: Request):
     classroom_id = granted.resource.id
-    store: DeckStore = request.app.state.deck_store
     if _is_student(granted):
         # 진행 중 → 미리 볼 수 있는 예정 회차(회차 순서) → 종료 회차(최근에 끝난 것부터)(AC23, AC39, AC49)
         rows = db.execute(
-            _SESSION_SQL + " AND (s.status IN ('live', 'ended') OR (d.id IS NOT NULL AND d.public = 1)) "
+            _SESSION_SQL + " AND (s.status IN ('live', 'ended') OR d.public = 1 OR l.public = 1) "
             "ORDER BY CASE s.status WHEN 'live' THEN 0 WHEN 'scheduled' THEN 1 ELSE 2 END, "
             "CASE WHEN s.status = 'scheduled' THEN s.sort_order END, s.ended_at DESC, s.id DESC",
             (classroom_id,),
@@ -96,7 +110,7 @@ def list_class_sessions(granted: ViewGuard, db: Db, request: Request):
             "started_at": r["started_at"],
             "ended_at": r["ended_at"],
             # 조교에게는 슬라이드 묶음 정보가 없다(조교 화면에 슬라이드가 없다, C16)
-            **({} if _is_assistant(granted) else {"deck": _deck(r, store, classroom_id)}),
+            **({} if _is_assistant(granted) else {"deck": _deck(r, request.app.state, classroom_id)}),
         }
         for r in rows
     ]
@@ -154,7 +168,7 @@ def _live_body(db, request, granted, classroom_id, session_id, student, chat_vie
             "version": row["version"],
             "started_at": row["started_at"],  # 마지막으로 시작(또는 이어서)한 시각. 교수 화면의 경과 시간(AC12)
         },
-        "deck": _deck(row, request.app.state.deck_store, classroom_id),
+        "deck": _deck(row, request.app.state, classroom_id),
         "current": {"slide": row["current_slide"], "click": row["current_click"]},
         "items": _items(db, classroom_id, session_id, student),
         # 003: 출석 창과, 교수에게는 출석·요청 수, 학생에게는 자기 상태만

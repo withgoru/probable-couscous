@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { firstScreenFiles, prefetchDeck } from './deckPrefetch';
+import { PDF_PREFETCH_MAX_BYTES, firstScreenFiles, prefetchDeck, prefetchSlideSource } from './deckPrefetch';
 
 const INDEX = `<!doctype html><html><head>
 <script type="module" crossorigin src="/decks/8/assets/index-AbCdEfGh.js"></script>
@@ -58,5 +58,65 @@ describe('미리 받기: 검증 뒤 추가', () => {
 		await prefetchDeck(8, fetchFn as unknown as typeof fetch);
 		expect(bodies).toHaveLength(3);
 		expect(bodies.every((r) => r.bodyUsed)).toBe(true);
+	});
+});
+
+describe('공개 PDF 미리 받기 (011 T020)', () => {
+	it('공개 PDF이고 10MB 이하일 때만 회차 PDF를 끝까지 받는다', async () => {
+		const res = new Response('pdf-bytes', { status: 200 });
+		const fetchFn = vi.fn(async () => res);
+		const ok = await prefetchSlideSource(
+			{ classroomId: 7, sessionId: 3, deck: { id: 12, kind: 'pdf', public: true, size_bytes: PDF_PREFETCH_MAX_BYTES } },
+			fetchFn as unknown as typeof fetch
+		);
+		expect(ok).toBe(true);
+		expect(fetchFn).toHaveBeenCalledWith('/api/class/7/sessions/3/slides/12.pdf', { credentials: 'same-origin' });
+		expect(res.bodyUsed).toBe(true);
+	});
+
+	it('비공개 PDF, 10MB 초과 PDF, 크기 미상 PDF는 요청하지 않는다', async () => {
+		const fetchFn = vi.fn(async () => new Response('x'));
+		expect(
+			await prefetchSlideSource(
+				{ classroomId: 7, sessionId: 3, deck: { id: 12, kind: 'pdf', public: false, size_bytes: 1000 } },
+				fetchFn as unknown as typeof fetch
+			)
+		).toBe(false);
+		expect(
+			await prefetchSlideSource(
+				{ classroomId: 7, sessionId: 3, deck: { id: 12, kind: 'pdf', public: true, size_bytes: PDF_PREFETCH_MAX_BYTES + 1 } },
+				fetchFn as unknown as typeof fetch
+			)
+		).toBe(false);
+		expect(
+			await prefetchSlideSource(
+				{ classroomId: 7, sessionId: 3, deck: { id: 12, kind: 'pdf', public: true, size_bytes: null } },
+				fetchFn as unknown as typeof fetch
+			)
+		).toBe(false);
+		expect(fetchFn).not.toHaveBeenCalled();
+	});
+
+	it('PDF 미리 받기 실패는 조용히 false로 끝난다', async () => {
+		const offline = vi.fn(async () => {
+			throw new TypeError('network down');
+		});
+		expect(
+			await prefetchSlideSource(
+				{ classroomId: 7, sessionId: 3, deck: { id: 12, kind: 'pdf', public: true, size_bytes: 1000 } },
+				offline as unknown as typeof fetch
+			)
+		).toBe(false);
+	});
+
+	it('Slidev 분기는 기존과 같다', async () => {
+		const fetchFn = vi.fn(async (url: string) => new Response(url.endsWith('index.html') ? INDEX : 'x'));
+		expect(
+			await prefetchSlideSource(
+				{ classroomId: 7, sessionId: 3, deck: { id: 8, kind: 'slidev', public: true } },
+				fetchFn as unknown as typeof fetch
+			)
+		).toBe(true);
+		expect(fetchFn.mock.calls[0][0]).toBe('/decks/8/index.html');
 	});
 });

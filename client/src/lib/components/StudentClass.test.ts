@@ -65,7 +65,10 @@ vi.mock('#lib/api.js', async (original) => ({
 }));
 
 const prefetch = vi.hoisted(() => ({ prefetchDeck: vi.fn() }));
-vi.mock('#lib/deckPrefetch.js', () => ({ prefetchDeck: prefetch.prefetchDeck }));
+vi.mock('#lib/deckPrefetch.js', () => ({
+	prefetchDeck: prefetch.prefetchDeck,
+	prefetchSlideSource: (target: { deck: { id: number } }) => prefetch.prefetchDeck(target.deck.id)
+}));
 import { ApiError } from '#lib/api.js';
 import StudentClass from './StudentClass.svelte';
 

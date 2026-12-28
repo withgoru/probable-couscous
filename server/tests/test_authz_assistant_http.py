@@ -321,6 +321,7 @@ REWIRED = {
     ("WEBSOCKET", "/ws/class/{classroom_id}"): Action.CLASS_LIVE,
     ("GET", "/api/class/{classroom_id}/sessions/{session_id}/chat"): Action.CLASS_VIEW,
     ("GET", "/api/class/{classroom_id}/sessions/{session_id}/chat/older"): Action.CLASS_VIEW,
+    ("GET", "/api/class/{classroom_id}/sessions/{session_id}/slides/{link_id}.pdf"): Action.CLASS_VIEW,
     ("GET", "/decks/{deck_id}/{path:path}"): Action.CLASS_VIEW,
     # 채팅
     ("POST", "/api/class/{classroom_id}/sessions/{session_id}/chat"): Action.CHAT_POST,

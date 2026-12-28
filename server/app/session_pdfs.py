@@ -1,7 +1,8 @@
 """011 회차와 강좌 PDF의 연결(T010, AC6, AC7, AC20, AC21).
 
 - `PUT .../sessions/{sid}/pdf`는 JSON `{pdf_id, first_page, last_page, as_slides, replace_deck}`이다. 쪽을 비우면 문서 전체다.
-  지금은 공개용(`as_slides=false`)만 받는다. 수업 슬라이드로 고르는 일은 T017이 연다.
+  `as_slides=true`는 수업 슬라이드다. Slidev 묶음이 있으면 `replace_deck=true`일 때만 그 묶음을 지우고 바꾼다(AC6).
+  범위가 그대로이고 `as_slides`만 다르면 번호와 파일을 그대로 두고 바꾼다(비공개가 된다).
 - 저장할 때 쪽 범위만 담은 회차 PDF를 만든다. 범위가 바뀌면 새 번호와 새 파일이다. 만들지 못하면 이전 연결이 그대로다.
 - `GET`은 교수 미리 보기다. 회차 PDF만 주고 원본은 주지 않는다(C3). 학생에게 나가는 길은 없다.
 - 기록(`session_pdf_linked`, `session_pdf_unlinked`)에는 번호만 넣는다.
@@ -21,6 +22,7 @@ from app.authz import Action, Granted, guard
 from app.classrooms import load_classroom
 from app.clock import Clock
 from app.db import get_db, transaction
+from app.decks import live_deck, record_deck, reset_position
 from app.events import record_event
 from app.pdf_jobs import build_slice
 from app.pdf_links import OUT_OF_RANGE, link_item, live_link
@@ -34,11 +36,13 @@ router = APIRouter()
 
 PDF_NOT_FOUND = "찾을 수 없는 PDF입니다."
 LIVE = "수업 중에는 PDF 연결을 바꿀 수 없습니다. 수업을 종료한 뒤 다시 시도해 주세요."
-NOT_YET = "PDF를 수업 슬라이드로 고르는 기능은 아직 준비 중입니다. 공개용으로만 연결할 수 있습니다."
+REPLACE_DECK = "이 회차의 슬라이드 묶음이 해제됩니다. 바꾸려면 확인해 주세요."
+NOT_A_BOOL = "참 또는 거짓으로 보내 주세요."
 UNREADABLE = "이 PDF는 읽을 수 없습니다. 다시 올려 주세요."
 PENDING = "PDF를 준비하고 있습니다. 잠시 뒤 다시 시도해 주세요."
 RANGE_AGAIN = "PDF가 바뀌어 쪽 범위가 문서를 넘습니다. 범위를 다시 지정해 주세요."
 PICK_PDF = "PDF를 골라 주세요."
+CHANGED = "PDF 연결이 그사이 바뀌었습니다. 다시 저장해 주세요."
 NOT_A_NUMBER = "쪽 번호는 1 이상의 정수로 입력해 주세요."
 FIRST_AFTER_LAST = "시작 쪽이 끝 쪽보다 클 수 없습니다."
 
@@ -125,12 +129,27 @@ def _tell(request: Request, db: sqlite3.Connection, classroom_id: int, session_i
     )
 
 
+def _deck_to_replace(db: sqlite3.Connection, classroom_id: int, session_id: int, body: LinkBody) -> sqlite3.Row | None:
+    """수업 슬라이드로 고를 때 해제할 Slidev 묶음. 확인(`replace_deck`)이 없으면 409."""
+    if not body.as_slides:
+        return None
+    deck = live_deck(db, classroom_id, session_id)
+    if deck is not None and not body.replace_deck:
+        raise HTTPException(status_code=409, detail={"field": "replace_deck", "message": REPLACE_DECK})
+    return deck
+
+
+def _remove_deck(db: sqlite3.Connection, granted: Granted, session_id: int, deck: sqlite3.Row | None, clock: Clock) -> None:
+    if deck is not None:
+        db.execute("UPDATE decks SET removed_at = ? WHERE id = ?", (clock.now().isoformat(), deck["id"]))
+        record_deck(db, granted, "deck_removed", session_id, deck["id"], clock)
+
+
 def _same(link: sqlite3.Row | None, pdf_id: int, first: int, last: int) -> bool:
-    """고른 값이 지금 연결과 같은가. 같으면 번호를 바꾸지 않아 지난 공개 선택이 이어진다."""
+    """고른 쪽이 지금 연결과 같은가. 같으면 번호를 바꾸지 않아 지난 공개 선택이 이어진다."""
     return (
         link is not None
         and link["course_pdf_id"] == pdf_id
-        and not link["as_slides"]
         and (link["first_page"], link["last_page"] or link["page_count"]) == (first, last)
         and link["backfill_status"] == "ready"
     )
@@ -148,16 +167,40 @@ def link_pdf(
 ):
     classroom_id = granted.resource.id
     _check_not_live(db, classroom_id, session_id)
-    if body.as_slides is not False:
-        raise _field("as_slides", NOT_YET)
+    for name in ("as_slides", "replace_deck"):
+        if type(getattr(body, name)) is not bool:
+            raise _field(name, NOT_A_BOOL)
     source = _source(db, classroom_id, body.pdf_id)
     first, last = _page_range(body, source["page_count"])
+    _deck_to_replace(db, classroom_id, session_id, body)  # 파일을 만들기 전에 확인한다
     current = live_link(db, classroom_id, session_id)
     if _same(current, source["id"], first, last) and store.slice_path(classroom_id, current["id"]).is_file():
-        return {"pdf": link_item(current)}
+        if bool(current["as_slides"]) == body.as_slides:
+            return {"pdf": link_item(current)}
+        with transaction(db):
+            _check_not_live(db, classroom_id, session_id)
+            current = live_link(db, classroom_id, session_id)
+            if not _same(current, source["id"], first, last):
+                raise HTTPException(status_code=409, detail=CHANGED)
+            deck = None
+            if bool(current["as_slides"]) != body.as_slides:  # 먼저 끝난 요청이 있으면 그대로 둔다
+                deck = _deck_to_replace(db, classroom_id, session_id, body)
+                _remove_deck(db, granted, session_id, deck, clock)
+                db.execute(
+                    "UPDATE session_pdf_links SET as_slides = ?, public = 0 WHERE id = ?",
+                    (int(body.as_slides), current["id"]),
+                )
+                if body.as_slides:
+                    reset_position(db, classroom_id, session_id)
+                payload = {"session_id": session_id, "pdf_id": source["id"], "link_id": current["id"]}
+                _record(db, granted, "session_pdf_linked", payload, clock)
+        if deck is not None:
+            request.app.state.deck_store.remove(classroom_id, deck["id"])
+        _tell(request, db, classroom_id, session_id)
+        return {"pdf": link_item(live_link(db, classroom_id, session_id))}
 
     now = clock.now().isoformat()
-    temp = final = old = None
+    temp = final = old = deck = None
     try:
         temp = build_slice(store, classroom_id, source["id"], 0, first, last)  # 번호를 받기 전에 만든다
         size = temp.stat().st_size
@@ -165,6 +208,8 @@ def link_pdf(
             _check_not_live(db, classroom_id, session_id)
             _source(db, classroom_id, source["id"])
             old = live_link(db, classroom_id, session_id)
+            deck = _deck_to_replace(db, classroom_id, session_id, body)
+            _remove_deck(db, granted, session_id, deck, clock)
             db.execute(
                 "UPDATE session_pdf_links SET removed_at = ? "
                 "WHERE session_id = ? AND classroom_id = ? AND removed_at IS NULL",
@@ -172,11 +217,13 @@ def link_pdf(
             )
             link_id = db.execute(
                 "INSERT INTO session_pdf_links(classroom_id, session_id, course_pdf_id, first_page, last_page, "
-                "slice_bytes, backfill_status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?)",
-                (classroom_id, session_id, source["id"], first, last, size, now),
+                "as_slides, slice_bytes, backfill_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?)",
+                (classroom_id, session_id, source["id"], first, last, int(body.as_slides), size, now),
             ).lastrowid
             final = store.slice_path(classroom_id, link_id)
             os.replace(temp, final)
+            if body.as_slides:
+                reset_position(db, classroom_id, session_id)
             payload = {"session_id": session_id, "pdf_id": source["id"], "link_id": link_id}
             _record(db, granted, "session_pdf_linked", payload, clock)
     except BaseException as err:
@@ -195,6 +242,8 @@ def link_pdf(
         store.tidy(classroom_id)
     if old is not None:
         store.remove_slice(classroom_id, old["id"])
+    if deck is not None:
+        request.app.state.deck_store.remove(classroom_id, deck["id"])
     _tell(request, db, classroom_id, session_id)
     return {"pdf": link_item(live_link(db, classroom_id, session_id))}
 

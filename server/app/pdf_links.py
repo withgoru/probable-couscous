@@ -30,6 +30,24 @@ def link_state(page_count: int | None, first: int, last: int | None, status: str
     return status
 
 
+def slide_count(first: int, last: int | None, page_count: int | None) -> int:
+    """PDF 수업 슬라이드의 장 수. 회차 PDF의 1쪽이 시작 쪽이다(AC13)."""
+    return (last or page_count or first) - first + 1
+
+
+def pdf_deck(link_id: int, first: int, last: int | None, page_count: int | None, status: str,
+             public: int, size_bytes: int | None, has_file: bool) -> dict:
+    """수업 상태의 `deck`(`kind: pdf`). `id`는 연결 번호다(수업용 경로 `…/slides/{id}.pdf`)."""
+    return {
+        "id": link_id,
+        "kind": "pdf",
+        "slide_count": slide_count(first, last, page_count),
+        "available": has_file and link_state(page_count, first, last, status) == "ready",
+        "public": bool(public),
+        "size_bytes": size_bytes,
+    }
+
+
 def link_item(row: sqlite3.Row) -> dict:
     last = row["last_page"] or row["page_count"]
     return {

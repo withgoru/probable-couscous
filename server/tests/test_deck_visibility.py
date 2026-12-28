@@ -93,7 +93,7 @@ def test_change_is_recorded_then_published_with_the_next_version(world):
     visibility(prof, cid, sid, True)
     assert recording.published == [
         (f"class:{cid}", {"type": "deck.updated", "session_id": sid,
-                          "deck": {"id": deck_id, "slide_count": 4, "available": True, "public": True},
+                          "deck": {"id": deck_id, "kind": "slidev", "slide_count": 4, "available": True, "public": True},
                           "version": before + 1}, before + 1),
     ]  # 발행하는 순간 DB에는 이미 그 버전이 있다
     assert version(world, sid) == before + 1
@@ -198,7 +198,7 @@ def test_student_reads_a_scheduled_session_only_with_a_public_deck(world):
     visibility(prof, cid, sid, True)
     res = live(student, cid, sid)
     assert res.status_code == 200
-    assert res.json()["deck"] == {"id": deck_id, "slide_count": 4, "available": True, "public": True}
+    assert res.json()["deck"] == {"id": deck_id, "kind": "slidev", "slide_count": 4, "available": True, "public": True}
     assert res.json()["session"]["status"] == "scheduled"
 
 

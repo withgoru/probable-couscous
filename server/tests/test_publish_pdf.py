@@ -148,14 +148,16 @@ def test_c3_an_uploaded_pdf_reaches_no_student_before_publishing(world):
         f"/decks/../pdfs/{cid}/{pdf['pdf_id']}.pdf",
         f"/pdfs/{cid}/{pdf['pdf_id']}.pdf",
         f"/api/classrooms/{cid}/pdfs/{pdf['pdf_id']}",
+        f"/api/class/{cid}/sessions/{sid}/slides/{pdf['link_id']}.pdf",  # 공개용 연결은 수업 경로에 없다(011)
     ):
         res = student.get(path)
         assert secret not in res.content and b"%PDF" not in res.content, path
-    # PDF를 내보내는 경로는 이 라우트들뿐이고, 모두 교수 권한을 건다
+    # PDF를 내보내는 경로는 이 라우트들뿐이다. 수업 슬라이드 경로(`/api/class/…`)만 학생도 쓰고 `as_slides` 연결만 준다
     pdf_routes = sorted(route for route in registered_routes(world.app) if "pdf" in route[1].lower())
     assert pdf_routes == [
         ("DELETE", "/api/classrooms/{classroom_id}/pdfs/{pdf_id}"),
         ("DELETE", "/api/classrooms/{classroom_id}/sessions/{session_id}/pdf"),
+        ("GET", "/api/class/{classroom_id}/sessions/{session_id}/slides/{link_id}.pdf"),
         ("GET", "/api/classrooms/{classroom_id}/pdfs"),
         ("GET", "/api/classrooms/{classroom_id}/sessions/{session_id}/pdf"),
         ("POST", "/api/classrooms/{classroom_id}/pdfs"),

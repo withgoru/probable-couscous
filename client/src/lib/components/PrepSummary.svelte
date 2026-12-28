@@ -18,16 +18,46 @@
 			missing,
 			icon: missing ? 'warning-circle' : 'check'
 		});
-		const list = [
-			!deck
-				? row('슬라이드 묶음', '#deck-heading', '비어 있음', true)
-				: !deck.available
-					? row('슬라이드 묶음', '#deck-heading', '열 수 없음 · 다시 올려 주세요', true)
-					: row('슬라이드 묶음', '#deck-heading', `올라가 있음 · ${deck.original_name} · 슬라이드 ${deck.slide_count}장`),
-			row('슬라이드 PDF', '#zone-pdf', pdf ? '있음' : '비어 있음', !pdf),
-			row('퀴즈', '#quiz-heading', quizzes > 0 ? `${quizzes}개` : '없음', quizzes === 0)
-		];
-		if (deck)
+		const pdfLink = pdf && 'link_id' in pdf ? pdf : null;
+		const pdfAsSlides = pdfLink?.as_slides === true;
+		const pdfRange = pdfLink
+			? pdfLink.last_page
+				? `${pdfLink.first_page}~${pdfLink.last_page}쪽`
+				: `${pdfLink.first_page}쪽~끝`
+			: '';
+		const pdfCount =
+			pdfLink && pdfLink.last_page ? Math.max(1, pdfLink.last_page - pdfLink.first_page + 1) : pdfLink?.page_count ?? null;
+		const pdfStatusBad = pdfLink ? pdfLink.status !== 'ready' : false;
+		const pdfLabel = !pdfLink
+			? '있음'
+			: pdfStatusBad
+				? pdfLink.status === 'pending'
+					? `PDF · ${pdfLink.original_name} · 만드는 중`
+					: `PDF · ${pdfLink.original_name} · 다시 확인 필요`
+				: `PDF · ${pdfLink.original_name} · ${pdfRange}${pdfCount ? ` · ${pdfCount}쪽` : ''}`;
+
+		const list = pdfAsSlides && pdfLink
+			? [
+					row('슬라이드 묶음', '#zone-pdf', 'PDF 슬라이드 사용 중', false),
+					row('슬라이드 PDF', '#zone-pdf', pdfLabel, pdfStatusBad),
+					row('퀴즈', '#quiz-heading', quizzes > 0 ? `${quizzes}개` : '없음', quizzes === 0),
+					{
+						name: '학생 공개',
+						href: '#zone-pdf',
+						value: pdfLink.public ? PUBLIC_TEXT : PRIVATE_TEXT,
+						icon: (pdfLink.public ? 'eye' : 'eye-closed') as IconName
+					}
+				]
+			: [
+					!deck
+						? row('슬라이드 묶음', '#deck-heading', '비어 있음', true)
+						: !deck.available
+							? row('슬라이드 묶음', '#deck-heading', '열 수 없음 · 다시 올려 주세요', true)
+							: row('슬라이드 묶음', '#deck-heading', `올라가 있음 · ${deck.original_name} · 슬라이드 ${deck.slide_count}장`),
+					row('슬라이드 PDF', '#zone-pdf', pdf ? '있음' : '비어 있음', !pdf),
+					row('퀴즈', '#quiz-heading', quizzes > 0 ? `${quizzes}개` : '없음', quizzes === 0)
+				];
+		if (!pdfAsSlides && deck)
 			list.push({
 				name: '학생 공개',
 				href: '#deck-public',

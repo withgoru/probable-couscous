@@ -58,7 +58,7 @@ export type LiveAttendance = {
 	request?: string;
 	server_now?: string;
 };
-export type LiveDeck = { id: number; slide_count: number; available: boolean; public: boolean };
+export type LiveDeck = { id: number; kind?: 'slidev' | 'pdf'; slide_count: number; available: boolean; public: boolean; size_bytes?: number | null };
 export type ClassStatus = 'connecting' | 'live' | 'reconnecting' | 'gone';
 export type ClassSnapshot = {
 	status: ClassStatus;

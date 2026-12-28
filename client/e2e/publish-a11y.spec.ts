@@ -156,7 +156,7 @@ const cardOf = (page: Page) => page.getByRole('region', { name: '수업 후 공�
 /** 눌리는 칸이 44px 미만인 요소. 체크 상자는 칸이 아니라 글자까지 감싼 줄(label)로 잰다. */
 async function smallTargets(scope: Locator) {
 	return scope.evaluate((root) =>
-		[...root.querySelectorAll<HTMLElement>('button, a.btn, input:not([type="checkbox"]):not([type="file"]):not([type="hidden"]), select, textarea, label:has(input[type="checkbox"])')]
+		[...root.querySelectorAll<HTMLElement>('button, a.btn, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]), select, textarea, label:has(input[type="checkbox"]), label:has(input[type="radio"])')]
 			.map((el) => ({ name: (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40), h: Math.round(el.getBoundingClientRect().height * 10) / 10 }))
 			.filter((e) => e.h > 0 && e.h < 44)
 	);

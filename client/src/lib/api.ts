@@ -459,6 +459,8 @@ export async function revokeStudentLogin(classroomId: number, entryId: number, f
 
 export type SessionDeck = {
 	id: number;
+	/** 슬라이드 종류(011 T017). 없으면 Slidev 묶음이다. */
+	kind?: 'slidev' | 'pdf';
 	original_name: string;
 	slide_count: number;
 	size_bytes: number;
@@ -855,7 +857,7 @@ export type ClassSessionSummary = {
 	status: 'scheduled' | 'live' | 'ended';
 	started_at: string | null;
 	ended_at: string | null;
-	deck: { id: number; slide_count: number; available: boolean; public: boolean } | null;
+	deck: { id: number; kind?: 'slidev' | 'pdf'; slide_count: number; available: boolean; public: boolean; size_bytes?: number | null } | null;
 };
 
 /** 강좌의 회차 목록(class.view). 학생에게는 진행 중과 종료 회차만, 진행 중이 먼저, 그다음 최근에 끝난 것부터 온다. */
