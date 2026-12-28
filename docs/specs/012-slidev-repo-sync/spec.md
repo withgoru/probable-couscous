@@ -2,7 +2,7 @@
 id: 012-slidev-repo-sync
 title: Slidev 저장소 연동과 회차 자동 구성
 milestone: M3
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 depends_on: [001-classroom-entry, 002-slide-sync, 006-publish, 009-information-architecture, 011-pdf-slides]
 screens: [교수 관리 페이지(Admin)]
 updated: 2026-12-27
