@@ -64,7 +64,7 @@ updated: 2026-12-27
 
 ### 강좌 PDF·공개용 연결·006 전환 (묶음 3)
 
-- [ ] **T007. 마이그레이션 `0013_course_pdfs.sql`과 006 데이터 이전**
+- [x] **T007. 마이그레이션 `0013_course_pdfs.sql`과 006 데이터 이전**
   - 대응 AC: AC26, AC22
   - 의존: 없음
   - 먼저 쓸 테스트: `test_course_pdf_schema.py`: 006 PDF(살아 있는 것·지운 것)가 있는 0012 DB에 적용하면 살아 있는 것만 같은 id의 `course_pdfs`·전체 범위 연결(`as_slides=0`, `public=0`)이 되고 기존 행은 그대로. `foreign_key_check`, 회차당 연결 하나, 묶음과 `as_slides=1` 동시 금지, 다른 강좌 참조 거절. 이전한 행은 `page_count`·`last_page`·`slice_bytes`가 NULL, `backfill_status='pending'`이다. 트리거는 NULL→값, `pending`→`ready`·`unreadable` 한 번만 허용한다.

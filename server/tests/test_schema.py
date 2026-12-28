@@ -46,6 +46,9 @@ CLASSROOM_SCOPED = {
     "quiz_answers",
     # 006 수업 후 공개. 학생 데이터를 담지 않는다
     "session_pdfs",
+    # 011 강좌 PDF 자료와 회차 연결. 학생 데이터를 담지 않는다
+    "course_pdfs",
+    "session_pdf_links",
     "publish_links",
     "publish_attempts",
     "publish_results",
@@ -196,7 +199,7 @@ def test_c5_every_table_is_classified_and_classroom_tables_carry_classroom_id(db
 
 def test_migration_is_applied_once_and_recorded(db):
     versions = [r["version"] for r in db.execute("SELECT version FROM schema_migrations")]
-    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish", "0009_classroom_deleted", "0010_chat_moderation", "0011_assistants", "0012_daily_participation"]
+    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish", "0009_classroom_deleted", "0010_chat_moderation", "0011_assistants", "0012_daily_participation", "0013_course_pdfs"]
 
 
 def test_login_challenges_do_not_store_the_code(db):
