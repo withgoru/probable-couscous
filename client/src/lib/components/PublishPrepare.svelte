@@ -206,12 +206,22 @@
 				preview: itemPreviewText(c.preview)
 			}));
 		if (kind === 'pdf')
-			return p.pdf.candidates.map((c) => ({
-				...base(c),
-				title: c.preview.name,
-				meta: `슬라이드 PDF · ${fileSize(c.preview.size_bytes)}`,
-				preview: `파일 이름 ${c.preview.name} · 크기 ${fileSize(c.preview.size_bytes)}`
-			}));
+			return p.pdf.candidates.map((c) => {
+				const range =
+					typeof c.preview.first_page === 'number'
+						? c.preview.last_page
+							? `${c.preview.first_page}~${c.preview.last_page}쪽`
+							: `${c.preview.first_page}쪽~끝`
+						: null;
+				const size = c.preview.size_bytes === null ? null : fileSize(c.preview.size_bytes);
+				const parts = ['슬라이드 PDF', range, size].filter(Boolean);
+				return {
+					...base(c),
+					title: c.preview.name,
+					meta: parts.join(' · '),
+					preview: `파일 이름 ${c.preview.name}${range ? ` · 쪽 범위 ${range}` : ''}${size ? ` · 크기 ${size}` : ''}`
+				};
+			});
 		if (kind === 'deck')
 			return p.deck.candidates.map((c) => ({
 				...base(c),

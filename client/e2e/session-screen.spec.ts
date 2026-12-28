@@ -38,9 +38,20 @@ test('회차 화면: 이름·배지·주 버튼·구역 순서, 이동 경로, �
 	await expect(page.locator('#zone-pdf')).toBeFocused();
 	await summary.getByRole('link', { name: /퀴즈/ }).click();
 	await expect(page.locator('#quiz-heading')).toBeFocused();
-	// PDF를 올리면 새로 고치지 않아도 요약이 바뀐다
+	// 강좌 PDF를 먼저 올린 뒤 회차에서 연결하면 새로 고치지 않아도 요약이 바뀐다 (011 T013/T014)
 	await expect(summary.getByRole('link', { name: /슬라이드 PDF/ })).toContainText('비어 있음');
-	await page.locator('#zone-pdf input[type="file"]').setInputFiles({ name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n') });
+	const coursePdfRes = await room.api.post(`/api/classrooms/${room.id}/pdfs?filename=a.pdf`, {
+		headers: { 'Content-Type': 'application/pdf' },
+		data: Buffer.from(
+			'%PDF-1.3\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<\n/Producer (pypdf)\n>>\nendobj\n2 0 obj\n<<\n/Type /Pages\n/Count 1\n/Kids [ 4 0 R ]\n>>\nendobj\n3 0 obj\n<<\n/Type /Catalog\n/Pages 2 0 R\n>>\nendobj\n4 0 obj\n<<\n/Type /Page\n/Resources <<\n>>\n/MediaBox [ 0.0 0.0 612 792 ]\n/Parent 2 0 R\n>>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000015 00000 n \n0000000054 00000 n \n0000000113 00000 n \n0000000162 00000 n \ntrailer\n<<\n/Size 5\n/Root 3 0 R\n/Info 1 0 R\n>>\nstartxref\n256\n%%EOF\n',
+			'latin1'
+		)
+	});
+	expect(coursePdfRes.status(), await coursePdfRes.text()).toBe(201);
+	const coursePdfId = ((await coursePdfRes.json()) as { pdf: { id: number } }).pdf.id;
+	await page.reload();
+	await page.locator('#zone-pdf select').selectOption(String(coursePdfId));
+	await page.locator('#zone-pdf').getByRole('button', { name: 'PDF 연결' }).click();
 	await expect(summary.getByRole('link', { name: /슬라이드 PDF/ })).toContainText('있음');
 	await expect(summary.getByRole('link', { name: /슬라이드 PDF/ })).not.toContainText('비어');
 

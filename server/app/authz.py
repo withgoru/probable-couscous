@@ -29,6 +29,7 @@ class Action(StrEnum):
     STUDENT_ENTER = "student.enter"
     # 002 회차와 수업
     SESSION_MANAGE = "session.manage"  # 회차와 슬라이드 묶음 관리. 보관된 강좌도 관리는 된다
+    COURSE_PDF_MANAGE = "course_pdf.manage"  # 011 강좌 PDF 올리기·교체·삭제. 소유 교수만, 보관된 강좌도 된다
     SESSION_PRESENT = "session.present"  # 시작·종료·이어서·시작 취소·넘기기. 진행 중인 강좌만(AC11). 출석 제어·자료 보내기는 007에서 뗐다(조교에게 열기 위해)
     CLASS_VIEW = "class.view"  # 슬라이드 묶음 파일, 끝난 회차 다시 보기, 이전 글 더 보기. 소유 교수 또는 입장한 학생(AC44). 조교는 거절(007 AC26)
     CLASS_LIVE = "class.live"  # 수업 상태(live), 회차 목록, 수업 WebSocket. class.view와 같은 판단에 조교가 더해진다(007)
@@ -153,6 +154,7 @@ _SESSION_OWNER_ONLY = {
     Action.PUBLISH_READ,
     Action.PUBLISH_RUN,
     Action.PARTICIPATION_MANAGE,
+    Action.COURSE_PDF_MANAGE,
 }
 # 진행 중인 강좌에서만 되는 교수 전용 행동(보관된 강좌는 수업이 없다, 002 AC11). 공개는 보관된 강좌에서 막는다(006 AC5)
 _ACTIVE_ONLY = {

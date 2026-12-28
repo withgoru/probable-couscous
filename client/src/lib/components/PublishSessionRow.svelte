@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { PublishConnection, PublishSessionState } from '#lib/api.js';
 	import Icon from '#lib/components/Icon.svelte';
-	import SessionPdfLine from '#lib/components/SessionPdfLine.svelte';
+	import SessionPdfCard from '#lib/components/SessionPdfCard.svelte';
 	import { publishDate } from '#lib/publishFormat.js';
 	import { UNPUBLISH } from '#lib/publishText.js';
 
@@ -112,6 +112,6 @@
 		</p>
 	{/if}
 	{#if showPdf}
-		<SessionPdfLine {classroomId} sessionId={session.id} title={session.title} editable={!archived} />
+		<SessionPdfCard {classroomId} sessionId={session.id} title={session.title} editable={!archived} />
 	{/if}
 </li>

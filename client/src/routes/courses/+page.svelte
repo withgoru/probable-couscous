@@ -210,6 +210,7 @@
 				description={formText.description}
 				initialName={form.source?.name ?? ''}
 				initialSection={form.source?.section_name ?? ''}
+				requireMaterials={Boolean(form.source)}
 				save={form.source ? (input) => cloneClassroom(form!.source!.id, input) : createClassroom}
 				{onCreated}
 				onCancel={() => closeForm()}

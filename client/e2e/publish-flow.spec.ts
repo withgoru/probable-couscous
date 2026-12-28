@@ -12,7 +12,10 @@ const BASE = 'http://127.0.0.1:8799';
 const DECK_ZIP = fileURLToPath(new URL('../../server/tests/fixtures/deck-small.zip', import.meta.url));
 const ACK = /^공개하면 저장소 기록에 남아/;
 const ACK_AGAIN = /^공개하면 저장소 기록에 남아.*이전 내용은 저장소 기록에 남습니다/;
-const PDF_BYTES = Buffer.from('%PDF-1.4\n% e2e 슬라이드\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+const PDF_BYTES = Buffer.from(
+	'%PDF-1.3\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<\n/Producer (pypdf)\n>>\nendobj\n2 0 obj\n<<\n/Type /Pages\n/Count 1\n/Kids [ 4 0 R ]\n>>\nendobj\n3 0 obj\n<<\n/Type /Catalog\n/Pages 2 0 R\n>>\nendobj\n4 0 obj\n<<\n/Type /Page\n/Resources <<\n>>\n/MediaBox [ 0.0 0.0 612 792 ]\n/Parent 2 0 R\n>>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000015 00000 n \n0000000054 00000 n \n0000000113 00000 n \n0000000162 00000 n \ntrailer\n<<\n/Size 5\n/Root 3 0 R\n/Info 1 0 R\n>>\nstartxref\n256\n%%EOF\n',
+	'latin1'
+);
 
 type Github = { head_files: Record<string, string>; blobs: string[]; paths: string[]; commit_messages: string[]; violations: string[] };
 const text = (b64: string) => Buffer.from(b64, 'base64').toString('utf8');
@@ -97,10 +100,18 @@ test('수업 → 학생 데이터 → 종료 → 연결 → 공개 → 다시 �
 	const nickname = ((await (await room.api.get(`${sbase}/chat/messages`)).json()).messages as { nickname: string; body: string }[]).find((m) => m.body.includes(token))!.nickname;
 	expect(nickname.length).toBeGreaterThan(0);
 
-	// PDF는 교수가 올리고, 수업을 끝낸다
-	const pdf = await room.api.put(`${sbase}/pdf?filename=week9.pdf`, { headers: { 'Content-Type': 'application/pdf' }, data: PDF_BYTES });
-	expect(pdf.status(), await pdf.text()).toBe(200);
+	// 수업을 끝낸 뒤 강좌 PDF를 올려 회차에 연결한다 (011 T009/T010: 수업 중 연결 변경 409)
 	expect((await room.api.post(`${sbase}/end`)).status()).toBe(200);
+	const uploadedPdf = await room.api.post(`/api/classrooms/${room.id}/pdfs?filename=week9.pdf`, {
+		headers: { 'Content-Type': 'application/pdf' },
+		data: PDF_BYTES
+	});
+	expect(uploadedPdf.status(), await uploadedPdf.text()).toBe(201);
+	const pdfId = ((await uploadedPdf.json()) as { pdf: { id: number } }).pdf.id;
+	const pdf = await room.api.put(`${sbase}/pdf`, {
+		data: { pdf_id: pdfId, first_page: 1, as_slides: false }
+	});
+	expect(pdf.status(), await pdf.text()).toBe(200);
 
 	// 연결: 처음에는 연결 전, 연결하면 저장소 이름이 보이고 회차는 "공개 안 함"
 	const page = await professor(browser);

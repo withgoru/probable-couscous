@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -37,7 +38,7 @@ from app.roster import (
     remove_entry,
     revoke_login,
 )
-from app.session_clone import copy_sessions
+from app.session_clone import copy_pdfs, copy_sessions
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -124,6 +125,7 @@ class CloneClassroom(BaseModel):
     # 보내지 않은 칸은 원본의 값을 쓴다. 보냈는데 비어 있으면 새로 만들 때와 같은 검사를 받는다
     name: object = None
     section_name: object = None
+    materials: object = None  # "include"(안 보내면) 또는 "exclude"(011 AC25)
 
 
 def _item(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict:
@@ -222,18 +224,26 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
     section = (
         _clean_section(body.section_name) if "section_name" in body.model_fields_set else source["section_name"]
     )
+    materials = body.materials if "materials" in body.model_fields_set else "include"
+    if materials not in ("include", "exclude"):
+        raise HTTPException(status_code=422, detail={"field": "materials", "message": MATERIALS_REQUIRED})
     store = request.app.state.deck_store
+    pdf_store = request.app.state.pdf_store
     now = clock.now().isoformat()
+    copied_pdfs: list[Path] = []
     copied: list[int] = []
     new_id: list[int] = []
 
     def fill(conn: sqlite3.Connection, classroom_id: int) -> None:
         new_id[:] = [classroom_id]
-        copy_sessions(conn, store, granted.resource.id, classroom_id, now, copied)
+        include = materials == "include"
+        sessions = copy_sessions(conn, store, granted.resource.id, classroom_id, now, copied, include)
+        if include:
+            copy_pdfs(conn, pdf_store, granted.resource.id, classroom_id, sessions, now, copied_pdfs)
         copy_chat_words(conn, granted.resource.id, classroom_id)
 
     try:
-        return _insert_classroom(
+        created = _insert_classroom(
             db,
             granted.actor.github_id,
             name,
@@ -245,16 +255,24 @@ def clone_classroom(body: CloneClassroom, granted: CloneGuard, db: Db, clock: Cl
             source["chat_start_mode"],
             source["absence_exemption_limit"],
         )
+        if copied_pdfs:
+            request.app.state.pdf_backfill.wake()  # 만들던 중이던 자료는 새 강좌에서 배경으로 만든다
+        return created
     except HTTPException:
         raise
     except Exception as err:
         for deck_id in copied:  # 되돌린 강좌의 파일을 남기지 않는다
             store.remove(new_id[0], deck_id)
+        for path in copied_pdfs:
+            path.unlink(missing_ok=True)
+        if new_id:
+            pdf_store.tidy(new_id[0])
         log.exception("강좌 %s를 복제하지 못했습니다.", granted.resource.id)
         raise HTTPException(status_code=500, detail=CLONE_FAILED) from err
 
 
 CLONE_FAILED = "강좌를 복제하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+MATERIALS_REQUIRED = "자료 포함 여부를 골라 주세요."
 ALREADY_ARCHIVED = "이미 보관된 강좌입니다."
 LIVE_CANNOT_ARCHIVE = "{title} 수업이 진행 중입니다. 수업을 끝낸 뒤 보관해 주세요."
 

@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
 	fetchLookups: vi.fn(async (): Promise<unknown[]> => []),
 	fetchQuizzes: vi.fn(async (): Promise<unknown[]> => []),
 	fetchPdfInfo: vi.fn(async () => null),
+	fetchCoursePdfs: vi.fn(async () => [{ id: 10, original_name: 'a.pdf', size_bytes: 100, page_count: 5, status: 'ready', uploaded_at: '2026-12-28T00:00:00Z', sessions: [] }]),
+	linkSessionPdf: vi.fn(async () => ({ link_id: 1, pdf_id: 10, original_name: 'a.pdf', first_page: 1, last_page: 5, page_count: 5, as_slides: false, public: false, size_bytes: 100, status: 'ready' })),
 	fetchPublishCard: vi.fn(async () => ({ configured: true, message: null, connection: null, settings_url: null, sessions: [] })),
 	startSession: vi.fn(async () => ({})),
 	resumeSession: vi.fn(async () => ({})),
@@ -130,13 +132,12 @@ describe('회차 화면 틀(AC24, AC25, AC28)', () => {
 		for (const link of links) expect(document.querySelector(link.getAttribute('href')!)?.getAttribute('tabindex')).toBe('-1');
 	});
 
-	it('자료 구역에 슬라이드 PDF 줄이 있고 올리면 목록을 다시 받는다 (009 AC25, 002 AC51)', async () => {
-		api.uploadPdf.mockResolvedValue({ original_name: 'a.pdf', size_bytes: 1 });
+	it('자료 구역에 슬라이드 PDF 연결 카드가 있고 연결하면 목록을 다시 받는다 (009 AC25, 002 AC51)', async () => {
 		show({ data: data(3) });
 		const zone = screen.getByRole('region', { name: '자료' });
-		await within(zone).findByRole('button', { name: /^PDF 올리기/ });
-		const input = zone.querySelector('input[accept=".pdf,application/pdf"]') as HTMLInputElement;
-		await fireEvent.change(input, { target: { files: [new File(['%PDF-'], 'a.pdf')] } });
+		const select = await within(zone).findByLabelText('강좌 PDF');
+		await fireEvent.change(select, { target: { value: '10' } });
+		await fireEvent.click(within(zone).getByRole('button', { name: 'PDF 연결' }));
 		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:sessions'));
 	});
 

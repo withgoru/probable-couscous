@@ -169,7 +169,7 @@ export function fetchClassroom(id: number, fetchFn: FetchFn): Promise<Classroom>
 	return getJson<Classroom>(fetchFn, `/api/classrooms/${id}`);
 }
 
-type ClassroomInput = { name: string; section_name?: string | null };
+export type ClassroomInput = { name: string; section_name?: string | null; materials?: 'include' | 'exclude' };
 
 async function postClassroom(fetchFn: FetchFn, url: string, input: ClassroomInput, timeoutMs?: number | null): Promise<Classroom> {
 	const res = await request(fetchFn, url, {
@@ -475,8 +475,8 @@ export type ClassSession = {
 	created_at: string;
 	can_delete: boolean;
 	deck: SessionDeck | null;
-	/** 슬라이드 PDF(없으면 null). 회차 목록 응답에만 온다(009 T001). 옛 시험 자료와 맞추려고 선택 값으로 둔다. */
-	pdf?: { original_name: string; size_bytes: number } | null;
+	/** 슬라이드 PDF(없으면 null). 회차 목록 응답에만 온다(009 T001, 011 T010). */
+	pdf?: SessionPdfLink | { original_name: string; size_bytes: number } | null;
 	/** 회차의 퀴즈 개수(상태와 상관없이 모두). */
 	quiz_count?: number;
 };
@@ -1202,6 +1202,148 @@ export function publishInstallUrl(classroomId: number): string {
 	return `/api/publish/github/install?classroom_id=${classroomId}`;
 }
 
+/** 강좌 PDF 상태(011 T009). */
+export type CoursePdfStatus = 'ready' | 'pending' | 'unreadable';
+export type CoursePdfLinkStatus = 'ready' | 'pending' | 'unreadable' | 'out_of_range';
+
+/** 강좌 PDF를 쓰는 회차 정보(011 T009). */
+export type CoursePdfSessionUse = {
+	session_id: number;
+	title: string;
+	status: 'scheduled' | 'live' | 'ended';
+	link_id: number;
+	first_page: number;
+	last_page: number | null;
+	as_slides: boolean;
+	public: boolean;
+	link_status: CoursePdfLinkStatus;
+};
+
+/** 강좌 단위 PDF 자료(011 T009). */
+export type CoursePdf = {
+	id: number;
+	original_name: string;
+	size_bytes: number;
+	page_count: number | null;
+	status: CoursePdfStatus;
+	uploaded_at: string;
+	sessions: CoursePdfSessionUse[];
+};
+
+/** 회차 공개용/수업용 PDF 연결(011 T010). */
+export type SessionPdfLink = {
+	link_id: number;
+	pdf_id: number;
+	original_name: string;
+	first_page: number;
+	last_page: number | null;
+	page_count: number | null;
+	as_slides: boolean;
+	public: boolean;
+	size_bytes: number | null;
+	status: CoursePdfLinkStatus;
+};
+
+export type SessionPdfLinkInput = {
+	pdf_id: number;
+	first_page?: number;
+	last_page?: number | null;
+	as_slides?: boolean;
+	replace_deck?: boolean;
+};
+
+/** 강좌 PDF 목록(011 T009). */
+export async function fetchCoursePdfs(classroomId: number, fetchFn: FetchFn = fetch): Promise<CoursePdf[]> {
+	const data = await getJson<{ items: CoursePdf[] }>(fetchFn, `/api/classrooms/${classroomId}/pdfs`);
+	return data.items;
+}
+
+/** 강좌 PDF 올리기(011 T009). */
+export async function uploadCoursePdf(classroomId: number, file: File, fetchFn: FetchFn = fetch): Promise<CoursePdf> {
+	const url = `/api/classrooms/${classroomId}/pdfs?filename=${encodeURIComponent(file.name)}`;
+	const res = await request(
+		fetchFn,
+		url,
+		{
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/pdf', Accept: 'application/json' },
+			body: file
+		},
+		NO_LIMIT
+	);
+	if (!res.ok) throw await failure(res);
+	return ((await res.json()) as { pdf: CoursePdf }).pdf;
+}
+
+/** 강좌 PDF 교체(011 T009). 쓰는 회차가 있으면 confirmed=true가 필요하다. */
+export async function replaceCoursePdf(
+	classroomId: number,
+	pdfId: number,
+	file: File,
+	confirmed = false,
+	fetchFn: FetchFn = fetch
+): Promise<{ pdf: CoursePdf; sessions: CoursePdfSessionUse[] }> {
+	const q = new URLSearchParams({ filename: file.name });
+	if (confirmed) q.set('confirmed', 'true');
+	const res = await request(
+		fetchFn,
+		`/api/classrooms/${classroomId}/pdfs/${pdfId}?${q.toString()}`,
+		{
+			method: 'PUT',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/pdf', Accept: 'application/json' },
+			body: file
+		},
+		NO_LIMIT
+	);
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as { pdf: CoursePdf; sessions: CoursePdfSessionUse[] };
+}
+
+/** 강좌 PDF 삭제(011 T009). 쓰는 회차가 있으면 confirmed=true가 필요하다. */
+export async function deleteCoursePdf(
+	classroomId: number,
+	pdfId: number,
+	confirmed = false,
+	fetchFn: FetchFn = fetch
+): Promise<void> {
+	const q = confirmed ? '?confirmed=true' : '';
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/pdfs/${pdfId}${q}`, {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+}
+
+/** 회차에 강좌 PDF 연결·범위 저장(011 T010). */
+export async function linkSessionPdf(
+	classroomId: number,
+	sessionId: number,
+	input: SessionPdfLinkInput,
+	fetchFn: FetchFn = fetch
+): Promise<SessionPdfLink> {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
+		method: 'PUT',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+		body: JSON.stringify(input)
+	});
+	if (!res.ok) throw await failure(res);
+	return ((await res.json()) as { pdf: SessionPdfLink }).pdf;
+}
+
+/** 회차 PDF 연결 해제(011 T010). */
+export async function unlinkSessionPdf(classroomId: number, sessionId: number, fetchFn: FetchFn = fetch): Promise<void> {
+	const res = await request(fetchFn, `/api/classrooms/${classroomId}/sessions/${sessionId}/pdf`, {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	});
+	if (!res.ok) throw await failure(res);
+}
+
 /** 회차의 슬라이드 PDF(AC7). `size_bytes`는 알 수 없으면 null. */
 export type SessionPdf = { original_name: string; size_bytes: number | null };
 
@@ -1316,7 +1458,7 @@ export type PublishPreview = {
 	limits: { max_files: number; max_bytes: number };
 	document: { file_count: number; bytes: number };
 	items: PublishSection<{ text: string | null; url: string | null }>;
-	pdf: PublishSection<{ name: string; size_bytes: number }>;
+	pdf: PublishSection<{ name: string; size_bytes: number | null; first_page?: number; last_page?: number | null }>;
 	deck: PublishSection<{ name: string; slide_count: number; file_count: number; size_bytes: number }>;
 	quizzes: PublishSection<PublishQuizPreview>;
 	snapshot: string;

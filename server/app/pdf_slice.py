@@ -94,6 +94,14 @@ def inspect_pdf(
         raise too_big(max_bytes)
     with open_reader(path) as reader:
         count = count_pages(reader)
+        try:  # 잘라 낼 수 없는 것은 올릴 때 알린다
+            hidden = _has_hidden_layers(reader)
+        except MemoryError:
+            raise
+        except Exception as err:
+            raise PdfError("damaged", DAMAGED) from err
+        if hidden:
+            raise PdfError("unsupported", HIDDEN_LAYERS)
     if count > max_pages:
         raise too_many_pages(max_pages)
     return count

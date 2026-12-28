@@ -2,8 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ fetchPdfInfo: vi.fn(async () => null) }));
-vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), fetchPdfInfo: api.fetchPdfInfo }));
+const api = vi.hoisted(() => ({ fetchCoursePdfs: vi.fn(async () => []) }));
+vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), fetchCoursePdfs: api.fetchCoursePdfs }));
 
 import type { PublishConnection, PublishSessionState } from '#lib/api.js';
 import PublishSessionRow from './PublishSessionRow.svelte';
@@ -50,7 +50,7 @@ const republishButton = () => screen.queryByRole('button', { name: /^다시 공�
 const unpublishButton = () => screen.queryByRole('button', { name: /^내리기/ }) as HTMLButtonElement | null;
 const publishButton = () => screen.queryByRole('button', { name: /^공개$|^공개: / }) as HTMLButtonElement | null;
 
-beforeEach(() => api.fetchPdfInfo.mockClear());
+beforeEach(() => api.fetchCoursePdfs.mockClear());
 afterEach(cleanup);
 
 describe('공개 버튼 (AC8)', () => {
@@ -110,7 +110,7 @@ describe('공개 버튼 (AC8)', () => {
 		expect(publishButton()).toBeNull();
 		expect(screen.queryByText('공개 안 함')).toBeNull();
 		expect(screen.getByText('3주차 1회차')).toBeTruthy();
-		expect(screen.getByText('슬라이드 PDF')).toBeTruthy();
+		expect(screen.getByText('슬라이드 PDF (공개용)')).toBeTruthy();
 	});
 });
 
@@ -150,15 +150,15 @@ describe('공개 상태 표시 (AC3, AC16의 표시)', () => {
 });
 
 describe('슬라이드 PDF 줄 (T022 연결)', () => {
-	it('행 안에 PDF 줄이 있고 이 회차의 PDF를 확인한다', async () => {
+	it('행 안에 PDF 연결 카드가 있고 강좌 PDF 목록을 확인한다', async () => {
 		setup();
-		expect(await screen.findByText('아직 없음')).toBeTruthy();
-		expect(api.fetchPdfInfo).toHaveBeenCalledWith(7, 3);
+		expect(await screen.findByText('연결된 PDF 없음')).toBeTruthy();
+		expect(api.fetchCoursePdfs).toHaveBeenCalledWith(7);
 	});
 
-	it('보관된 강좌에서는 PDF 올리기 버튼이 없다(목업: canEditPdf)', async () => {
+	it('보관된 강좌에서는 PDF 연결 버튼이 없다(목업: canEditPdf)', async () => {
 		setup({ archived: true });
-		await screen.findByText('아직 없음');
+		await screen.findByText('연결된 PDF 없음');
 		expect(screen.queryByRole('button', { name: /PDF/ })).toBeNull();
 	});
 

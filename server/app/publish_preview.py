@@ -27,6 +27,7 @@ from app.classrooms import load_classroom
 from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db
 from app.decks import live_deck
+from app.pdf_links import OUT_OF_RANGE, link_item, live_link
 from app.publish_build import (
     BAND_LABELS,
     DECK_REWRITE_SUFFIXES,
@@ -40,7 +41,6 @@ from app.publish_connect import current_link, open_connection
 from app.publish_deck import BLOCKED, deck_base_path, prepare_deck
 from app.publish_oauth import WEB_URL
 from app.publish_paths import UnsafePath, session_folder
-from app.publish_pdf import live_pdf
 from app.publish_privacy import candidate_warnings
 from app.publish_quizzes import closed_quizzes, quiz_inputs
 from app.publish_state import checking_ids, session_states
@@ -53,6 +53,10 @@ MAX_BYTES = 60 * 1024 * 1024
 NOT_ENDED = "수업이 끝난 뒤 공개할 수 있습니다."
 NOT_ENDED_AGAIN = "수업이 끝난 뒤 다시 공개할 수 있습니다."
 NOT_CONNECTED = "공개하려면 먼저 저장소를 연결하세요."
+PDF_BLOCKED = {
+    "unreadable": "이 PDF는 읽을 수 없습니다. 다시 올려 주세요.",
+    OUT_OF_RANGE: "PDF가 바뀌어 쪽 범위가 문서를 넘습니다. 범위를 다시 지정해 주세요.",
+}
 PUBLISHING = "다른 화면에서 공개하는 중입니다."
 ARCHIVED = "보관된 강좌에서는 공개할 수 없습니다. 다시 열면 이어서 쓸 수 있습니다."
 PAGES_OFF = "저장소에서 GitHub Pages를 켜야 묶음이 열립니다."
@@ -77,7 +81,7 @@ def compute_snapshot(
         "SELECT status, version FROM class_sessions WHERE id = ? AND classroom_id = ?",
         (session_id, classroom_id),
     ).fetchone()
-    pdf, deck = live_pdf(db, classroom_id, session_id), live_deck(db, classroom_id, session_id)
+    pdf, deck = live_link(db, classroom_id, session_id), live_deck(db, classroom_id, session_id)
     items = db.execute(
         "SELECT id FROM session_items WHERE classroom_id = ? AND session_id = ? AND retracted_at IS NULL ORDER BY id",
         (classroom_id, session_id),
@@ -302,22 +306,27 @@ def publish_preview(session_id: int, request: Request, granted: ReadGuard, db: D
             )
         )
 
-    pdf = live_pdf(db, classroom_id, session_id)
-    pdfs = (
-        []
-        if pdf is None
-        else [
+    link_row = live_link(db, classroom_id, session_id)
+    pdfs = []
+    if link_row is not None:
+        linked = link_item(link_row)
+        pdfs.append(
             _candidate(
-                pdf["id"],
-                checked=previous is not None and previous.pdf == pdf["id"],
-                is_new=_later(previous, pdf["uploaded_at"]),
-                preview={"name": pdf["original_name"], "size_bytes": pdf["size_bytes"]},
+                linked["link_id"],
+                checked=previous is not None and previous.pdf == linked["link_id"],
+                is_new=_later(previous, link_row["created_at"]),
+                preview={
+                    "name": linked["original_name"],
+                    "size_bytes": linked["size_bytes"],
+                    "first_page": linked["first_page"],
+                    "last_page": linked["last_page"],
+                },
                 file_count=1,
-                bytes_=pdf["size_bytes"],
+                bytes_=linked["size_bytes"] or 0,
+                blocked=PDF_BLOCKED.get(linked["status"]),
                 needs_notes_confirmation=True,
             )
-        ]
-    )
+        )
 
     deck = live_deck(db, classroom_id, session_id)
     decks = []

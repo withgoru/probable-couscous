@@ -18,6 +18,7 @@ from app.clock import Clock
 from app.db import get_db, transaction
 from app.deck_store import DeckStore
 from app.events import record_event
+from app.pdf_links import link_item, live_link, live_links
 from app.quizzes import delete_unopened_session_quizzes
 
 router = APIRouter()
@@ -40,15 +41,13 @@ ClockDep = Annotated[Clock, Depends(_clock)]
 
 _COLUMNS = "id, title, status, sort_order, first_started_at, created_at"
 # 회차와 그 회차의 살아 있는 슬라이드 묶음(AC5: 업로드됨/비어 있음, 파일 이름, 시각, 슬라이드 수),
-# 살아 있는 슬라이드 PDF(009 AC19)와 퀴즈 수. 회차마다 따로 부르지 않게 한 번의 조회로 함께 가져온다
+# 퀴즈 수. 연결한 PDF(009 AC19, 011)는 `pdf_links`가 한 번에 읽는다. 회차마다 따로 부르지 않는다
 _LIST_SQL = """
 SELECT s.id, s.title, s.status, s.sort_order, s.first_started_at, s.created_at,
        d.id AS deck_id, d.original_name, d.slide_count, d.size_bytes, d.uploaded_at, d.public,
-       p.original_name AS pdf_name, p.size_bytes AS pdf_size,
        (SELECT COUNT(*) FROM quizzes q WHERE q.session_id = s.id AND q.classroom_id = s.classroom_id) AS quiz_count
   FROM class_sessions s
   LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL
-  LEFT JOIN session_pdfs p ON p.session_id = s.id AND p.classroom_id = s.classroom_id AND p.removed_at IS NULL
  WHERE s.classroom_id = ?
 """
 
@@ -87,7 +86,7 @@ def deck_item(row: sqlite3.Row, deck_id: int, available: bool) -> dict:
     }
 
 
-def _item(row: sqlite3.Row, store: DeckStore, classroom_id: int) -> dict:
+def _item(row: sqlite3.Row, store: DeckStore, classroom_id: int, linked: sqlite3.Row | None) -> dict:
     deck = None
     if row["deck_id"] is not None:
         deck = deck_item(row, row["deck_id"], store.exists(classroom_id, row["deck_id"]))
@@ -99,13 +98,14 @@ def _item(row: sqlite3.Row, store: DeckStore, classroom_id: int) -> dict:
         "created_at": row["created_at"],
         "can_delete": row["first_started_at"] is None,  # AC4: 한 번도 시작하지 않은 회차만
         "deck": deck,
-        "pdf": None if row["pdf_name"] is None else {"original_name": row["pdf_name"], "size_bytes": row["pdf_size"]},
+        "pdf": None if linked is None else link_item(linked),
         "quiz_count": row["quiz_count"],
     }
 
 
 def _listed(db: sqlite3.Connection, store: DeckStore, classroom_id: int, session_id: int) -> dict:
-    return _item(db.execute(_LIST_SQL + " AND s.id = ?", (classroom_id, session_id)).fetchone(), store, classroom_id)
+    row = db.execute(_LIST_SQL + " AND s.id = ?", (classroom_id, session_id)).fetchone()
+    return _item(row, store, classroom_id, live_link(db, classroom_id, session_id))
 
 
 def load_session(db: sqlite3.Connection, classroom_id: int, session_id: int) -> sqlite3.Row:
@@ -128,7 +128,8 @@ def _record(db: sqlite3.Connection, granted: Granted, type: str, session_id: int
 @router.get("/api/classrooms/{classroom_id}/sessions")
 def list_sessions(granted: ManageGuard, db: Db, store: StoreDep):
     rows = db.execute(_LIST_SQL + " ORDER BY s.sort_order, s.id", (granted.resource.id,)).fetchall()
-    return {"items": [_item(r, store, granted.resource.id) for r in rows]}
+    links = {r["session_id"]: r for r in live_links(db, granted.resource.id)}
+    return {"items": [_item(r, store, granted.resource.id, links.get(r["id"])) for r in rows]}
 
 
 @router.post("/api/classrooms/{classroom_id}/sessions", status_code=201)
@@ -179,10 +180,13 @@ def delete_session(session_id: int, granted: ManageGuard, db: Db, clock: ClockDe
             for r in db.execute("SELECT id FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
         ]
         db.execute("DELETE FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
+        link_ids = purge.delete_session_pdf_rows(db, classroom_id, session_id)  # 011: 연결과 회차 PDF만. 원본은 남는다
         delete_unopened_session_quizzes(db, classroom_id, session_id)  # 005: 퀴즈도 수업 준비물이라 함께 지운다
         purge.delete_cancelled_session_windows(db, classroom_id, session_id)  # 출석 창을 지우는 코드는 purge뿐이다(C6)
         db.execute("DELETE FROM class_sessions WHERE id = ? AND classroom_id = ?", (session_id, classroom_id))
         _record(db, granted, "session_deleted", session_id, clock)
     for deck_id in deck_ids:  # 기록을 지운 뒤 파일을 지운다
         request.app.state.deck_store.remove(classroom_id, deck_id)
+    for link_id in link_ids:
+        request.app.state.pdf_store.remove_slice(classroom_id, link_id)
     return Response(status_code=204)

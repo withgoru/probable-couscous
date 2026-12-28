@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import AttendanceDownload from '#lib/components/AttendanceDownload.svelte';
+	import CoursePdfsSection from '#lib/components/CoursePdfsSection.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import NewSessionForm from '#lib/components/NewSessionForm.svelte';
 	import SessionRow from '#lib/components/SessionRow.svelte';
@@ -52,6 +53,11 @@
 			{/if}
 		</div>
 		<AttendanceDownload classroomId={data.classroom.id} />
+		<CoursePdfsSection
+			classroomId={data.classroom.id}
+			editable={data.classroom.status !== 'archived'}
+			onChanged={() => invalidate('app:sessions')}
+		/>
 		{#if creating}
 			<NewSessionForm classroomId={data.classroom.id} {onCreated} onCancel={() => (creating = false)} />
 		{/if}

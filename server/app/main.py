@@ -26,6 +26,7 @@ from app.class_state import router as class_state_router
 from app.classrooms import router as classrooms_router
 from app.clock import Clock, SystemClock
 from app.config import Settings, load_settings
+from app.course_pdfs import router as course_pdfs_router
 from app.db import MIGRATIONS_DIR, connect, migrate
 from app.deck_files import router as deck_files_router
 from app.deck_store import DeckStore
@@ -36,12 +37,12 @@ from app.join import router as join_router
 from app.join_requests import router as join_requests_router
 from app.mail import Mailer, MailWorker, OutboxMailer
 from app.participation import router as participation_router
+from app.pdf_jobs import PdfBackfill
 from app.pending_auth import router as pending_auth_router
 from app.publish_connect import router as publish_connect_router
 from app.publish_github import API_URL, GitHubClient
 from app.publish_oauth import WEB_URL, AppOAuth
 from app.publish_pdf import PdfStore
-from app.publish_pdf import router as publish_pdf_router
 from app.publish_preview import router as publish_preview_router
 from app.publish_records import router as publish_records_router
 from app.publish_run import PublishRunner
@@ -54,6 +55,7 @@ from app.resend import mailer_from_settings
 from app.routes_auth import router as auth_router
 from app.session_items import router as session_items_router
 from app.session_lifecycle import router as session_lifecycle_router
+from app.session_pdfs import router as session_pdfs_router
 from app.sessions import router as sessions_router
 from app.ws_admin import router as ws_admin_router
 from app.ws_class import Presence
@@ -91,6 +93,7 @@ def create_app(
     start_purge_job: bool | None = None,
     start_chat_releaser: bool | None = None,
     start_publish_recovery: bool | None = None,
+    start_pdf_backfill: bool | None = None,
     publish_recovery_interval: float = 60.0,
     github_api_url: str = API_URL,
     github_web_url: str = WEB_URL,
@@ -116,6 +119,12 @@ def create_app(
     # 005 퀴즈 응답 수 알림(200ms 묶음). 채팅 공개 작업과 같이 켜고 끈다(테스트는 끄고 flush_due()를 직접 부른다)
     quiz_notifier = QuizTallyNotifier(lambda: connect(settings.database_path), lambda: app.state.bus, clock)
 
+    # 011 회차 PDF 배경 생성. 따로 정하지 않으면 메일 작업과 같이 켜고 끈다(테스트는 끄고 run_once()를 직접 부른다)
+    pdf_backfill = PdfBackfill(
+        lambda: connect(settings.database_path), PdfStore(settings.pdf_root), lambda: app.state.bus, clock
+    )
+    run_pdf_backfill = start_mail_worker if start_pdf_backfill is None else start_pdf_backfill
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # 서버가 뜰 때마다 DB를 열어 아직 적용하지 않은 마이그레이션을 적용한다(C13)
@@ -136,6 +145,8 @@ def create_app(
             quiz_notifier.start()
         if run_purge:
             purge_job.start()
+        if run_pdf_backfill:
+            pdf_backfill.start()
         if run_publish_recovery and app.state.publish_runner is not None:
             app.state.publish_runner.start_recovery()  # 올렸는지 모르는 시도를 확인한다(006 T016)
         try:
@@ -145,6 +156,7 @@ def create_app(
             quiz_notifier.stop()
             mail_worker.stop()
             purge_job.stop()
+            pdf_backfill.stop()
             if app.state.publish_runner is not None:
                 app.state.publish_runner.shutdown()
 
@@ -163,6 +175,7 @@ def create_app(
     app.state.presence = Presence()  # 수업 화면의 따라가기 현황(메모리, DB에 쓰지 않는다)
     app.state.mail_worker = mail_worker
     app.state.purge_job = purge_job
+    app.state.pdf_backfill = pdf_backfill
     app.state.deck_store = DeckStore(
         settings.deck_root, settings.deck_max_unzipped_bytes, settings.deck_max_files
     )  # 슬라이드 묶음 파일(002)
@@ -223,7 +236,8 @@ def create_app(
     app.include_router(ws_class_router)
     app.include_router(decks_router)
     app.include_router(deck_files_router)
-    app.include_router(publish_pdf_router)
+    app.include_router(session_pdfs_router)
+    app.include_router(course_pdfs_router)
     app.include_router(publish_connect_router)
     app.include_router(publish_preview_router)
     app.include_router(publish_run_router)

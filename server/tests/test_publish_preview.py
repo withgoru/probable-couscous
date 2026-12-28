@@ -9,6 +9,7 @@ from datetime import datetime
 import pytest
 from attendance_world import entered_student
 from conftest import BASE, ORIGIN, FakeProvider, World
+from course_pdf_world import attach_pdf, real_pdf
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -25,7 +26,6 @@ ARCHIVED = "보관된 강좌에서는 공개할 수 없습니다. 다시 열면 
 PAGES_OFF = "저장소에서 GitHub Pages를 켜야 묶음이 열립니다."
 NOW = "2026-03-01T09:00:00+00:00"
 LATER = "2026-03-02T09:00:00+00:00"
-PDF = b"%PDF-1.7\n%fake slides\n" + b"x" * 100
 NOTE = "여기서 학생들에게 지난 시간 과제를 다시 물어본다 반드시"
 
 
@@ -107,15 +107,14 @@ class Room:
         assert res.status_code == 200, res.text
         return res.json()["deck"]["id"]
 
-    def pdf(self, data=PDF):
-        res = self.prof.put(
-            f"/api/classrooms/{self.cid}/sessions/{self.sid}/pdf",
-            params={"filename": "s.pdf"},
-            content=data,
-            headers={"Content-Type": "application/pdf", **ORIGIN},
-        )
+    def pdf(self, data=None):
+        """공개용 PDF를 연결한다. 후보 번호는 연결 번호다."""
+        res = attach_pdf(self.prof, self.cid, self.sid, data or real_pdf(), "s.pdf")
         assert res.status_code == 200, res.text
-        return res.json()["pdf"]["id"]
+        return res.json()["pdf"]["link_id"]
+
+    def slice_size(self, link_id) -> int:
+        return self.prof.app.state.pdf_store.slice_path(self.cid, link_id).stat().st_size
 
     def start(self):
         self.post("start")
@@ -348,7 +347,9 @@ def test_previews_show_what_goes_up(pub):
         "text": "읽어 오세요",
         "url": "https://example.com/a",
     }
-    assert by_id(got["pdf"])[pdf]["preview"] == {"name": "s.pdf", "size_bytes": len(PDF)}
+    assert by_id(got["pdf"])[pdf]["preview"] == {
+        "name": "s.pdf", "size_bytes": room.slice_size(pdf), "first_page": 1, "last_page": 1,
+    }
     assert by_id(got["deck"])[deck]["preview"]["name"] == "d.zip"
     assert by_id(got["deck"])[deck]["preview"]["file_count"] == 3
     shown = by_id(got["quizzes"])[quiz]["preview"]
@@ -431,7 +432,7 @@ def test_counts_and_sizes_per_candidate_and_a_document_that_sums_up(pub):
     assert got["limits"] == {"max_files": 300, "max_bytes": 60 * 1024 * 1024}
     assert got["document"]["file_count"] == 1
     pdf_c, deck_c = by_id(got["pdf"])[pdf], by_id(got["deck"])[deck]
-    assert (pdf_c["file_count"], pdf_c["bytes"]) == (1, len(PDF))
+    assert (pdf_c["file_count"], pdf_c["bytes"]) == (1, room.slice_size(pdf))
     assert deck_c["file_count"] == 3  # classroom-deck.json(노트)은 올리지 않는다
     assert (
         by_id(got["items"])[item]["file_count"] == 0
@@ -596,7 +597,7 @@ def test_a_replaced_pdf_is_new_and_unchecked_and_the_notes_box_is_still_off(pub)
     room.end()
     room.attempt({"items": [], "pdf": first, "deck": None, "quizzes": []}, at=NOW)
     pub.clock.set(datetime.fromisoformat(LATER))
-    second = room.pdf(PDF + b"y")
+    second = room.pdf(real_pdf(1, "Y"))
     cand = by_id(room.ok()["pdf"])
     assert list(cand) == [second]
     assert cand[second]["is_new"] is True and cand[second]["checked"] is False
@@ -691,7 +692,7 @@ def test_snapshot_changes_when_the_pdf_or_deck_is_replaced(pub):
     room.start()
     room.end()
     before = snap(room)
-    room.pdf(PDF + b"z")
+    room.pdf(real_pdf(1, "Z"))
     after_pdf = snap(room)
     assert after_pdf != before
     room.deck(deck_zip(**{"assets/y.png": b"y"}))

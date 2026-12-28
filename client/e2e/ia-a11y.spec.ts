@@ -18,7 +18,7 @@ async function login(browser: Browser, viewport = DESKTOP) {
 /** 화면의 글에 한글 없이 영어 낱말만 있는 것이 없다. 고유 명칭과 약어는 허용한다(AC34). */
 async function expectKoreanText(page: Page, screen: string) {
 	const words = await page.evaluate(() => {
-		const allowed = new Set(['kim', 'UTF', 'published', 'dist', 'zip', 'GitHub', 'CSV', 'PDF', 'URL', 'ID', 'GB', 'MB', 'KB', 'AM', 'PM']);
+		const allowed = new Set(['kim', 'UTF', 'published', 'dist', 'zip', 'GitHub', 'CSV', 'PDF', 'URL', 'ID', 'GB', 'MB', 'KB', 'AM', 'PM', 'PowerPoint', 'PPTX', 'Google', 'Slides']);
 		const text = document.body.innerText;
 		return [...text.matchAll(/[A-Za-z][A-Za-z'-]{2,}/g)].map((m) => m[0].replace(/-$/, '')).filter((w) => !allowed.has(w));
 	});

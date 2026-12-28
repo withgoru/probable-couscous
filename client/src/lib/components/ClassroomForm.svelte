@@ -11,6 +11,7 @@
 		description,
 		initialName = '',
 		initialSection = '',
+		requireMaterials = false,
 		save,
 		onCreated,
 		onCancel
@@ -19,7 +20,9 @@
 		description: string;
 		initialName?: string;
 		initialSection?: string;
-		save: (input: { name: string; section_name: string | null }) => Promise<Classroom>;
+		/** 복제 폼에서만 켜진다(011 T015, AC25). 미리 고르지 않고 선택 전에는 만들기를 막는다. */
+		requireMaterials?: boolean;
+		save: (input: { name: string; section_name: string | null; materials?: 'include' | 'exclude' }) => Promise<Classroom>;
 		onCreated: (c: Classroom) => void | Promise<void>;
 		onCancel: () => void;
 	} = $props();
@@ -33,6 +36,7 @@
 	let name = $state(initialName);
 	// svelte-ignore state_referenced_locally
 	let section = $state(initialSection);
+	let materials = $state<'include' | 'exclude' | null>(null);
 	let saving = $state(false);
 	let error = $state<string | null>(null);
 	let nameInput: HTMLInputElement;
@@ -40,9 +44,11 @@
 
 	// 처음 값에서 바뀐 입력이 있고 아직 저장하지 않았을 때만 나가기 전에 묻는다(009 오류와 예외)
 	// svelte-ignore state_referenced_locally
-	const guard = unsavedGuard(() => !saved && (name !== initialName || section !== initialSection));
+	const guard = unsavedGuard(() => !saved && (name !== initialName || section !== initialSection || (requireMaterials && materials !== null)));
 
 	const blank = $derived(name.trim() === '');
+	const missingMaterials = $derived(requireMaterials && materials === null);
+	const disabled = $derived(blank || missingMaterials || saving);
 	const describedBy = $derived([blank ? 'name-hint' : null, error ? 'create-error' : null].filter(Boolean).join(' '));
 
 	onMount(() => {
@@ -52,14 +58,16 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (blank || saving) return;
+		if (disabled) return;
 		saving = true;
 		error = null;
 		try {
-			const created = await save({
+			const payload: { name: string; section_name: string | null; materials?: 'include' | 'exclude' } = {
 				name: name.trim(),
 				section_name: section.trim() === '' ? null : section.trim()
-			});
+			};
+			if (requireMaterials && materials !== null) payload.materials = materials;
+			const created = await save(payload);
 			saved = true;
 			await onCreated(created);
 		} catch (e) {
@@ -109,13 +117,29 @@
 			/>
 		</div>
 	</div>
+	{#if requireMaterials}
+		<fieldset class="card-content flex flex-col gap-2 pt-0" aria-describedby={missingMaterials ? 'materials-hint' : undefined}>
+			<legend class="label mb-1">복제할 자료</legend>
+			<label class="flex min-h-11 items-center gap-2 text-sm">
+				<input type="radio" name="materials" value="exclude" class="size-4 accent-primary" bind:group={materials} />
+				자료 제외(템플릿만)
+			</label>
+			<label class="flex min-h-11 items-center gap-2 text-sm">
+				<input type="radio" name="materials" value="include" class="size-4 accent-primary" bind:group={materials} />
+				자료 포함(전체 복사한 뒤 수정)
+			</label>
+			{#if missingMaterials}
+				<p id="materials-hint" class="text-sm text-muted-foreground">복제할 자료 포함 여부를 골라 주세요.</p>
+			{/if}
+		</fieldset>
+	{/if}
 	{#if error}
 		<p id="create-error" role="alert" class="card-content flex items-start gap-2 text-sm text-destructive-strong">
 			<Icon name="warning-circle" class="size-4 mt-0.5" />{error}
 		</p>
 	{/if}
 	<div class="card-footer">
-		<button type="submit" class="btn btn-default" disabled={blank || saving}>
+		<button type="submit" class="btn btn-default" {disabled} aria-describedby={missingMaterials ? 'materials-hint' : undefined}>
 			{saving ? '만드는 중…' : '만들기'}
 		</button>
 		<button type="button" class="btn btn-outline" onclick={onCancel}>취소</button>
