@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COURSE_TABS, courseTabOf, isClassScreen } from './routes';
+import { COURSE_TABS, courseTabOf, isClassScreen, isViewerScreen } from './routes';
 
 describe('수업 중 화면(메뉴바 없음, 002 AC12, AC21)', () => {
 	it('교수 수업 화면과 프로젝터 화면이다', () => {
@@ -34,5 +34,15 @@ describe('강좌 탭 주소 (009 T008, 008 T025)', () => {
 		for (const p of ['/courses/7', '/courses/7/admin', '/courses/7/live', '/courses/x/sessions', '/courses/7/sessionsx', '/courses', '/mypage']) {
 			expect(courseTabOf(p)).toBeNull();
 		}
+	});
+});
+
+describe('독립 뷰어 화면 (011 T005)', () => {
+	it('/viewer/pdf만 참이다', () => {
+		expect(isViewerScreen('/viewer/pdf')).toBe(true);
+		expect(isViewerScreen('/viewer/pdf/')).toBe(true);
+		expect(isViewerScreen('/viewer/other')).toBe(false);
+		expect(isViewerScreen('/viewer/pdf/extra')).toBe(false);
+		expect(isViewerScreen('/courses/7/live')).toBe(false);
 	});
 });

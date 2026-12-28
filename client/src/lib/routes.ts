@@ -3,6 +3,11 @@ export function isClassScreen(pathname: string): boolean {
 	return /^\/courses\/\d+\/(live|projector)\/?$/.test(pathname);
 }
 
+/** 앱 틀(공통 메뉴바)을 그리지 않는 독립 뷰어 화면(011 T005). */
+export function isViewerScreen(pathname: string): boolean {
+	return /^\/viewer\/pdf\/?$/.test(pathname);
+}
+
 /** 강좌 화면의 탭(009 AC12). 순서가 곧 화면의 순서다. 주소는 `/courses/{id}/{slug}`. */
 export const COURSE_TABS = [
 	{ slug: 'sessions', label: '회차' },

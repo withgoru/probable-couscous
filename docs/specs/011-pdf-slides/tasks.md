@@ -41,21 +41,21 @@ updated: 2026-12-27
 
 ### PDF 뷰어 (묶음 2)
 
-- [ ] **T004. `pdfjs-dist` 추가와 정적 자산 복사**
+- [x] **T004. `pdfjs-dist` 추가와 정적 자산 복사**
   - 대응 AC: AC12
   - 의존: 없음
   - 먼저 쓸 테스트: `pdfAssets.test.ts`: 빌드 산출물에 `cmaps/`, `standard_fonts/`, `wasm/`, `iccs/`, worker가 있고 뷰어 설정의 주소가 모두 같은 출처 상대 경로다.
   - 완료 기준: `pdfjs-dist` 6.5.438 정확히 고정(legacy 빌드), `npm@11.21.3`으로 lockfile 갱신, `npm ci`와 빌드 통과. 복사 산출물은 git에 없다.
   - 관련 원칙: C12, C17
 
-- [ ] **T005. `/viewer/pdf` 화면: 그리기·contain·실패**
+- [x] **T005. `/viewer/pdf` 화면: 그리기·contain·실패**
   - 대응 AC: AC10, AC11
   - 의존: T004
   - 먼저 쓸 테스트: `pdfFit.test.ts`·`pdfViewer.test.ts`: 가로·세로·정사각 쪽의 contain 계산, 쪽이 바뀌면 다시 계산, 늦게 끝난 그리기 취소, 불러오기 실패 문구와 **다시 시도**, 번호가 아닌 인자는 요청하지 않는다.
   - 완료 기준: 앱 틀 없는 화면에서 16:9 상자 크기가 변하지 않고 어두운 배경이 채워진다. 아직 어느 화면도 연결하지 않는다.
   - 관련 원칙: C12, C14
 
-- [ ] **T006. 브리지 계약·텍스트 계층·키보드·낭독**
+- [x] **T006. 브리지 계약·텍스트 계층·키보드·낭독**
   - 대응 AC: AC13, AC14, AC23, AC24
   - 의존: T005
   - 먼저 쓸 테스트: `pdfBridge.test.ts`: `moved`가 `ready`보다 먼저, `clicksTotal: 0`·`click: 0`, `follow`·`present`는 `intent`만 보내고 `browse`만 이동, 다른 출처·부모 없는 창 무시. 쪽 안내는 빠르게 넘겨도 마지막 것만 알린다.

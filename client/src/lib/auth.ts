@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { fetchMe, type Me } from './api';
 import { rememberReturn, takeReturn } from './loginReturn';
+import { isViewerScreen } from './routes';
 
 /** 로그인하지 않아도 열리는 화면. 나머지는 모두 로그인이 필요하다(없는 주소도 로그인 화면으로 보낸다). */
 const PUBLIC_PATHS = new Set(['/login']);
@@ -23,7 +24,7 @@ export function isAssistantPath(pathname: string): boolean {
 }
 
 export function isPublic(pathname: string): boolean {
-	return PUBLIC_PATHS.has(pathname) || isStudentPath(pathname) || isAssistantPath(pathname);
+	return PUBLIC_PATHS.has(pathname) || isStudentPath(pathname) || isAssistantPath(pathname) || isViewerScreen(pathname);
 }
 
 /** 모든 화면이 열릴 때 부른다. 로그인하지 않았는데 보호된 화면이면 로그인 화면으로 보낸다(AC3). */
@@ -31,7 +32,7 @@ export async function loadSession(
 	fetchFn: typeof fetch,
 	url: URL
 ): Promise<{ me: Me | null }> {
-	if (isStudentPath(url.pathname) || isAssistantPath(url.pathname)) return { me: null }; // 학생·조교 화면은 교수 로그인을 묻지 않는다
+	if (isStudentPath(url.pathname) || isAssistantPath(url.pathname) || isViewerScreen(url.pathname)) return { me: null }; // 학생·조교·독립 뷰어 화면은 교수 로그인을 묻지 않는다
 	const me = await fetchMe(fetchFn);
 	if (!me && !isPublic(url.pathname)) {
 		rememberReturn(url); // 로그인한 뒤 가려던 강좌 화면으로 돌아온다(009)
