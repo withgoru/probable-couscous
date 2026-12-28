@@ -2,7 +2,7 @@
 id: 011-pdf-slides
 title: PDF 수업 슬라이드
 milestone: M3
-status: draft        # draft | approved | stale
+status: approved        # draft | approved | stale
 depends_on: [001-classroom-entry, 002-slide-sync, 006-publish, 009-information-architecture, 010-class-screen]
 screens: [교수 관리 페이지(Admin), 교수 수업 화면(Main), 프로젝터 화면(Projector), 학생 모바일 화면(Student)]
 updated: 2026-12-27
