@@ -57,6 +57,7 @@ from app.session_items import router as session_items_router
 from app.session_lifecycle import router as session_lifecycle_router
 from app.session_pdfs import router as session_pdfs_router
 from app.sessions import router as sessions_router
+from app.slide_files import router as slide_files_router
 from app.ws_admin import router as ws_admin_router
 from app.ws_class import Presence
 from app.ws_class import router as ws_class_router
@@ -237,6 +238,7 @@ def create_app(
     app.include_router(decks_router)
     app.include_router(deck_files_router)
     app.include_router(session_pdfs_router)
+    app.include_router(slide_files_router)
     app.include_router(course_pdfs_router)
     app.include_router(publish_connect_router)
     app.include_router(publish_preview_router)
