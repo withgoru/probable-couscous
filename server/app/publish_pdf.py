@@ -75,6 +75,22 @@ class PdfStore:
     def path(self, classroom_id: int, pdf_id: int) -> Path:
         return self.root / str(int(classroom_id)) / f"{int(pdf_id)}.pdf"
 
+    def slice_path(self, classroom_id: int, link_id: int) -> Path:
+        """회차 PDF(011). 원본 번호와 겹치지 않게 `slices` 폴더에 따로 둔다."""
+        return self.root / str(int(classroom_id)) / "slices" / f"{int(link_id)}.pdf"
+
+    def remove_slice(self, classroom_id: int, link_id: int) -> None:
+        with contextlib.suppress(OSError):
+            self.slice_path(classroom_id, link_id).unlink(missing_ok=True)
+        self.tidy(classroom_id)
+
+    def tidy(self, classroom_id: int) -> None:
+        """빈 `slices`·강좌 폴더를 치운다."""
+        folder = self.root / str(int(classroom_id))
+        for empty in (folder / "slices", folder):
+            with contextlib.suppress(OSError):
+                empty.rmdir()
+
     @property
     def uploads(self) -> Path:
         return self.root / ".uploads"
