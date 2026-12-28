@@ -37,6 +37,7 @@ from app.authz import Action, Granted
 from app.class_access import guard_class
 from app.classrooms import load_classroom
 from app.db import get_db, transaction
+from app.pdf_links import slide_count
 from app.realtime import MEMBER_ONLY, PROFESSOR_ONLY, PUBLIC_ONLY, SCREENS_ONLY, class_room
 from app.ws_heartbeat import heartbeat, stop
 
@@ -126,16 +127,21 @@ def _goto(db: sqlite3.Connection, classroom_id: int, message: dict) -> tuple[int
     with transaction(db):
         row = db.execute(
             "SELECT s.status, s.current_slide, s.current_click, s.version, "
-            "       d.slide_count "
+            "       d.slide_count, l.id AS link_id, l.first_page, l.last_page, p.page_count "
             "  FROM class_sessions s "
             "  LEFT JOIN decks d ON d.session_id = s.id AND d.classroom_id = s.classroom_id AND d.removed_at IS NULL "
+            "  LEFT JOIN session_pdf_links l ON l.session_id = s.id AND l.classroom_id = s.classroom_id "
+            "       AND l.as_slides = 1 AND l.removed_at IS NULL "
+            "  LEFT JOIN course_pdfs p ON p.id = l.course_pdf_id AND p.classroom_id = l.classroom_id "
             " WHERE s.id = ? AND s.classroom_id = ?",
             (session_id, classroom_id),
         ).fetchone()
         if row is None or row["status"] != "live":
             raise Refused("not_live")
-        last_slide = row["slide_count"] or 1  # 묶음이 없으면 첫 슬라이드뿐이다
-        if not (_whole(slide) and _whole(click) and 1 <= slide <= last_slide and 0 <= click <= MAX_CLICK):
+        last_slide, last_click = row["slide_count"] or 1, MAX_CLICK  # 슬라이드가 없으면 첫 장뿐이다
+        if row["link_id"] is not None:  # PDF는 회차 쪽 범위의 장 수이고 클릭 단계가 없다(011 AC13)
+            last_slide, last_click = slide_count(row["first_page"], row["last_page"], row["page_count"]), 0
+        if not (_whole(slide) and _whole(click) and 1 <= slide <= last_slide and 0 <= click <= last_click):
             raise Refused("out_of_range")
         current = (slide, click)
         if current == (row["current_slide"], row["current_click"]):

@@ -77,6 +77,7 @@ def deck_item(row: sqlite3.Row, deck_id: int, available: bool) -> dict:
     """회차의 슬라이드 묶음. `available`이 거짓이면 파일이 없어 열 수 없다(오류 동작 "슬라이드 묶음이 열리지 않음")."""
     return {
         "id": deck_id,
+        "kind": "slidev",
         "original_name": row["original_name"],
         "slide_count": row["slide_count"],
         "size_bytes": row["size_bytes"],

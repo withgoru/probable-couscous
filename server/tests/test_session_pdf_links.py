@@ -85,7 +85,7 @@ def test_같은_값을_다시_저장하면_번호가_그대로다(env):
         ({"first_page": "2"}, "first_page"),
         ({"last_page": True}, "last_page"),
         ({"pdf_id": None}, "pdf_id"),
-        ({"as_slides": True}, "as_slides"),
+        ({"as_slides": "true"}, "as_slides"),
     ],
 )
 def test_틀린_값은_어느_칸인지_알리고_저장하지_않는다(env, body, field):

@@ -136,7 +136,7 @@ updated: 2026-12-27
   - 완료 기준: `guard_class(CLASS_VIEW)`, `CSP: sandbox`·`nosniff`. 고정된 Starlette 버전에서 통과.
   - 관련 원칙: C3, C5, C8
 
-- [ ] **T017. PDF 수업 슬라이드의 서버 상태**
+- [x] **T017. PDF 수업 슬라이드의 서버 상태**
   - 대응 AC: AC6, AC13, AC14, AC16, AC20
   - 의존: T016
   - 먼저 쓸 테스트: `test_pdf_class_state.py`: `as_slides=true` 선택, Slidev 해제 확인(`replace_deck`)과 반대 방향의 공개용 전환, 수업 중 409, `deck.kind`, `goto`는 1~K·`click=0`만, 공개 전환(수업 중 포함)과 `deck.updated`, 재시작 뒤 위치·공개 유지, 학생의 예정 회차 노출 규칙.

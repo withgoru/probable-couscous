@@ -115,7 +115,7 @@ def test_listed_session_shape(world):
         "status": "live",
         "started_at": world.clock.now().isoformat(),
         "ended_at": None,
-        "deck": {"id": deck_id, "slide_count": 4, "available": True, "public": False},
+        "deck": {"id": deck_id, "kind": "slidev", "slide_count": 4, "available": True, "public": False},
     }
 
 
@@ -139,7 +139,7 @@ def test_live_state_for_a_session_in_class(world):
         "version": 2,
         "started_at": world.clock.now().isoformat(),  # 교수 화면의 경과 시간(AC12)
     }
-    assert body["deck"] == {"id": deck_id, "slide_count": 4, "available": True, "public": False}
+    assert body["deck"] == {"id": deck_id, "kind": "slidev", "slide_count": 4, "available": True, "public": False}
     assert body["current"] == {"slide": 2, "click": 1}
     assert set(body) == {"session", "deck", "current", "items", "attendance", "chat", "quiz"}  # 가장 멀리 간 위치는 없다(T032). chat은 004, quiz는 005
     assert body["items"] == [
@@ -219,7 +219,7 @@ def test_deck_whose_files_are_missing_is_reported(world):
 
     prof, cid, sid, deck_id, _ = classroom_with_deck(world)
     shutil.rmtree(world.app.state.deck_store.path_for(cid, deck_id))
-    assert live(prof, cid, sid).json()["deck"] == {"id": deck_id, "slide_count": 4, "available": False, "public": False}
+    assert live(prof, cid, sid).json()["deck"] == {"id": deck_id, "kind": "slidev", "slide_count": 4, "available": False, "public": False}
 
 
 # --- 권한과 강좌 경계 ---------------------------------------------------------------------------

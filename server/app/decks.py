@@ -29,6 +29,7 @@ from app.clock import Clock
 from app.db import get_db, transaction
 from app.deck_store import DeckError, DeckStore
 from app.events import record_event
+from app.pdf_links import live_link, pdf_deck
 from app.realtime import publish_class
 from app.sessions import ManageGuard, StoreDep, deck_item, load_session
 
@@ -135,7 +136,29 @@ def _tell(request: Request, classroom_id: int, session_id: int, changed: tuple[s
     publish_class(request, classroom_id, "session.updated", session_id=session_id, status=status, version=version)
 
 
-def _record(db, granted: Granted, type: str, session_id: int, deck_id: int, clock: Clock) -> None:
+def reset_position(db: sqlite3.Connection, classroom_id: int, session_id: int) -> None:
+    """수업 슬라이드의 종류나 PDF가 바뀌면 처음부터다. Slidev의 클릭 단계가 PDF에 남지 않게 한다(plan 데이터 모델)."""
+    db.execute(
+        "UPDATE class_sessions SET current_slide = 1, current_click = 0, version = version + 1 "
+        "WHERE id = ? AND classroom_id = ?",
+        (session_id, classroom_id),
+    )
+
+
+def _leave_pdf_slides(db, granted: Granted, session_id: int, clock: Clock) -> None:
+    """PDF가 수업 슬라이드면 비공개의 공개용 PDF로 남긴다(011 AC6). 묶음을 살리기 전에 부른다."""
+    classroom_id = granted.resource.id
+    link = live_link(db, classroom_id, session_id)
+    if link is None or not link["as_slides"]:
+        return
+    db.execute("UPDATE session_pdf_links SET as_slides = 0, public = 0 WHERE id = ?", (link["id"],))
+    reset_position(db, classroom_id, session_id)
+    payload = {"session_id": session_id, "link_id": link["id"]}
+    record_event(db, classroom_id, "session_pdf_slides_removed", "professor", granted.actor.github_id, None,
+                 payload, clock.now())
+
+
+def record_deck(db, granted: Granted, type: str, session_id: int, deck_id: int, clock: Clock) -> None:
     payload = {"session_id": session_id, "deck_id": deck_id}
     record_event(db, granted.resource.id, type, "professor", granted.actor.github_id, None, payload, clock.now())
 
@@ -170,10 +193,11 @@ def upload_deck(
             old = live_deck(db, classroom_id, session_id)
             if old is not None:
                 db.execute("UPDATE decks SET removed_at = ? WHERE id = ?", (now, old["id"]))
+            _leave_pdf_slides(db, granted, session_id, clock)
             db.execute(
                 "UPDATE decks SET slide_count = ?, removed_at = NULL WHERE id = ?", (meta.slide_count, deck_id)
             )
-            _record(db, granted, "deck_uploaded", session_id, deck_id, clock)
+            record_deck(db, granted, "deck_uploaded", session_id, deck_id, clock)
             changed = _status(db, classroom_id, session_id)
     except BaseException as err:
         _discard(db, store, classroom_id, deck_id)
@@ -207,7 +231,7 @@ def remove_deck(
         if deck is None:
             raise HTTPException(status_code=404, detail=NO_DECK)
         db.execute("UPDATE decks SET removed_at = ? WHERE id = ?", (clock.now().isoformat(), deck["id"]))
-        _record(db, granted, "deck_removed", session_id, deck["id"], clock)
+        record_deck(db, granted, "deck_removed", session_id, deck["id"], clock)
         changed = _status(db, classroom_id, session_id)
     _tell(request, classroom_id, session_id, changed)
     store.remove(classroom_id, deck["id"])
@@ -227,22 +251,37 @@ def set_deck_visibility(
     with transaction(db):
         session = load_session(db, classroom_id, session_id)
         deck = live_deck(db, classroom_id, session_id)
-        if deck is None:
+        link = None if deck is not None else live_link(db, classroom_id, session_id)
+        if deck is None and (link is None or not link["as_slides"]):  # 공개용 PDF는 학생에게 낼 수 없다
             raise HTTPException(status_code=404, detail=NO_DECK)
-        changed = bool(deck["public"]) != body.public
+        target = deck if deck is not None else link
+        changed = bool(target["public"]) != body.public
         if changed:
-            db.execute("UPDATE decks SET public = ? WHERE id = ?", (int(body.public), deck["id"]))
+            table = "decks" if deck is not None else "session_pdf_links"
+            db.execute(f"UPDATE {table} SET public = ? WHERE id = ?", (int(body.public), target["id"]))
             _bump(db, classroom_id, session["id"])
-            _record(db, granted, "deck_published" if body.public else "deck_unpublished", session_id, deck["id"], clock)
-        row = db.execute("SELECT * FROM decks WHERE id = ?", (deck["id"],)).fetchone()
+            kind = "deck_published" if body.public else "deck_unpublished"
+            if deck is not None:
+                record_deck(db, granted, kind, session_id, deck["id"], clock)
+            else:
+                record_event(db, classroom_id, kind, "professor", granted.actor.github_id, None,
+                             {"session_id": session_id, "link_id": link["id"]}, clock.now())
         (version,) = db.execute(
             "SELECT version FROM class_sessions WHERE id = ? AND classroom_id = ?", (session_id, classroom_id)
         ).fetchone()
-    available = store.exists(classroom_id, deck["id"])
+    if deck is not None:
+        row = db.execute("SELECT * FROM decks WHERE id = ?", (deck["id"],)).fetchone()
+        item = deck_item(row, row["id"], store.exists(classroom_id, row["id"]))
+        summary = {k: item[k] for k in ("id", "kind", "slide_count", "available", "public")}
+    else:
+        row = live_link(db, classroom_id, session_id)
+        has_file = request.app.state.pdf_store.slice_path(classroom_id, row["id"]).is_file()
+        summary = pdf_deck(row["id"], row["first_page"], row["last_page"], row["page_count"], row["backfill_status"],
+                           row["public"], row["slice_bytes"], has_file)
+        item = summary | {"original_name": row["original_name"], "uploaded_at": row["uploaded_at"]}
     if changed:  # 같은 값이면 알리지 않는다
-        summary = {"id": row["id"], "slide_count": row["slide_count"], "available": available, "public": body.public}
         publish_class(request, classroom_id, "deck.updated", session_id=session_id, deck=summary, version=version)
-    return {"deck": deck_item(row, row["id"], available)}
+    return {"deck": item}
 
 
 CANNOT_OPEN = "슬라이드를 열 수 없습니다. 묶음을 다시 올려 주세요."
