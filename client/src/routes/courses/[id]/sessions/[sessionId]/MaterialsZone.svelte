@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ClassSession } from '#lib/api.js';
 	import DeckSection from '#lib/components/DeckSection.svelte';
-	import SessionPdfLine from '#lib/components/SessionPdfLine.svelte';
+	import SessionPdfCard from '#lib/components/SessionPdfCard.svelte';
 
 	// 자료 구역(AC25): 슬라이드 묶음, 슬라이드 PDF, 보충 자료. 동작은 002 그대로다.
 	let {
@@ -19,7 +19,7 @@
 	<!-- 준비 요약의 PDF 줄이 오는 자리(002 AC51) -->
 	<div id="zone-pdf" tabindex="-1" class="card rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none">
 		<div class="card-content">
-			<SessionPdfLine {classroomId} sessionId={session.id} title={session.title} editable={!archived} {onChanged} />
+			<SessionPdfCard {classroomId} sessionId={session.id} title={session.title} editable={!archived} initialPdf={session.pdf ?? null} {onChanged} />
 		</div>
 	</div>
 </section>

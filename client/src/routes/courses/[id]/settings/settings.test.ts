@@ -105,8 +105,9 @@ describe('설정 탭 (AC16)', () => {
 		expect(name.value).toBe('자료구조');
 		const section = screen.getByLabelText(/분반/, { selector: 'input' }) as HTMLInputElement;
 		await fireEvent.input(section, { target: { value: 'B분반' } });
+		await fireEvent.click(within(name.closest('form')!).getByRole('radio', { name: '자료 포함(전체 복사한 뒤 수정)' }));
 		await fireEvent.click(within(name.closest('form')!).getByRole('button', { name: /^만들기|^저장/ }));
-		await waitFor(() => expect(api.cloneClassroom).toHaveBeenCalledWith(7, { name: '자료구조', section_name: 'B분반' }));
+		await waitFor(() => expect(api.cloneClassroom).toHaveBeenCalledWith(7, { name: '자료구조', section_name: 'B분반', materials: 'include' }));
 		const done = await screen.findByText('강좌를 만들었습니다: 자료구조 (B분반)');
 		expect(done.closest('[role="status"]')).not.toBeNull();
 		expect(screen.getByRole('link', { name: '새 강좌 열기' }).getAttribute('href')).toBe('/courses/8/sessions');

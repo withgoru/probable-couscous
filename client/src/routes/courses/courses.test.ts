@@ -338,7 +338,7 @@ describe('분반 만들기·새 학기로 복제 (AC11)', () => {
 		expect((screen.getByLabelText(/분반 이름/) as HTMLInputElement).value).toBe('수요반');
 		expect(screen.getByRole('heading', { level: 2, name: '분반 만들기' })).toBeTruthy();
 		expect(document.activeElement).toBe(name);
-		expect((screen.getByRole('button', { name: '만들기' }) as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByRole('button', { name: '만들기' }) as HTMLButtonElement).disabled).toBe(true); // 자료 포함 여부 선택 전에는 비활성(011 AC25)
 		expect(screen.getByText(/수강생 명단과 기록은 새로 시작합니다/)).toBeTruthy();
 	});
 
@@ -363,9 +363,10 @@ describe('분반 만들기·새 학기로 복제 (AC11)', () => {
 		const name = (await screen.findByLabelText('강좌 이름')) as HTMLInputElement;
 		await fireEvent.input(name, { target: { value: '  데이터베이스 2반  ' } });
 		await fireEvent.input(screen.getByLabelText(/분반 이름/), { target: { value: '목요반' } });
+		await fireEvent.click(screen.getByRole('radio', { name: '자료 포함(전체 복사한 뒤 수정)' }));
 		await fireEvent.click(screen.getByRole('button', { name: '만들기' }));
 		await waitFor(() => expect(nav.invalidate).toHaveBeenCalledWith('app:classrooms'));
-		expect(api.cloneClassroom).toHaveBeenCalledWith(3, { name: '데이터베이스 2반', section_name: '목요반' });
+		expect(api.cloneClassroom).toHaveBeenCalledWith(3, { name: '데이터베이스 2반', section_name: '목요반', materials: 'include' });
 		expect(api.createClassroom).not.toHaveBeenCalled(); // 새로 만들기가 아니라 복제다
 		await waitFor(() => expect(screen.queryByLabelText('강좌 이름')).toBeNull());
 		expect(tab(/진행 중/).getAttribute('aria-selected')).toBe('true');
@@ -379,8 +380,9 @@ describe('분반 만들기·새 학기로 복제 (AC11)', () => {
 		await fireEvent.click(within(card('웹 프로그래밍')).getByRole('button', { name: /^새 학기로 복제/ }));
 		await screen.findByLabelText('강좌 이름');
 		expect(screen.getByRole('heading', { level: 2, name: '새 학기로 복제' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('radio', { name: '자료 제외(템플릿만)' }));
 		await fireEvent.click(screen.getByRole('button', { name: '만들기' }));
-		await waitFor(() => expect(api.cloneClassroom).toHaveBeenCalledWith(1, { name: '웹 프로그래밍', section_name: '월수반' }));
+		await waitFor(() => expect(api.cloneClassroom).toHaveBeenCalledWith(1, { name: '웹 프로그래밍', section_name: '월수반', materials: 'exclude' }));
 		await waitFor(() => expect(tab(/진행 중/).getAttribute('aria-selected')).toBe('true')); // 새 강좌는 진행 중에 생긴다
 	});
 
@@ -405,7 +407,8 @@ describe('분반 만들기·새 학기로 복제 (AC11)', () => {
 		api.cloneClassroom.mockRejectedValue(new ApiError(403, '이 강좌를 볼 권한이 없습니다.'));
 		render(CoursesPage, { params: {}, data: { ...DATA, me: null } });
 		await fireEvent.click(within(card('데이터베이스')).getByRole('button', { name: /^분반 만들기/ }));
-		await fireEvent.click(await screen.findByRole('button', { name: '만들기' }));
+		await fireEvent.click(await screen.findByRole('radio', { name: '자료 포함(전체 복사한 뒤 수정)' }));
+		await fireEvent.click(screen.getByRole('button', { name: '만들기' }));
 		expect((await screen.findByRole('alert')).textContent).toContain('이 강좌를 볼 권한이 없습니다.');
 		expect(screen.getByLabelText('강좌 이름')).toBeTruthy();
 		expect(nav.invalidate).not.toHaveBeenCalled();

@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
 	linkPublishRepo: vi.fn(),
 	disconnectPublishRepo: vi.fn(),
 	fetchPdfInfo: vi.fn(async () => null),
+	fetchCoursePdfs: vi.fn(async () => []),
 	fetchUnpublishInfo: vi.fn(),
 	startUnpublish: vi.fn(),
 	fetchPublishAttempt: vi.fn(),
@@ -64,6 +65,7 @@ const connectLinks = () => screen.queryAllByRole('link', { name: /^저장소 연
 beforeEach(() => {
 	for (const fn of Object.values(api)) fn.mockReset();
 	api.fetchPdfInfo.mockResolvedValue(null);
+	api.fetchCoursePdfs.mockResolvedValue([]);
 	api.fetchPublishCard.mockResolvedValue(card());
 	api.fetchPublishRecords.mockResolvedValue([]);
 });
@@ -161,7 +163,7 @@ describe('카드 상태 (AC1~AC5)', () => {
 		setup();
 		expect((await screen.findByRole('alert')).textContent).toContain('수업 후 공개 정보를 불러오지 못했습니다.');
 		expect(screen.getByText('3주차 1회차')).toBeTruthy();
-		expect(await screen.findAllByRole('button', { name: /^PDF 올리기: 3주차/ })).toHaveLength(1);
+		expect(await screen.findAllByLabelText('강좌 PDF')).toHaveLength(2);
 		expect(screen.queryByRole('button', { name: /^공개: / })).toBeNull();
 	});
 });

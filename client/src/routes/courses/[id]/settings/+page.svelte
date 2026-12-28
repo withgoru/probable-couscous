@@ -103,6 +103,7 @@
 					description="이름과 분반을 확인하고 고칠 수 있습니다. 수강생 명단과 기록은 새로 시작합니다."
 					initialName={classroom.name}
 					initialSection={classroom.section_name ?? ''}
+					requireMaterials
 					save={(input) => cloneClassroom(classroom.id, input)}
 					onCreated={onMade}
 					onCancel={closeClone}

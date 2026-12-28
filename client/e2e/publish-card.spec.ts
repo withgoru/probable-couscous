@@ -3,14 +3,16 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { checkFocused, expectNoAxeViolations, expectNoHorizontalScroll, noTransitions, tabTo, unique } from './a11y-helpers';
 import { classroomWith, openCourse } from './helpers';
 
-// 006 T021·T022: 실제 서버로 관리 페이지의 수업 후 공개 카드. PDF 올리기·바꾸기·지우기는 실제 서버 API이고,
+// 006 T021·T022 + 011 T013·T014: 실제 서버로 관리 페이지의 수업 후 공개 카드와 강좌 PDF·회차 연결 흐름.
 // GitHub에 닿는 연결 API(카드, 저장소 목록, 연결, 끊기)는 서버에 GitHub 앱 설정이 없는 E2E 서버라서 page.route로 가짜를 쓴다.
 const SHOTS = fileURLToPath(new URL('../../docs/specs/006-publish/notes/T021/', import.meta.url));
 const LAPTOP = { width: 1280, height: 900 };
-const pdf = (name: string, bytes = 2048) => ({
+const MIN_PDF =
+	'%PDF-1.3\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<\n/Producer (pypdf)\n>>\nendobj\n2 0 obj\n<<\n/Type /Pages\n/Count 1\n/Kids [ 4 0 R ]\n>>\nendobj\n3 0 obj\n<<\n/Type /Catalog\n/Pages 2 0 R\n>>\nendobj\n4 0 obj\n<<\n/Type /Page\n/Resources <<\n>>\n/MediaBox [ 0.0 0.0 612 792 ]\n/Parent 2 0 R\n>>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000015 00000 n \n0000000054 00000 n \n0000000113 00000 n \n0000000162 00000 n \ntrailer\n<<\n/Size 5\n/Root 3 0 R\n/Info 1 0 R\n>>\nstartxref\n256\n%%EOF\n';
+const pdf = (name: string) => ({
 	name,
 	mimeType: 'application/pdf',
-	buffer: Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(bytes, 0x20)])
+	buffer: Buffer.from(MIN_PDF, 'latin1')
 });
 
 async function adminPage(browser: Browser, id: number, viewport: { width: number; height: number } = LAPTOP) {
@@ -79,19 +81,24 @@ test('저장소 연결부터 끊기까지, 회차 행의 PDF 올리기·바꾸�
 	await card.scrollIntoViewIfNeeded();
 	await card.screenshot({ path: `${SHOTS}01-not-connected.png` });
 
-	// PDF(AC7): 형식 오류, 올리기, 새로 고쳐도 남음, 바꾸기, 지우기
-	const input3 = row3.locator('input[type="file"]');
-	await input3.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
-	await expect(row3.getByRole('alert')).toContainText('PDF 파일만 올릴 수 있습니다(최대 30MB).');
-	await expect(row3.getByText('아직 없음')).toBeVisible();
-	await input3.setInputFiles(pdf('3주차 슬라이드.pdf', 3000));
-	await expect(row3.getByText('3주차 슬라이드.pdf · 3KB')).toBeVisible();
+	// 강좌 PDF(011 T013): sessions 탭에서 형식 오류·올리기·교체 확인
+	await openCourse(page, room.id, 'sessions');
+	const pdfsSection = page.getByRole('region', { name: '강좌 PDF 자료' });
+	const uploadInput = pdfsSection.locator('input[type="file"]').first();
+	await uploadInput.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+	await expect(pdfsSection.getByRole('alert')).toContainText('PDF 파일만 올릴 수 있습니다');
+	await uploadInput.setInputFiles(pdf('3주차 슬라이드.pdf'));
+	await expect(pdfsSection.getByText('3주차 슬라이드.pdf')).toBeVisible();
+
+	// publish 탭으로 돌아와 회차 행에서 강좌 PDF 연결·새로 고쳐도 남음·해제 (011 T014)
+	await openCourse(page, room.id, 'publish');
+	await expect(row3.getByText('연결된 PDF 없음')).toBeVisible();
+	await row3.getByLabel('강좌 PDF').selectOption({ label: '3주차 슬라이드.pdf (1쪽)' });
+	await row3.getByRole('button', { name: 'PDF 연결' }).click();
+	await expect(row3.getByText(/3주차 슬라이드\.pdf · 1~1쪽/)).toBeVisible();
 	await page.reload();
-	await expect(row3.getByText('3주차 슬라이드.pdf · 3KB')).toBeVisible(); // 서버가 기억한다
-	await expect(row4.getByText('아직 없음')).toBeVisible();
-	await row3.locator('input[type="file"]').setInputFiles(pdf('week3-v2.pdf', 2 * 1024 * 1024));
-	await expect(row3.getByText('week3-v2.pdf · 2.0MB')).toBeVisible();
-	await expect(row3.getByRole('button', { name: /^PDF 바꾸기/ })).toBeVisible();
+	await expect(row3.getByText(/3주차 슬라이드\.pdf · 1~1쪽/)).toBeVisible(); // 서버가 기억한다
+	await expect(row4.getByText('연결된 PDF 없음')).toBeVisible();
 	await card.screenshot({ path: `${SHOTS}02-pdf.png` });
 
 	// 연결: GitHub에서 돌아온 모양(?publish=choose). 저장소 하나라 바로 연결된다(AC2)
@@ -112,18 +119,18 @@ test('저장소 연결부터 끊기까지, 회차 행의 PDF 올리기·바꾸�
 	await tabTo(page, card.getByRole('button', { name: '저장소 바꾸기' }), issues);
 	await tabTo(page, card.getByRole('button', { name: '연결 끊기' }), issues);
 	await tabTo(page, row3.getByRole('button', { name: /^공개: / }), issues);
-	await tabTo(page, row3.getByRole('button', { name: /^PDF 바꾸기/ }), issues);
-	await tabTo(page, row3.getByRole('button', { name: /^PDF 지우기/ }), issues);
-	await tabTo(page, row4.getByRole('button', { name: /^PDF 올리기/ }), issues);
+	await tabTo(page, row3.getByRole('button', { name: 'PDF 범위 저장' }), issues);
+	await tabTo(page, row3.getByRole('button', { name: /^미리 보기: 3주차/ }), issues);
+	await tabTo(page, row3.getByRole('button', { name: /^PDF 연결 해제: 3주차/ }), issues);
 	expect(unique(issues), '키보드 초점 링과 크기').toEqual([]);
 	const small = await card.locator('button, a.btn').evaluateAll((els) =>
 		els.map((el) => ({ name: (el.getAttribute('aria-label') || el.textContent || '').trim(), h: el.getBoundingClientRect().height })).filter((e) => e.h > 0 && e.h < 44)
 	);
 	expect(small, '높이 44px 미만').toEqual([]);
 
-	// PDF 지우기
-	await row3.getByRole('button', { name: /^PDF 지우기/ }).click();
-	await expect(row3.getByText('아직 없음')).toBeVisible();
+	// PDF 연결 해제
+	await row3.getByRole('button', { name: /^PDF 연결 해제: 3주차/ }).click();
+	await expect(row3.getByText('연결된 PDF 없음')).toBeVisible();
 
 	// 저장소 바꾸기 확인(AC3)은 취소, 연결 끊기는 확인 뒤 연결 전으로
 	await card.getByRole('button', { name: '저장소 바꾸기' }).click();

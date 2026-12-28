@@ -366,7 +366,7 @@ test('카드와 회차 행의 모든 상태: axe, 눌리는 크기, 초점 링, 
 	const issues: FocusIssue[] = [];
 	const visited = await tabThrough(page, card, issues);
 	expect(visited.length, `Tab으로 닿은 요소: ${visited.join(' | ')}`).toBeGreaterThanOrEqual(8);
-	for (const name of ['저장소 바꾸기', '연결 끊기', /^공개: 1회차/, /^다시 공개: 2회차/, /^내리기: 2회차/, /^PDF 올리기: 1회차/]) {
+	for (const name of ['저장소 바꾸기', '연결 끊기', /^공개: 1회차/, /^다시 공개: 2회차/, /^내리기: 2회차/, '시작 쪽']) {
 		expect(visited.some((v) => (typeof name === 'string' ? v === name : name.test(v))), `Tab으로 닿지 않음: ${name}`).toBe(true);
 	}
 	expect(unique(issues), '포커스 링과 높이').toEqual([]);
