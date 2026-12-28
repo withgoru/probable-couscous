@@ -390,12 +390,12 @@
 
 			<fieldset class="flex min-w-0 flex-col gap-1">
 				<legend class="label mb-1">사용 방식</legend>
-				<label class="flex min-h-11 items-center gap-2 text-sm">
-					<input type="radio" name="{uid}-mode" class="size-4 accent-primary" checked={!asSlides} onchange={() => (asSlides = false)} />
+				<label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+					<input type="radio" name="{uid}-mode" class="size-6 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" checked={!asSlides} onchange={() => (asSlides = false)} />
 					공개용으로만 연결
 				</label>
-				<label class="flex min-h-11 items-center gap-2 text-sm">
-					<input type="radio" name="{uid}-mode" class="size-4 accent-primary" checked={asSlides} onchange={() => (asSlides = true)} />
+				<label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+					<input type="radio" name="{uid}-mode" class="size-6 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" checked={asSlides} onchange={() => (asSlides = true)} />
 					수업 슬라이드로 사용
 				</label>
 			</fieldset>
