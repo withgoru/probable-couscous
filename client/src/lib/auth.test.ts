@@ -82,6 +82,34 @@ describe('조교 화면은 교수 로그인과 무관하다 (007 T023, AC23)', (
 	});
 });
 
+describe('독립 PDF 뷰어 화면은 교수 로그인을 묻지 않는다 (011 T005)', () => {
+	it.each(['/viewer/pdf', '/viewer/pdf/', '/viewer/pdf?c=1&s=2&l=3'])(
+		'%s는 로그인하지 않아도 열리고 /api/me를 부르지 않는다',
+		async (path) => {
+			const fetch = vi.fn(loggedOut);
+			expect(await loadSession(fetch, at(path))).toEqual({ me: null });
+			expect(fetch).not.toHaveBeenCalled();
+		}
+	);
+
+	it('교수로 로그인한 브라우저에서 열어도 교수 메뉴를 붙이지 않는다', async () => {
+		const fetch = vi.fn(loggedIn);
+		expect(await loadSession(fetch, at('/viewer/pdf?c=1&s=2&l=3&preview=1'))).toEqual({ me: null });
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('로그인하지 않은 채 열어도 return 경로를 오염시키지 않는다', async () => {
+		const data = new Map<string, string>();
+		vi.stubGlobal('sessionStorage', {
+			getItem: (k: string) => data.get(k) ?? null,
+			setItem: (k: string, v: string) => void data.set(k, v),
+			removeItem: (k: string) => void data.delete(k)
+		});
+		expect(await loadSession(loggedOut, at('/viewer/pdf?c=1&s=2&l=3'))).toEqual({ me: null });
+		expect(data.size).toBe(0);
+	});
+});
+
 describe('루트 레이아웃이 가드를 쓴다', () => {
 	it('load가 loadSession을 거친다', async () => {
 		const { load, ssr } = await import('../routes/+layout');

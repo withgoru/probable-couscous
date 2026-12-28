@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { urlOutOfSync } from '#lib/auth.js';
 	import AppHeader from '#lib/components/AppHeader.svelte';
-	import { isClassScreen } from '#lib/routes.js';
+	import { isClassScreen, isViewerScreen } from '#lib/routes.js';
 
 	let { data, children } = $props();
 
@@ -17,8 +17,8 @@
 	});
 </script>
 
-<!-- 로그인 후 모든 화면에 공통 메뉴바. 수업 중 화면에는 따로 넣지 않는다 -->
-{#if data.me && !isClassScreen(page.url.pathname)}
+<!-- 로그인 후 모든 화면에 공통 메뉴바. 수업 중 화면과 독립 PDF 뷰어에는 따로 넣지 않는다 -->
+{#if data.me && !isClassScreen(page.url.pathname) && !isViewerScreen(page.url.pathname)}
 	<AppHeader me={data.me} />
 {/if}
 
