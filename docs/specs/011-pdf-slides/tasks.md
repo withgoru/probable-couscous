@@ -18,21 +18,21 @@ updated: 2026-12-27
 
 ### PDF 검사·잘라 내기 (묶음 1)
 
-- [ ] **T001. `pypdf` 추가와 PDF 검사 `pdf_slice.py`**
+- [x] **T001. `pypdf` 추가와 PDF 검사 `pdf_slice.py`**
   - 대응 AC: AC3
   - 의존: 없음
   - 먼저 쓸 테스트: `test_pdf_inspect.py`: `%PDF-`가 아닌 파일, 확장자 불일치, 손상, 암호 문서, 501쪽은 spec 문구로 거절하고 500쪽과 정상 파일은 쪽수를 돌려준다.
   - 완료 기준: `pyproject.toml`·`constraints.txt`에 `pypdf==7.4.2` 고정(추가 전 다운로드 수·갱신일 재확인). 시험 통과.
   - 관련 원칙: C3, C17
 
-- [ ] **T002. 회차 PDF 잘라 내기와 누출 회귀**
+- [x] **T002. 회차 PDF 잘라 내기와 누출 회귀**
   - 대응 AC: AC17, AC21
   - 의존: T001
   - 먼저 쓸 테스트: `test_pdf_slice_leak.py`(`constitution` C3): 범위 밖 표식(쪽 내용, 링크 대상, 주석, 공유 XObject·Form 중첩, 문서 정보, 첨부, 책갈피)이 결과 바이트(압축 해제 포함)에 하나도 없고 범위 안 쪽의 글자는 남는다. 해석할 수 없는 구조는 결과 없이 실패한다. 상위 `/Pages`에서 상속되는 `/Resources`·`/MediaBox`·`/CropBox`·`/Rotate`가 결과에 그대로 적용된다. 유지 객체 안의 `/Metadata`(XMP)·`/PieceInfo`·`/StructParents`와 출력의 `/Info`(Producer)가 없다.
   - 완료 기준: plan "회차 PDF 만들기" 1~4 적용. 인공 fixture와 함께 내보내기 도구 흉내 fixture(상속 리소스 포함)가 통과.
   - 관련 원칙: C3, C5
 
-- [ ] **T003. 별도 프로세스 실행과 시간·메모리 상한**
+- [x] **T003. 별도 프로세스 실행과 시간·메모리 상한**
   - 대응 AC: AC3
   - 의존: T001, T002
   - 먼저 쓸 테스트: `test_pdf_worker.py`: 시간 초과·메모리 초과(Linux)·작업 프로세스 비정상 종료가 한국어 오류가 되고 부모 프로세스와 임시 파일이 남지 않는다.

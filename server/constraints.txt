@@ -53,6 +53,8 @@ pygments==2.21.0
     # via pytest
 pyjwt==2.15.1
     # via classroom-server (pyproject.toml)
+pypdf==7.4.2
+    # via classroom-server (pyproject.toml)
 pytest==9.2.0
     # via classroom-server (pyproject.toml)
 ruff==0.17.8
