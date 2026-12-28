@@ -27,7 +27,7 @@ from app.classrooms import load_classroom
 from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db
 from app.decks import live_deck
-from app.pdf_links import link_item, live_link
+from app.pdf_links import OUT_OF_RANGE, link_item, live_link
 from app.publish_build import (
     BAND_LABELS,
     DECK_REWRITE_SUFFIXES,
@@ -53,6 +53,10 @@ MAX_BYTES = 60 * 1024 * 1024
 NOT_ENDED = "수업이 끝난 뒤 공개할 수 있습니다."
 NOT_ENDED_AGAIN = "수업이 끝난 뒤 다시 공개할 수 있습니다."
 NOT_CONNECTED = "공개하려면 먼저 저장소를 연결하세요."
+PDF_BLOCKED = {
+    "unreadable": "이 PDF는 읽을 수 없습니다. 다시 올려 주세요.",
+    OUT_OF_RANGE: "PDF가 바뀌어 쪽 범위가 문서를 넘습니다. 범위를 다시 지정해 주세요.",
+}
 PUBLISHING = "다른 화면에서 공개하는 중입니다."
 ARCHIVED = "보관된 강좌에서는 공개할 수 없습니다. 다시 열면 이어서 쓸 수 있습니다."
 PAGES_OFF = "저장소에서 GitHub Pages를 켜야 묶음이 열립니다."
@@ -319,6 +323,7 @@ def publish_preview(session_id: int, request: Request, granted: ReadGuard, db: D
                 },
                 file_count=1,
                 bytes_=linked["size_bytes"] or 0,
+                blocked=PDF_BLOCKED.get(linked["status"]),
                 needs_notes_confirmation=True,
             )
         )

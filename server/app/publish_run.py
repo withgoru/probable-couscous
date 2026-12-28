@@ -36,6 +36,7 @@ from app.clock import Clock
 from app.config import PUBLISH_NOT_CONFIGURED
 from app.db import get_db, transaction
 from app.decks import live_deck
+from app.pdf_links import link_item
 from app.publish_build import File, PublishInputs, SentItem, build_files
 from app.publish_connect import APP_KEY, RATE_LIMITED, SHA, UNKNOWN, current_link, open_connection
 from app.publish_deck import BLOCKED, deck_base_path, prepare_deck
@@ -45,6 +46,7 @@ from app.publish_paths import UnsafePath, safe_path
 from app.publish_pdf import PdfChoiceError, resolve_pdf
 from app.publish_preview import (
     ARCHIVED,
+    PDF_BLOCKED,
     PUBLISHING,
     check_ready,
     compute_snapshot,
@@ -67,6 +69,8 @@ LIMIT = "한 번에 파일 300개, 60MB까지 공개할 수 있습니다. 항목
 STALE = "내용이 바뀌었습니다. 목록을 다시 확인해 주세요."
 EMPTY = "공개할 항목을 하나 이상 고르세요."
 PDF_NOTES = "PDF에 발표자 노트가 없는지 확인해 주세요."
+PDF_LIMIT = "회차 PDF가 60MB를 넘습니다. 범위를 줄이거나 다시 내보내 주세요."
+PDF_SLICE = "pdf_slice"  # 회차 PDF를 만들지 못한 시도의 실패 종류
 NOT_CONFIRMED = "확인 상자를 체크해야 공개할 수 있습니다."
 FAILED = "공개하지 못했습니다. 저장소에는 아무것도 올라가지 않았습니다. 잠시 뒤 다시 눌러 주세요."
 NOT_FOUND = "공개 시도를 찾을 수 없습니다."
@@ -434,49 +438,37 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
         deck_row = live_deck(db, classroom_id, session_id)
         if deck_row is None or deck_row["id"] != choice.deck:
             raise refuse(409, "stale", STALE)
-    pdf_bytes = None
-    if pdf_row is not None:
-        try:
-            pdf_bytes = request.app.state.pdf_store.slice_path(classroom_id, pdf_row["id"]).read_bytes()
-        except OSError:
-            raise refuse(409, "stale", STALE) from None
     prepared = None
     if deck_row is not None:
         prepared = prepare_deck(request.app.state.deck_store, classroom_id, deck_row["id"])
         if prepared.blocked is not None:
             raise refuse(422, "deck_blocked", prepared.blocked)
 
-    # 올릴 때 Pages 상태와 주소를 읽어 묶음 경로를 정한다(꺼짐·확인 불가면 기본 규칙. 주소는 저장하지 않는다)
-    connection, repo = open_connection(github, link)
-    if repo is None:
-        if connection["status"] == "unreachable":
-            raise refuse(409, "unreachable", UNREACHABLE)
-        raise refuse(502, "github", connection["message"] or UNKNOWN)
-    folder = session_folder_for(db, classroom_id, session_id, session["title"])
-    started = None if session["started_at"] is None else datetime.fromisoformat(session["started_at"])
-    try:
-        deck_base = None
-        if prepared is not None:
-            pages = repo.pages()
-            deck_base = deck_base_path(folder, repo.full_name, pages.url if pages.state == "on" else None)
-        files = build_files(
-            PublishInputs(
-                folder, session["title"], started, items=sent, quizzes=quizzes,
-                deck_files=() if prepared is None else prepared.files, pdf=pdf_bytes, deck_base=deck_base,
-            )
-        )
-    except UnsafePath:
-        raise refuse(422, "deck_blocked", BLOCKED) from None
-    if not check_limits(files):
-        raise refuse(422, "limit", LIMIT)
+    pdf_bytes = None
+    if pdf_row is not None:
+        blocked = PDF_BLOCKED.get(link_item(pdf_row)["status"])
+        if blocked is not None:
+            raise refuse(422, "pdf_blocked", blocked)
+        path = request.app.state.pdf_store.slice_path(classroom_id, pdf_row["id"])
+        if not path.is_file():
+            request.app.state.pdf_backfill.ensure_slice(db, pdf_row["id"])
+        try:
+            pdf_bytes = path.read_bytes()
+        except OSError:
+            pass  # 아래에서 실패한 시도로 남긴다. GitHub에는 아무것도 보내지 않는다(C3)
+        if pdf_bytes is not None and len(pdf_bytes) > MAX_BYTES:
+            raise refuse(422, "limit", PDF_LIMIT)
 
     selection = json.dumps(
         {"items": sorted(set(choice.items)), "pdf": choice.pdf, "deck": choice.deck, "quizzes": sorted(set(choice.quizzes))},
         separators=(",", ":"),
     )
+    folder = session_folder_for(db, classroom_id, session_id, session["title"])
     token = secrets.token_urlsafe(24)
     now = request.app.state.clock.now().isoformat()
-    with transaction(db):  # 쓰기 잠금 안에서 다시 확인한다(두 번 눌러도, 두 화면에서도 한 번, AC17)
+
+    def new_attempt() -> tuple[int, str, list | None]:
+        """쓰기 잠금 안에서 다시 확인하고 시도를 만든다(두 번 눌러도, 두 화면에서도 한 번, AC17)."""
         decision = decide(granted.actor, Action.PUBLISH_RUN, load_classroom(classroom_id, db))
         if not decision:
             raise _deny(decision)  # 그사이 보관됐다
@@ -495,6 +487,43 @@ def publish(session_id: int, body: PublishBody, request: Request, granted: RunGu
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (classroom_id, session_id, kind, link["id"], folder, selection, token, now),
         ).lastrowid
+        return attempt_id, kind, owned
+
+    if pdf_row is not None and pdf_bytes is None:
+        with transaction(db):
+            attempt_id, _, _ = new_attempt()
+            db.execute(
+                "INSERT INTO publish_results(classroom_id, attempt_id, outcome, files, error_kind, created_at) "
+                "VALUES (?, ?, 'failed', '[]', ?, ?)",
+                (classroom_id, attempt_id, PDF_SLICE, now),
+            )
+        return JSONResponse({"attempt_id": attempt_id}, status_code=202)
+
+    # 올릴 때 Pages 상태와 주소를 읽어 묶음 경로를 정한다(꺼짐·확인 불가면 기본 규칙. 주소는 저장하지 않는다)
+    connection, repo = open_connection(github, link)
+    if repo is None:
+        if connection["status"] == "unreachable":
+            raise refuse(409, "unreachable", UNREACHABLE)
+        raise refuse(502, "github", connection["message"] or UNKNOWN)
+    started = None if session["started_at"] is None else datetime.fromisoformat(session["started_at"])
+    try:
+        deck_base = None
+        if prepared is not None:
+            pages = repo.pages()
+            deck_base = deck_base_path(folder, repo.full_name, pages.url if pages.state == "on" else None)
+        files = build_files(
+            PublishInputs(
+                folder, session["title"], started, items=sent, quizzes=quizzes,
+                deck_files=() if prepared is None else prepared.files, pdf=pdf_bytes, deck_base=deck_base,
+            )
+        )
+    except UnsafePath:
+        raise refuse(422, "deck_blocked", BLOCKED) from None
+    if not check_limits(files):
+        raise refuse(422, "limit", LIMIT)
+
+    with transaction(db):
+        attempt_id, kind, owned = new_attempt()
         runner.reserve(attempt_id)
     runner.submit(
         Job(attempt_id, classroom_id, token, folder, link["installation_id"], link["repo_id"], tuple(files), kind, owned)

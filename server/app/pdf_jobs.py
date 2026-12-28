@@ -224,6 +224,16 @@ class PdfBackfill:
         self._tell(db, link_id)
         return None
 
+    def ensure_slice(self, db: sqlite3.Connection, link_id: int) -> None:
+        """공개하려는데 회차 PDF가 없을 때 한 번 만든다(006 공개). 쪽수를 아직 읽지 못한 이전 자료는 먼저 읽는다.
+        만들었는지는 부른 쪽이 파일로 확인한다."""
+        link = db.execute(_LINK, (link_id,)).fetchone()
+        if link is None:
+            return
+        if link["page_count"] is None:
+            self._guarded(self._count_pages, db, link["classroom_id"], link["course_pdf_id"])
+        self._guarded(self.make_slice, db, link_id)
+
     def _tell(self, db: sqlite3.Connection, link_id: int) -> None:
         """상태가 바뀐 회차의 화면에 다시 받으라고 알린다. 커밋한 뒤에 부른다(C13)."""
         link = db.execute(_LINK, (link_id,)).fetchone()
