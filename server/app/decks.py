@@ -274,7 +274,8 @@ def set_deck_visibility(
         item = deck_item(row, row["id"], store.exists(classroom_id, row["id"]))
         summary = {k: item[k] for k in ("id", "kind", "slide_count", "available", "public")}
     else:
-        row = live_link(db, classroom_id, session_id)
+        # 다시 읽지 않는다. 커밋 뒤에 해제돼도 이번에 바꾼 값으로 답하고 알린다
+        row = dict(link) | {"public": int(body.public)}
         has_file = request.app.state.pdf_store.slice_path(classroom_id, row["id"]).is_file()
         summary = pdf_deck(row["id"], row["first_page"], row["last_page"], row["page_count"], row["backfill_status"],
                            row["public"], row["slice_bytes"], has_file)

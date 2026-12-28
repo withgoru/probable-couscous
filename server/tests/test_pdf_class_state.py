@@ -1,16 +1,18 @@
 """011 T017: PDF 수업 슬라이드의 서버 상태(AC6, AC13, AC14, AC16, AC20, C8, C13)."""
 
+import contextlib
 import json
 
 import pytest
 from attendance_world import entered_student
 from conftest import ORIGIN
-from course_pdf_world import real_pdf, row, upload_course_pdf
+from course_pdf_world import NOW, real_pdf, row, upload_course_pdf
 from fastapi.testclient import TestClient
 from test_class_ws import connect, goto, hang_guard, until  # noqa: F401
 from test_deck_serving import FIXTURE, ZIP
 from test_session_items import RecordingBus
 
+from app import decks, session_pdfs
 from app.mail import OutboxMailer
 from app.main import create_app
 
@@ -250,6 +252,53 @@ def test_PDF_공개는_어느_상태에서든_바꾸고_deck_updated를_알린�
     }
     assert env.public(True).status_code == 200 and len(bus.published) == 1  # 같은 값이면 알리지 않는다
     assert env.events("deck_published") == [("deck_published", {"session_id": env.sid, "link_id": link["link_id"]})]
+
+
+def after_commit(monkeypatch, module, action):
+    """`module`의 다음 쓰기 트랜잭션이 커밋된 직후에 `action(db)`가 끼어든 것처럼 한다."""
+    real = module.transaction
+
+    @contextlib.contextmanager
+    def interleaved(db):
+        with real(db):
+            yield
+        monkeypatch.setattr(module, "transaction", real)
+        action(db)
+
+    monkeypatch.setattr(module, "transaction", interleaved)
+
+
+def test_공개를_바꾼_직후_연결이_해제돼도_응답하고_알린다(env, monkeypatch):
+    link = env.slides()
+    bus = env.world.app.state.bus = RecordingBus(env.world.settings.database_path)
+
+    def unlink(db):
+        db.execute("UPDATE session_pdf_links SET removed_at = ? WHERE id = ?", (NOW, link["link_id"]))
+
+    after_commit(monkeypatch, decks, unlink)
+    res = env.public(True)
+    assert res.status_code == 200, res.text
+    assert res.json()["deck"]["public"] is True
+    ((_, event, _),) = bus.published
+    assert event["type"] == "deck.updated" and event["deck"]["id"] == link["link_id"]
+
+
+def test_같은_범위_전환이_먼저_끝났으면_위치를_되돌리지_않는다(env, monkeypatch):
+    link = env.slides(as_slides=False)
+    real = session_pdfs.transaction
+
+    @contextlib.contextmanager
+    def other_request_first(db):
+        monkeypatch.setattr(session_pdfs, "transaction", real)
+        db.execute("UPDATE session_pdf_links SET as_slides = 1, public = 1 WHERE id = ?", (link["link_id"],))
+        env.move(3, 0)
+        with real(db):
+            yield
+
+    monkeypatch.setattr(session_pdfs, "transaction", other_request_first)
+    again = env.slides()
+    assert (again["link_id"], again["as_slides"], again["public"]) == (link["link_id"], True, True)
+    assert env.position() == (3, 0)
 
 
 def test_공개용_PDF만_있으면_공개할_것이_없다(env):

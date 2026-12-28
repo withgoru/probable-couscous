@@ -133,6 +133,7 @@ def _goto(db: sqlite3.Connection, classroom_id: int, message: dict) -> tuple[int
             "  LEFT JOIN session_pdf_links l ON l.session_id = s.id AND l.classroom_id = s.classroom_id "
             "       AND l.as_slides = 1 AND l.removed_at IS NULL "
             "  LEFT JOIN course_pdfs p ON p.id = l.course_pdf_id AND p.classroom_id = l.classroom_id "
+            "       AND p.removed_at IS NULL "
             " WHERE s.id = ? AND s.classroom_id = ?",
             (session_id, classroom_id),
         ).fetchone()

@@ -180,7 +180,10 @@ def link_pdf(
         with transaction(db):
             _check_not_live(db, classroom_id, session_id)
             current = live_link(db, classroom_id, session_id)
-            if _same(current, source["id"], first, last):
+            if not _same(current, source["id"], first, last):
+                raise HTTPException(status_code=409, detail=CHANGED)
+            deck = None
+            if bool(current["as_slides"]) != body.as_slides:  # 먼저 끝난 요청이 있으면 그대로 둔다
                 deck = _deck_to_replace(db, classroom_id, session_id, body)
                 _remove_deck(db, granted, session_id, deck, clock)
                 db.execute(
@@ -191,8 +194,6 @@ def link_pdf(
                     reset_position(db, classroom_id, session_id)
                 payload = {"session_id": session_id, "pdf_id": source["id"], "link_id": current["id"]}
                 _record(db, granted, "session_pdf_linked", payload, clock)
-            else:
-                raise HTTPException(status_code=409, detail=CHANGED)
         if deck is not None:
             request.app.state.deck_store.remove(classroom_id, deck["id"])
         _tell(request, db, classroom_id, session_id)

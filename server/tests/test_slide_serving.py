@@ -8,6 +8,7 @@ plan의 표:
 """
 
 import pytest
+from assistant_world import assistant_client, seed_assistant
 from attendance_world import entered_student
 from conftest import ORIGIN
 from course_pdf_world import NOW, add_course_pdf, add_link, real_pdf
@@ -170,6 +171,26 @@ def test_다른_교수_다른_강좌_학생_익명은_거절한다(env):
     assert env.world.client("lee").get(env.url()).status_code == 403
     assert outsider.get(env.url()).status_code == 403
     assert env.world.client().get(env.url()).status_code == 401
+
+
+@pytest.mark.constitution
+def test_조교는_공개_PDF도_받지_못한다(env):
+    env.publish()
+    env.status("live")
+    _, token = seed_assistant(env.world, env.cid)
+    res = assistant_client(env.world, env.cid, token).get(env.url())
+    assert res.status_code == 403 and b"%PDF" not in res.content
+
+
+@pytest.mark.constitution
+def test_보관된_강좌의_학생은_공개_PDF도_받지_못한다(env):
+    env.publish()
+    student = env.student()
+    assert student.get(env.url()).status_code == 200
+    assert env.prof.post(f"/api/classrooms/{env.cid}/archive", headers=ORIGIN).status_code == 200
+    res = student.get(env.url())
+    assert res.status_code == 403 and b"%PDF" not in res.content
+    assert env.prof.get(env.url()).status_code == 200
 
 
 @pytest.mark.parametrize("status", ["pending", "unreadable"])
