@@ -11,13 +11,20 @@
 회차마다 지정은 최대 하나라 새 회차의 고유 색인과 부딪히지 않는다. 새 퀴즈는 원본을 만든 순서대로 새 번호를 받고(목록은 번호 순서), 만든 시각은
 회차처럼 복제한 시각이다.
 
+011: 자료 포함이면 살아 있는 강좌 PDF와 회차 연결도 새 번호와 파일로 만든다(`copy_pdfs`). 연결은 언제나 비공개다.
+자료 제외면 묶음, PDF, 연결을 만들지 않는다(AC25). 회차와 퀴즈는 어느 쪽이든 복사한다.
+
 001 `classrooms`의 복제가 강좌를 만든 쓰기 트랜잭션 안에서 부른다. 실패하면 그 트랜잭션이 되돌려지고,
 이미 둔 파일은 부른 쪽이 `copied`로 지운다.
 """
 
+import os
+import shutil
 import sqlite3
+from pathlib import Path
 
 from app.deck_store import DeckStore
+from app.publish_pdf import PdfStore
 
 _SOURCE_SQL = """
 SELECT s.id, s.title, s.sort_order,
@@ -30,16 +37,25 @@ SELECT s.id, s.title, s.sort_order,
 
 
 def copy_sessions(
-    db: sqlite3.Connection, store: DeckStore, source_id: int, classroom_id: int, now: str, copied: list[int]
-) -> None:
-    """원본 강좌의 회차와 묶음을 새 강좌에 만든다. 파일을 둔 묶음 번호를 `copied`에 더한다."""
+    db: sqlite3.Connection,
+    store: DeckStore,
+    source_id: int,
+    classroom_id: int,
+    now: str,
+    copied: list[int],
+    with_decks: bool = True,
+) -> dict[int, int]:
+    """원본 강좌의 회차와 묶음을 새 강좌에 만든다. 파일을 둔 묶음 번호를 `copied`에 더한다.
+    `{원본 회차 번호: 새 회차 번호}`를 돌려준다."""
+    sessions: dict[int, int] = {}
     for row in db.execute(_SOURCE_SQL, (source_id,)).fetchall():
         session_id = db.execute(
             "INSERT INTO class_sessions(classroom_id, title, sort_order, created_at) VALUES (?, ?, ?, ?)",
             (classroom_id, row["title"], row["sort_order"], now),
         ).lastrowid
+        sessions[row["id"]] = session_id
         _copy_quizzes(db, source_id, row["id"], classroom_id, session_id, now)
-        if row["deck_id"] is None or not store.exists(source_id, row["deck_id"]):
+        if not with_decks or row["deck_id"] is None or not store.exists(source_id, row["deck_id"]):
             continue
         deck_id = db.execute(
             "INSERT INTO decks(classroom_id, session_id, original_name, slide_count, size_bytes, uploaded_at) "
@@ -48,6 +64,72 @@ def copy_sessions(
         ).lastrowid
         copied.append(deck_id)
         store.copy(source_id, row["deck_id"], classroom_id, deck_id)
+    return sessions
+
+
+def _place(source: Path, dest: Path, made: list[Path]) -> None:
+    """바뀌지 않는 PDF 파일을 새 자리에도 둔다. 같은 디스크면 하드 링크라 쓰기 잠금을 오래 잡지 않는다."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    made.append(dest)
+    dest.unlink(missing_ok=True)  # 되돌린 번호가 남긴 파일
+    try:
+        os.link(source, dest)
+    except OSError:
+        shutil.copyfile(source, dest)
+
+
+def copy_pdfs(
+    db: sqlite3.Connection,
+    store: PdfStore,
+    source_id: int,
+    classroom_id: int,
+    sessions: dict[int, int],
+    now: str,
+    made: list[Path],
+) -> None:
+    """살아 있는 강좌 PDF와 회차 연결을 새 강좌에 만든다. 둔 파일을 `made`에 더한다.
+
+    원본 파일이 없거나 읽을 수 없는 자료와 그 연결은 건너뛴다. `pending`은 `pending`으로 복사해 배경 작업이 만든다.
+    """
+    pdfs: dict[int, int] = {}
+    for row in db.execute(
+        "SELECT * FROM course_pdfs WHERE classroom_id = ? AND removed_at IS NULL "
+        "AND backfill_status <> 'unreadable' ORDER BY id",
+        (source_id,),
+    ).fetchall():
+        source = store.path(source_id, row["id"])
+        if not source.is_file():
+            continue
+        pdfs[row["id"]] = db.execute(
+            "INSERT INTO course_pdfs(classroom_id, original_name, size_bytes, page_count, backfill_status, "
+            "uploaded_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                classroom_id, row["original_name"], row["size_bytes"], row["page_count"], row["backfill_status"],
+                row["uploaded_at"],
+            ),
+        ).lastrowid
+        _place(source, store.path(classroom_id, pdfs[row["id"]]), made)
+
+    for link in db.execute(
+        "SELECT * FROM session_pdf_links WHERE classroom_id = ? AND removed_at IS NULL "
+        "AND backfill_status <> 'unreadable' ORDER BY id",
+        (source_id,),
+    ).fetchall():
+        if link["course_pdf_id"] not in pdfs:
+            continue
+        source = store.slice_path(source_id, link["id"])
+        ready = link["backfill_status"] == "ready" and source.is_file()
+        link_id = db.execute(
+            "INSERT INTO session_pdf_links(classroom_id, session_id, course_pdf_id, first_page, last_page, "
+            "as_slides, public, slice_bytes, backfill_status, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+            (
+                classroom_id, sessions[link["session_id"]], pdfs[link["course_pdf_id"]], link["first_page"],
+                link["last_page"], link["as_slides"], link["slice_bytes"] if ready else None,
+                "ready" if ready else "pending", now,
+            ),
+        ).lastrowid
+        if ready:
+            _place(source, store.slice_path(classroom_id, link_id), made)
 
 
 def _copy_quizzes(

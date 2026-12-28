@@ -180,10 +180,13 @@ def delete_session(session_id: int, granted: ManageGuard, db: Db, clock: ClockDe
             for r in db.execute("SELECT id FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
         ]
         db.execute("DELETE FROM decks WHERE session_id = ? AND classroom_id = ?", (session_id, classroom_id))
+        link_ids = purge.delete_session_pdf_rows(db, classroom_id, session_id)  # 011: 연결과 회차 PDF만. 원본은 남는다
         delete_unopened_session_quizzes(db, classroom_id, session_id)  # 005: 퀴즈도 수업 준비물이라 함께 지운다
         purge.delete_cancelled_session_windows(db, classroom_id, session_id)  # 출석 창을 지우는 코드는 purge뿐이다(C6)
         db.execute("DELETE FROM class_sessions WHERE id = ? AND classroom_id = ?", (session_id, classroom_id))
         _record(db, granted, "session_deleted", session_id, clock)
     for deck_id in deck_ids:  # 기록을 지운 뒤 파일을 지운다
         request.app.state.deck_store.remove(classroom_id, deck_id)
+    for link_id in link_ids:
+        request.app.state.pdf_store.remove_slice(classroom_id, link_id)
     return Response(status_code=204)

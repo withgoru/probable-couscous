@@ -45,6 +45,8 @@ ASSISTANT_TABLES = ("assistant_logins", "assistant_challenges", "classroom_assis
 QUIZ_TABLES = ("quiz_answers", "quiz_choices", "quizzes")
 # 006 공개. 결과가 시도를, 시도가 연결을, PDF 표는 회차만 가리키므로 결과부터 지운다. 저장소에 올린 자료는 건드리지 않는다
 PUBLISH_TABLES = ("publish_results", "publish_attempts", "publish_links", "session_pdfs")
+# 011 강좌 PDF. 연결이 원본과 회차를 가리키므로 연결부터 지운다. 파일은 `remove_pdf_files`가 강좌 폴더째 지운다
+PDF_TABLES = ("session_pdf_links", "course_pdfs")
 DAY_SECONDS = 24 * 60 * 60
 THREAD_NAME = "pii-purge"
 
@@ -102,6 +104,19 @@ def delete_cancelled_session_windows(db: sqlite3.Connection, classroom_id: int, 
     ).rowcount
 
 
+def delete_session_pdf_rows(db: sqlite3.Connection, classroom_id: int, session_id: int) -> list[int]:
+    """회차를 지울 때 그 회차의 PDF 연결 행(지운 것 포함)과 006의 옛 행을 지운다(011 AC22). 강좌 원본은 남는다.
+
+    회차 PDF 파일을 지울 수 있게 연결 번호를 돌려준다. 부르는 쪽의 쓰기 트랜잭션 안에서 부른다.
+    """
+    where = "WHERE session_id = ? AND classroom_id = ?"
+    args = (session_id, classroom_id)
+    links = [r["id"] for r in db.execute(f"SELECT id FROM session_pdf_links {where}", args)]
+    db.execute(f"DELETE FROM session_pdf_links {where}", args)
+    db.execute(f"DELETE FROM session_pdfs {where}", args)
+    return links
+
+
 def purge_classroom_unlocked(db: sqlite3.Connection, classroom_id: int, now: datetime) -> dict[str, int] | None:
     """한 강좌를 정리한다. 호출하는 쪽이 이미 연 쓰기 트랜잭션 안에서 부른다(강좌 삭제가 `deleted_at`, 이벤트와 한 번에 하려고).
     기록했으면 지운 수를, 지운 것도 없고 이미 기록이 있으면 None을 돌려준다. 파일은 건드리지 않는다."""
@@ -113,7 +128,7 @@ def purge_classroom_unlocked(db: sqlite3.Connection, classroom_id: int, now: dat
         (classroom_id,),
     )
     tables = ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES)
-    for table in (*tables, *MODERATION_TABLES, *QUIZ_TABLES, *PUBLISH_TABLES, *ASSISTANT_TABLES):
+    for table in (*tables, *MODERATION_TABLES, *QUIZ_TABLES, *PUBLISH_TABLES, *PDF_TABLES, *ASSISTANT_TABLES):
         counts[table] = db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (classroom_id,)).rowcount
     # 조교 입장 링크는 강좌 행에 있다. 행은 남기고 값만 비워 링크가 어디에도 풀리지 않게 한다
     db.execute("UPDATE classrooms SET assistant_invite_token = NULL WHERE id = ?", (classroom_id,))

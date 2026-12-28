@@ -1,4 +1,4 @@
-"""006 T019: 보관 6개월 정리가 공개 기록과 PDF를 지우고, 강좌 복제는 그것을 가져가지 않는다(C5, C6, C7).
+"""006 T019: 보관 6개월 정리가 공개 기록과 PDF를 지우고, 자료를 뺀 강좌 복제는 그것을 가져가지 않는다(C5, C6, C7).
 
 - 정리는 그 강좌의 `publish_results` → `publish_attempts` → `publish_links` → `session_pdfs`를 같은 트랜잭션에서
   지우고(가리키는 쪽부터), 수를 `pii_purged` 기록에 더하고, PDF 파일 폴더(`DATA_DIR/pdfs/{강좌}/`)를 지운다.
@@ -176,10 +176,11 @@ def test_a_removed_pdf_row_is_purged_too(pub):  # noqa: F811
 
 def test_cloning_does_not_copy_pdfs_links_or_publish_records(pub):  # noqa: F811
     prof, cid, _ = published_classroom(pub)
-    res = prof.post(f"/api/classrooms/{cid}/clone", json={}, headers=ORIGIN)
+    res = prof.post(f"/api/classrooms/{cid}/clone", json={"materials": "exclude"}, headers=ORIGIN)
     assert res.status_code == 201, res.text
     new_id = res.json()["id"]
     assert count(pub, "class_sessions", new_id) == 1  # 회차는 복사된다
     assert {t: count(pub, t, new_id) for t in TABLES} == dict.fromkeys(TABLES, 0)
     assert not pdf_dir(pub, new_id).exists()
+    assert count(pub, "course_pdfs", new_id) == count(pub, "session_pdf_links", new_id) == 0
     assert {t: count(pub, t, cid) for t in TABLES} == EXPECTED  # 원본은 그대로

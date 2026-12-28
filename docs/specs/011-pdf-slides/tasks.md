@@ -92,7 +92,7 @@ updated: 2026-12-27
   - 완료 기준: 기존 `PUT/DELETE/GET …/sessions/{sid}/pdf`를 새 계약으로 바꾸고 옛 본문 업로드를 없앤다. `test_publish_pdf.py` 갱신.
   - 관련 원칙: C3, C5, C8, C13
 
-- [ ] **T011. 삭제·정리·복제**
+- [x] **T011. 삭제·정리·복제**
   - 대응 AC: AC22, AC25
   - 의존: T010
   - 먼저 쓸 테스트: `test_course_pdf_purge.py`·`test_clone_materials.py`: 회차 삭제는 연결·회차 PDF만, 강좌 삭제·6개월 정리는 행과 파일 전부. `materials` 생략·`include`는 원본·범위·`as_slides`를 새 번호와 파일로 복사(`public=0`), 원본 불변. `exclude`는 묶음·PDF·연결이 없고 회차·퀴즈·설정은 있다. 그 밖의 값 422, 중간 실패는 행·파일 모두 되돌림. `include` 복제는 `unreadable` 이전 PDF와 그 연결을 건너뛰고 나머지는 복사한다(`pending`은 `pending`으로).
