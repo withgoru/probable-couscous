@@ -409,7 +409,7 @@
 						type="button"
 						class="btn btn-outline min-h-11"
 						aria-expanded={previewOpen}
-						aria-label={`미리 보기: ${title}`}
+						aria-label={`${previewOpen ? '미리 보기 닫기' : '미리 보기'}: ${title}`}
 						onclick={() => (previewOpen = !previewOpen)}
 					>
 						{previewOpen ? '미리 보기 닫기' : '미리 보기'}
@@ -432,7 +432,7 @@
 				type="button"
 				class="btn btn-outline min-h-11"
 				aria-expanded={previewOpen}
-				aria-label={`미리 보기: ${title}`}
+				aria-label={`${previewOpen ? '미리 보기 닫기' : '미리 보기'}: ${title}`}
 				onclick={() => (previewOpen = !previewOpen)}
 			>
 				{previewOpen ? '미리 보기 닫기' : '미리 보기'}

@@ -106,5 +106,11 @@ describe('SessionPdfCard (011 T014)', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: '미리 보기: 1주차' }));
 		const iframe = container.querySelector('iframe');
 		expect(iframe?.getAttribute('src')).toBe('/viewer/pdf?c=7&s=2&l=42&preview=1');
+
+		// 열린 상태의 접근 가능한 이름은 보이는 글자를 담는다(WCAG 2.5.3).
+		const close = screen.getByRole('button', { name: '미리 보기 닫기: 1주차' });
+		expect(close.getAttribute('aria-expanded')).toBe('true');
+		await fireEvent.click(close);
+		expect(screen.getByRole('button', { name: '미리 보기: 1주차' })).toBeTruthy();
 	});
 });
