@@ -19,15 +19,15 @@ cryptography==51.0.1
     # via
     #   classroom-server (pyproject.toml)
     #   pyjwt
-fastapi==0.168.3
+fastapi==0.168.5
     # via classroom-server (pyproject.toml)
 h11==0.16.0
     # via
     #   httpcore2
     #   uvicorn
-httpcore2==2.18.1 ; sys_platform != 'emscripten'
+httpcore2==2.18.2 ; sys_platform != 'emscripten'
     # via httpx2
-httpx2==2.18.1
+httpx2==2.18.2
     # via classroom-server (pyproject.toml)
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
@@ -49,7 +49,7 @@ pydantic==2.14.4
     # via fastapi
 pydantic-core==2.50.5
     # via pydantic
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pyjwt==2.15.1
     # via classroom-server (pyproject.toml)
@@ -59,7 +59,7 @@ pytest==9.2.0
     # via classroom-server (pyproject.toml)
 ruff==0.17.8
     # via classroom-server (pyproject.toml)
-starlette==1.11.1
+starlette==1.11.2
     # via fastapi
 truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
