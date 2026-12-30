@@ -121,11 +121,11 @@
 		<fieldset class="card-content flex flex-col gap-2 pt-0" aria-describedby={missingMaterials ? 'materials-hint' : undefined}>
 			<legend class="label mb-1">복제할 자료</legend>
 			<label class="flex min-h-11 items-center gap-2 text-sm">
-				<input type="radio" name="materials" value="exclude" class="size-4 accent-primary" bind:group={materials} />
+				<input type="radio" name="materials" value="exclude" class="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" bind:group={materials} />
 				자료 제외(템플릿만)
 			</label>
 			<label class="flex min-h-11 items-center gap-2 text-sm">
-				<input type="radio" name="materials" value="include" class="size-4 accent-primary" bind:group={materials} />
+				<input type="radio" name="materials" value="include" class="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring" bind:group={materials} />
 				자료 포함(전체 복사한 뒤 수정)
 			</label>
 			{#if missingMaterials}
