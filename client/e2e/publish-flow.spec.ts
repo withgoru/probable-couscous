@@ -130,15 +130,16 @@ test('수업 → 학생 데이터 → 종료 → 연결 → 공개 → 다시 �
 	await page.getByRole('checkbox', { name: '이 PDF에 발표자 노트가 없음을 확인했습니다' }).check();
 	await page.getByRole('checkbox', { name: /deck\.zip|슬라이드 묶음 ·|deck-small/ }).first().check();
 	for (const prompt of ['안전한 HTTP 메서드는?', '우리나라의 수도는?']) await page.getByRole('checkbox', { name: new RegExp(prompt.replace('?', '\\?')) }).check();
+	const beforeFolders = new Set(Object.keys((await github()).head_files).filter((p) => p.startsWith('published/') && p !== 'published/README.md').map((p) => p.split('/').slice(0, 3).join('/')));
 	await page.getByRole('checkbox', { name: ACK }).check();
 	await page.getByRole('button', { name: '공개하기' }).click();
 	await expect(page.getByRole('status')).toContainText('공개했습니다.', { timeout: 60_000 });
 	await expect(page.getByRole('link', { name: /저장소에서 보기/ })).toBeVisible();
 
-	// 저장소에는 이 회차 폴더 하나만, 학생 데이터는 어디에도 없다
+	// 저장소에는 이 회차 폴더 하나만 새로 생겼고, 학생 데이터는 어디에도 없다(다른 spec이 같은 가짜 저장소를 쓴다)
 	let g = await github();
 	expect(g.violations, '가짜 GitHub 규칙 위반(published/ 밖, force, 한정 없는 토큰)').toEqual([]);
-	const folder = [...new Set(Object.keys(g.head_files).filter((p) => p.startsWith('published/') && p !== 'published/README.md').map((p) => p.split('/').slice(0, 3).join('/')))];
+	const folder = [...new Set(Object.keys(g.head_files).filter((p) => p.startsWith('published/') && p !== 'published/README.md').map((p) => p.split('/').slice(0, 3).join('/')))].filter((f) => !beforeFolders.has(f));
 	expect(folder, '올라간 곳은 회차 폴더 하나').toHaveLength(1);
 	const first = under(g, folder[0]);
 	expect(first.some((p) => p.endsWith('.pdf'))).toBe(true);
