@@ -75,7 +75,7 @@ updated: 2026-12-28
 
 ### 매니페스트 · 폴더 규칙 · 노트 차단 (묶음 3)
 
-- [ ] **T006. `classroom.json` 매니페스트와 기본 폴더 규칙 파서 (`slidev_source_inspect.py`)**
+- [x] **T006. `classroom.json` 매니페스트와 기본 폴더 규칙 파서 (`slidev_source_inspect.py`)**
   - 대응 AC: AC5, AC6
   - 의존: 없음
   - 먼저 쓸 테스트: `test_slidev_source_manifest.py`
@@ -85,7 +85,7 @@ updated: 2026-12-28
   - 완료 기준: 단위 시험 통과, 새 의존성 없음(`json`, `re` 표준 라이브러리).
   - 관련 원칙: C3, C17
 
-- [ ] **T007. 2중 zip 안전 검증과 발표자 노트 유출 차단(C2·C3)**
+- [x] **T007. 2중 zip 안전 검증과 발표자 노트 유출 차단(C2·C3)**
   - 대응 AC: AC10, AC11
   - 의존: T006
   - 먼저 쓸 테스트: `test_slidev_source_notes_leak.py` (`@pytest.mark.constitution`)
