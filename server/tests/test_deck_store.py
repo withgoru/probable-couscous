@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from app.deck_store import BAD_DECK, DeckError, DeckStore
+from app.deck_store import BAD_DECK, NOT_BUILT, DeckError, DeckStore
 
 FIXTURE = Path(__file__).parent / "fixtures" / "deck-small.zip"
 
@@ -87,10 +87,10 @@ def test_remove_deletes_the_folder_and_is_quiet_when_missing(store):
 # --- 거절하기 ------------------------------------------------------------------------------
 
 
-def rejected(store, zip_path):
+def rejected(store, zip_path, message=BAD_DECK):
     with pytest.raises(DeckError) as err:
         store.install(1, 9, zip_path)
-    assert str(err.value) == BAD_DECK
+    assert str(err.value) == message
     assert not store.path_for(1, 9).exists()
     leftovers = [p for p in store.root.rglob("*")] if store.root.exists() else []
     assert [p for p in leftovers if p.is_file()] == [], "실패한 뒤 파일이 남았다"
@@ -106,20 +106,20 @@ def test_rejects_a_zip_without_index_or_meta(store, tmp_path):
     entries = fixture_entries()
     no_index = {k: v for k, v in entries.items() if k != "index.html"}
     no_meta = {k: v for k, v in entries.items() if k != "classroom-deck.json"}
-    rejected(store, make_zip(tmp_path, no_index, "a.zip"))
-    rejected(store, make_zip(tmp_path, no_meta, "b.zip"))
+    rejected(store, make_zip(tmp_path, no_index, "a.zip"), NOT_BUILT)
+    rejected(store, make_zip(tmp_path, no_meta, "b.zip"), NOT_BUILT)
 
 
 def test_rejects_a_build_that_did_not_use_the_template_base(store, tmp_path):
     entries = fixture_entries()
     entries["index.html"] = entries["index.html"].replace(b"/__deck__/", b"/")
-    rejected(store, make_zip(tmp_path, entries))
+    rejected(store, make_zip(tmp_path, entries), NOT_BUILT)
 
 
 def test_rejects_a_folder_wrapped_zip(store, tmp_path):
     # dist 폴더째 묶으면 index.html이 맨 위에 없다. 템플릿 스크립트는 맨 위에 둔다
     wrapped = {f"dist/{k}": v for k, v in fixture_entries().items()}
-    rejected(store, make_zip(tmp_path, wrapped))
+    rejected(store, make_zip(tmp_path, wrapped), NOT_BUILT)
 
 
 @pytest.mark.parametrize(

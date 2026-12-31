@@ -8,7 +8,9 @@
 """
 
 import dataclasses
+import io
 import json
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from app.main import create_app
 
 FIXTURE = Path(__file__).parent / "fixtures" / "deck-small.zip"
 BAD_DECK = "슬라이드 묶음을 읽을 수 없습니다. Slidev로 빌드한 폴더(dist)를 zip으로 묶어 올려 주세요."
+NOT_BUILT = "Slidev 기본 빌드는 올릴 수 없습니다. slides-template에서 npm run build:classroom으로 만든 zip을 올려 주세요."
 TOO_BIG = "파일이 너무 큽니다. 100MB 이하로 올려 주세요."
 LIVE = "수업 중에는 슬라이드를 바꿀 수 없습니다."
 NO_PERMISSION = "이 강좌에 대한 권한이 없습니다."
@@ -108,6 +111,17 @@ def test_not_a_template_build_is_refused_and_changes_nothing(world):
     assert res.status_code == 422
     assert res.json()["detail"] == BAD_DECK
     assert session_item(prof, cid, sid)["deck"] == first
+
+
+def test_plain_slidev_dist_is_refused_with_build_classroom_message(world):
+    prof, cid, sid = setup(world)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("index.html", b"<html><script src='/assets/index.js'></script></html>")
+    res = upload(prof, cid, sid, data=buf.getvalue(), filename="dist.zip")
+    assert res.status_code == 422
+    assert res.json()["detail"] == NOT_BUILT
+    assert session_item(prof, cid, sid)["deck"] is None
 
 
 def test_too_big_is_refused_before_reading_everything(world, tmp_path):

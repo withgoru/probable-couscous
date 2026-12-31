@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 BAD_DECK = "슬라이드 묶음을 읽을 수 없습니다. Slidev로 빌드한 폴더(dist)를 zip으로 묶어 올려 주세요."
+NOT_BUILT = "Slidev 기본 빌드는 올릴 수 없습니다. slides-template에서 npm run build:classroom으로 만든 zip을 올려 주세요."
 SENTINEL = b"/__deck__/"
 META_NAME = "classroom-deck.json"
 REWRITE_SUFFIXES = (".html", ".js", ".css", ".json")
@@ -185,10 +186,10 @@ class DeckStore:
                 members.append((info, path))
         names = {str(p) for _, p in members}
         if "index.html" not in names or META_NAME not in names:
-            raise DeckError(BAD_DECK)
+            raise DeckError(NOT_BUILT)
         index = zf.getinfo("index.html")
         if index.file_size > CHUNK * 4 or SENTINEL not in zf.read(index):
-            raise DeckError(BAD_DECK)
+            raise DeckError(NOT_BUILT)
         return members
 
     @staticmethod
