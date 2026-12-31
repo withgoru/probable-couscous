@@ -114,6 +114,7 @@ class FakeGitHub:
         self._lose: list[list] = []  # [method, pattern, times]
         self._clock = 0
         self.private = True
+        self.granted: set[str] = {"contents", "metadata", "actions"}  # 설치에서 교수가 승인한 권한(012)
         # 006 T012: 사용자 인증(OAuth)과 설치 목록
         self.oauth_codes: set[str] = {"good-code"}
         self.user_tokens: set[str] = set()
@@ -326,6 +327,8 @@ class FakeGitHub:
                 return 401, {"message": "A JSON web token could not be decoded"}
             if int(m.group(1)) != self.installation_id:
                 return 404, {"message": "Not Found"}
+            if not set((body or {}).get("permissions") or {}) <= self.granted:
+                return 422, {"message": "The permissions requested are not granted to this installation."}
             ids = (body or {}).get("repository_ids")
             if ids and not set(ids) <= set(self._all_repos().values()):
                 return 422, {"message": "There is at least one repository that does not exist or is not accessible to the parent installation."}

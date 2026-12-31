@@ -58,6 +58,7 @@ from app.session_lifecycle import router as session_lifecycle_router
 from app.session_pdfs import router as session_pdfs_router
 from app.sessions import router as sessions_router
 from app.slide_files import router as slide_files_router
+from app.slidev_source_connect import router as slidev_source_router
 from app.ws_admin import router as ws_admin_router
 from app.ws_class import Presence
 from app.ws_class import router as ws_class_router
@@ -244,6 +245,7 @@ def create_app(
     app.include_router(publish_preview_router)
     app.include_router(publish_run_router)
     app.include_router(publish_records_router)
+    app.include_router(slidev_source_router)
     app.include_router(ws_admin_router)
 
     @app.get("/api/health")
