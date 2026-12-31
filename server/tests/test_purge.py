@@ -270,6 +270,11 @@ def test_c6_the_purge_is_recorded_as_a_system_event_with_counts_and_no_personal_
         # 011 강좌 PDF 표(T011). 있는 강좌는 test_course_pdf_purge.py가 본다
         "session_pdf_links": 0,
         "course_pdfs": 0,
+        # 012 소스 저장소 표(T003). 연결한 적 없는 강좌라 0이다. 있는 강좌는 test_slidev_source_purge.py가 본다
+        "slidev_sync_items": 0,
+        "slidev_sync_runs": 0,
+        "slidev_session_links": 0,
+        "slidev_source_links": 0,
         # 007 금칙어·조교(T019). 이 강좌는 금칙어와 조교가 없어 0이다. 있는 강좌는 test_assistant_archive_purge.py가 본다
         "chat_filter_words": 0,
         "assistant_logins": 0,

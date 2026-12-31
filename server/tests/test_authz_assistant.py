@@ -69,6 +69,8 @@ ASSISTANT_DENIED = {
     Action.ASSISTANT_MANAGE,
     Action.PARTICIPATION_MANAGE,
     Action.COURSE_PDF_MANAGE,
+    Action.SLIDEV_SYNC_READ,
+    Action.SLIDEV_SYNC_RUN,
 }
 
 # 쪼갠 새 행동 → 쪼개기 전 행동(교수·학생의 판단이 같아야 한다)
