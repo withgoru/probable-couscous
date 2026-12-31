@@ -18,7 +18,7 @@ updated: 2026-12-28
 
 ### 스키마 · 권한 · 정리 (묶음 1)
 
-- [ ] **T001. 마이그레이션 `0014_slidev_repo_sync.sql`과 스키마 시험**
+- [x] **T001. 마이그레이션 `0014_slidev_repo_sync.sql`과 스키마 시험**
   - 대응 AC: AC1, AC9, AC15
   - 의존: 없음 (011 마이그레이션 다음 순번으로 조정 가능)
   - 먼저 쓸 테스트: `test_slidev_source_schema.py`
@@ -30,7 +30,7 @@ updated: 2026-12-28
   - 완료 기준: CI 및 로컬에서 통과. 새 의존성 없음.
   - 관련 원칙: C5, C6, C7, C13, C17
 
-- [ ] **T002. 권한 행동 `slidev_sync.read` / `slidev_sync.run`과 거절 회귀(C8)**
+- [x] **T002. 권한 행동 `slidev_sync.read` / `slidev_sync.run`과 거절 회귀(C8)**
   - 대응 AC: AC4
   - 의존: T001
   - 먼저 쓸 테스트: `test_authz_slidev_sync.py` (`@pytest.mark.constitution`)
@@ -40,7 +40,7 @@ updated: 2026-12-28
   - 완료 기준: 판단이 `authz.decide` 한 곳(`_SESSION_OWNER_ONLY`, 조교 허용 목록 미포함)에만 있다.
   - 관련 원칙: C8
 
-- [ ] **T003. 보관 6개월 정리·강좌 삭제 등록(`purge.py`)**
+- [x] **T003. 보관 6개월 정리·강좌 삭제 등록(`purge.py`)**
   - 대응 AC: AC9, AC15
   - 의존: T001
   - 먼저 쓸 테스트: `test_slidev_source_purge.py`

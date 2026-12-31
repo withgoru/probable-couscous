@@ -10,6 +10,7 @@
 퀴즈 응답(단답 글), 선택지, 퀴즈도 지운다(005 plan '데이터 모델', T007). 퀴즈를 지우는 곳은 여기와 연 적 없는 퀴즈 지우기뿐이다.
 회차의 보이는 퀴즈는 외래 키가 없어 함께 (없음, 0)으로 비운다.
 공개 결과·시도·연결과 슬라이드 PDF 행도 지우고 PDF 파일 폴더도 지운다(006 plan '데이터 모델', T019). 이 표들을 지우는 코드는 여기뿐이다.
+012 소스 저장소의 동기화 항목·실행·회차 매핑·연결도 지운다(012 plan '데이터 모델').
 GitHub 저장소에 올린 자료는 지우지 않고 GitHub에 어떤 요청도 보내지 않는다(스펙 오류 표).
 남기는 것: 강좌, 회차, 멤버십(가명), 기록(events, C6).
 교수가 강좌를 삭제할 때(001 T040~T042)는 보관 시각과 상관없이 같은 범위를 바로 지운다: `purge_classroom_now`는 한 트랜잭션으로,
@@ -47,6 +48,8 @@ QUIZ_TABLES = ("quiz_answers", "quiz_choices", "quizzes")
 PUBLISH_TABLES = ("publish_results", "publish_attempts", "publish_links", "session_pdfs")
 # 011 강좌 PDF. 연결이 원본과 회차를 가리키므로 연결부터 지운다. 파일은 `remove_pdf_files`가 강좌 폴더째 지운다
 PDF_TABLES = ("session_pdf_links", "course_pdfs")
+# 012 소스 저장소 동기화. 항목이 실행을, 실행이 연결을 가리키므로 항목부터 지운다
+SLIDEV_TABLES = ("slidev_sync_items", "slidev_sync_runs", "slidev_session_links", "slidev_source_links")
 DAY_SECONDS = 24 * 60 * 60
 THREAD_NAME = "pii-purge"
 
@@ -128,7 +131,7 @@ def purge_classroom_unlocked(db: sqlite3.Connection, classroom_id: int, now: dat
         (classroom_id,),
     )
     tables = ("roster_entries", "join_requests", "mail_outbox", "login_challenges", *ATTENDANCE_TABLES, *CHAT_TABLES)
-    for table in (*tables, *MODERATION_TABLES, *QUIZ_TABLES, *PUBLISH_TABLES, *PDF_TABLES, *ASSISTANT_TABLES):
+    for table in (*tables, *MODERATION_TABLES, *QUIZ_TABLES, *PUBLISH_TABLES, *PDF_TABLES, *SLIDEV_TABLES, *ASSISTANT_TABLES):
         counts[table] = db.execute(f"DELETE FROM {table} WHERE classroom_id = ?", (classroom_id,)).rowcount
     # 조교 입장 링크는 강좌 행에 있다. 행은 남기고 값만 비워 링크가 어디에도 풀리지 않게 한다
     db.execute("UPDATE classrooms SET assistant_invite_token = NULL WHERE id = ?", (classroom_id,))

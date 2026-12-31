@@ -98,7 +98,7 @@ def test_006의_살아_있는_PDF만_같은_번호로_옮긴다(tmp_path):
     db.execute("UPDATE session_pdfs SET removed_at = ? WHERE id = ?", (NOW, newest_removed))
     before = rows(db, "session_pdfs")
 
-    assert migrate(db, MIGRATIONS_DIR, CLOCK) == [NEW]
+    assert migrate(db, MIGRATIONS_DIR, CLOCK) == [NEW, "0014_slidev_repo_sync"]
 
     assert rows(db, "session_pdfs") == before
     assert rows(db, "course_pdfs") == [

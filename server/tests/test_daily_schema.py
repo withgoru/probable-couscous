@@ -236,7 +236,7 @@ def test_upgrading_from_0011_keeps_rows_and_existing_objects_and_is_idempotent(t
     }
     before_quiz = [tuple(r)[:9] for r in conn.execute("SELECT * FROM quizzes")]
 
-    assert migrate(conn, MIGRATIONS_DIR, CLOCK) == [NEW_MIGRATION, "0013_course_pdfs"]
+    assert migrate(conn, MIGRATIONS_DIR, CLOCK) == [NEW_MIGRATION, "0013_course_pdfs", "0014_slidev_repo_sync"]
     assert {t: dump(conn, t) for t in before} == before
     assert [tuple(r)[:9] for r in conn.execute("SELECT * FROM quizzes")] == before_quiz
     assert conn.execute("SELECT absence_exemption_limit FROM classrooms WHERE id = ?", (c,)).fetchone()[0] == 2

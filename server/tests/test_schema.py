@@ -52,6 +52,11 @@ CLASSROOM_SCOPED = {
     "publish_links",
     "publish_attempts",
     "publish_results",
+    # 012 Slidev 소스 저장소 동기화. 학생 데이터를 담지 않는다
+    "slidev_source_links",
+    "slidev_sync_runs",
+    "slidev_sync_items",
+    "slidev_session_links",
     # 007 채팅 보강. 공개 순서·금칙어·조교. 조교의 이메일은 classroom_assistants에만 있다(C7)
     "chat_listing",
     "chat_filter_words",
@@ -199,7 +204,7 @@ def test_c5_every_table_is_classified_and_classroom_tables_carry_classroom_id(db
 
 def test_migration_is_applied_once_and_recorded(db):
     versions = [r["version"] for r in db.execute("SELECT version FROM schema_migrations")]
-    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish", "0009_classroom_deleted", "0010_chat_moderation", "0011_assistants", "0012_daily_participation", "0013_course_pdfs"]
+    assert versions == ["0001_core_schema", "0002_class_sessions", "0003_deck_visibility", "0004_attendance", "0005_chat", "0006_chat_recent", "0007_quiz", "0008_publish", "0009_classroom_deleted", "0010_chat_moderation", "0011_assistants", "0012_daily_participation", "0013_course_pdfs", "0014_slidev_repo_sync"]
 
 
 def test_login_challenges_do_not_store_the_code(db):
