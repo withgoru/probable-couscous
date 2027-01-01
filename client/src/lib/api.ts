@@ -1754,3 +1754,128 @@ export async function downloadParticipationCsv(
 	if (!res.ok) throw await failure(res);
 	return { blob: await res.blob(), fileName: fileNameOf(res, 'participation.csv') };
 }
+
+// --- 012 Slidev 소스 저장소 연동과 비파괴 동기화 (교수 전용) ---------------------------------------------------------------
+
+export type SlidevSourceConnectionStatus = 'connected' | 'permission' | 'unreachable' | 'unknown';
+export type SlidevSourceConnection = {
+	repo: string;
+	status: SlidevSourceConnectionStatus;
+	message: string | null;
+};
+export type SlidevSyncAction =
+	| 'added'
+	| 'updated'
+	| 'deferred_live'
+	| 'deferred_pdf'
+	| 'blocked_notes'
+	| 'blocked_invalid'
+	| 'unchanged';
+export type SlidevSyncCounts = {
+	added: number;
+	updated: number;
+	deferred: number;
+	blocked: number;
+	unchanged: number;
+};
+export type SlidevSyncRunItem = {
+	source_key: string;
+	session_id: number | null;
+	action: SlidevSyncAction;
+	reason: string | null;
+};
+export type SlidevSyncRun = {
+	id: number;
+	commit_sha: string | null;
+	status: 'ok' | 'partial' | 'failed';
+	added_count: number;
+	updated_count: number;
+	deferred_count: number;
+	blocked_count: number;
+	error_kind: string | null;
+	created_at: string;
+	items: SlidevSyncRunItem[];
+};
+export type SlidevSourceCardData = {
+	configured: boolean;
+	message: string | null;
+	connection: SlidevSourceConnection | null;
+	settings_url: string | null;
+	runs: SlidevSyncRun[];
+};
+export type SlidevSourceRepo = { id: number; name: string; visibility: PublishVisibility };
+export type SlidevSyncPreviewItem = {
+	source_key: string;
+	title: string;
+	action: SlidevSyncAction;
+	session_id: number | null;
+	reason: string | null;
+	message: string | null;
+};
+export type SlidevSyncPreview = {
+	commit_sha: string | null;
+	artifact_run_id: number | null;
+	items: SlidevSyncPreviewItem[];
+	counts: SlidevSyncCounts;
+};
+export type SlidevSyncResult = SlidevSyncPreview & {
+	run: { id: number; status: 'ok' | 'partial' | 'failed'; error_kind: string | null };
+};
+
+const slidevSourceBase = (classroomId: number, rest = '') => `/api/classrooms/${classroomId}/slidev-source${rest}`;
+
+export const slidevSourceInstallUrl = (classroomId: number): string => slidevSourceBase(classroomId, '/github/install');
+
+export function fetchSlidevSource(classroomId: number, fetchFn: FetchFn = fetch): Promise<SlidevSourceCardData> {
+	return getJson<SlidevSourceCardData>(fetchFn, slidevSourceBase(classroomId), NO_LIMIT);
+}
+
+export function fetchSlidevSourceRepos(
+	classroomId: number,
+	fetchFn: FetchFn = fetch
+): Promise<{ repos: SlidevSourceRepo[]; settings_url: string | null }> {
+	return getJson(fetchFn, slidevSourceBase(classroomId, '/repos'), NO_LIMIT);
+}
+
+export function linkSlidevSourceRepo(
+	classroomId: number,
+	repoId: number,
+	fetchFn: FetchFn = fetch
+): Promise<{ repo: string }> {
+	return sendJson(fetchFn, slidevSourceBase(classroomId, '/link'), 'POST', { repo_id: repoId }, NO_LIMIT);
+}
+
+export async function disconnectSlidevSourceRepo(classroomId: number, fetchFn: FetchFn = fetch): Promise<void> {
+	const res = await request(fetchFn, slidevSourceBase(classroomId, '/link'), {
+		method: 'DELETE',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	}, NO_LIMIT);
+	if (!res.ok) throw await failure(res);
+}
+
+export async function previewSlidevSourceSync(
+	classroomId: number,
+	fetchFn: FetchFn = fetch
+): Promise<SlidevSyncPreview> {
+	const res = await request(fetchFn, slidevSourceBase(classroomId, '/preview'), {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	}, NO_LIMIT);
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as SlidevSyncPreview;
+}
+
+export async function runSlidevSourceSync(
+	classroomId: number,
+	fetchFn: FetchFn = fetch
+): Promise<SlidevSyncResult> {
+	const res = await request(fetchFn, slidevSourceBase(classroomId, '/sync'), {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { Accept: 'application/json' }
+	}, NO_LIMIT);
+	if (!res.ok) throw await failure(res);
+	return (await res.json()) as SlidevSyncResult;
+}

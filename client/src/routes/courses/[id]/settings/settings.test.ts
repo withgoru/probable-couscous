@@ -11,9 +11,10 @@ const api = vi.hoisted(() => ({
 	fetchChatWords: vi.fn(),
 	fetchAssistants: vi.fn(),
 	fetchAssistantInvite: vi.fn(),
-	fetchAssistantPendingCodes: vi.fn()
+	fetchAssistantPendingCodes: vi.fn(),
+	fetchSlidevSource: vi.fn()
 }));
-const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
+const nav = vi.hoisted(() => ({ invalidate: vi.fn(() => Promise.resolve()), goto: vi.fn(() => Promise.resolve()), replaceState: vi.fn(), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('#lib/api.js', async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('#lib/adminLive.js', () => ({ connectAdmin: () => () => {} })); // 조교 카드(007 T024)의 실시간 연결은 열지 않는다
@@ -36,6 +37,13 @@ beforeEach(() => {
 	api.fetchAssistants.mockResolvedValue([]); // 조교 카드(007 T024)
 	api.fetchAssistantInvite.mockResolvedValue({ token: null, url: null });
 	api.fetchAssistantPendingCodes.mockResolvedValue([]);
+	api.fetchSlidevSource.mockResolvedValue({
+		configured: true,
+		message: null,
+		connection: null,
+		settings_url: null,
+		runs: []
+	}); // 012 소스 저장소 카드(T011)
 });
 afterEach(() => {
 	cleanup();
