@@ -28,7 +28,7 @@ from app.classrooms import router as classrooms_router
 from app.clock import Clock, SystemClock
 from app.config import Settings, load_settings
 from app.course_pdfs import router as course_pdfs_router
-from app.db import MIGRATIONS_DIR, connect, migrate
+from app.db import MIGRATIONS_DIR, ConnectionPool, connect, migrate
 from app.deck_files import router as deck_files_router
 from app.deck_store import DeckStore
 from app.decks import router as decks_router
@@ -156,18 +156,22 @@ def create_app(
         try:
             yield
         finally:
-            chat_releaser.stop()  # 먼저 멈춘다(다른 작업이 멈추다 오류를 내도 남지 않게)
-            quiz_notifier.stop()
-            mail_worker.stop()
-            purge_job.stop()
-            pdf_backfill.stop()
-            if app.state.publish_runner is not None:
-                app.state.publish_runner.shutdown()
+            try:
+                chat_releaser.stop()  # 먼저 멈춘다(다른 작업이 멈추다 오류를 내도 남지 않게)
+                quiz_notifier.stop()
+                mail_worker.stop()
+                purge_job.stop()
+                pdf_backfill.stop()
+                if app.state.publish_runner is not None:
+                    app.state.publish_runner.shutdown()
+            finally:
+                app.state.db_pool.close()  # 위에서 멈추다 오류가 나도 닫는다
 
     app = FastAPI(title="강의 상호작용 도구", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json", swagger_ui_oauth2_redirect_url=None,
                   lifespan=lifespan)
     app.state.settings = settings
+    app.state.db_pool = ConnectionPool(settings.database_path)  # 요청용 연결(#518)
     app.state.clock = clock
     app.state.mailer = mailer
     app.state.bus = bus or InMemoryRoomBus()

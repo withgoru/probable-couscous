@@ -200,6 +200,7 @@ def test_hidden_state_is_read_in_one_query(world, monkeypatch):
         return conn
 
     monkeypatch.setattr(db_module, "connect", tracing)
+    world.app.state.db_pool.close()  # 쉬는 연결을 비워 다음 요청이 추적하는 연결을 새로 열게 한다(#518)
     live_chat(prof, cid, sid)
     assert sum("chat_moderation" in s for s in statements) == 1
 
