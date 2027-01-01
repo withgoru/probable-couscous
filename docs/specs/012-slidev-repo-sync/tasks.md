@@ -97,7 +97,7 @@ updated: 2026-12-28
 
 ### 미리 보기 · 비파괴 동기화 API (묶음 4)
 
-- [ ] **T008. `POST …/slidev-source/preview` (무변경 사전 검증)**
+- [x] **T008. `POST …/slidev-source/preview` (무변경 사전 검증)**
   - 대응 AC: AC6, AC7, AC11
   - 의존: T005, T007
   - 먼저 쓸 테스트: `test_slidev_source_preview.py`
@@ -106,7 +106,7 @@ updated: 2026-12-28
   - 완료 기준: 통합 시험 통과.
   - 관련 원칙: C5, C6, C8, C12
 
-- [ ] **T009. `POST …/slidev-source/sync` (비파괴 동기화·종료 회차 해시 갱신)**
+- [x] **T009. `POST …/slidev-source/sync` (비파괴 동기화·종료 회차 해시 갱신)**
   - 대응 AC: AC3, AC7, AC8, AC9, AC11, AC15
   - 의존: T003, T008
   - 먼저 쓸 테스트: `test_slidev_source_sync.py`
@@ -120,7 +120,7 @@ updated: 2026-12-28
   - 완료 기준: 통합 시험 및 재시작 시험 통과.
   - 관련 원칙: C2, C3, C5, C6, C7, C12, C13
 
-- [ ] **T010. 012 회귀 테스트 정리: C2·C3·C5·C6·C8 통합 확인**
+- [x] **T010. 012 회귀 테스트 정리: C2·C3·C5·C6·C8 통합 확인**
   - 대응 AC: AC2, AC3, AC4, AC10, AC12
   - 의존: T009
   - 먼저 쓸 테스트: `test_slidev_source_c2_c8.py` (`@pytest.mark.constitution`)

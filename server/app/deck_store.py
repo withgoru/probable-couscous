@@ -133,6 +133,29 @@ class DeckStore:
             shutil.rmtree(staging, ignore_errors=True)
             self._tidy(staging.parent)
 
+    def same_content(self, classroom_id: int, deck_id: int, zip_path: Path) -> bool:
+        """`zip_path`를 이 번호로 올리면 지금 파일과 같아지는가(012 AC8). 파일 목록과 바이트를 모두 비교한다.
+
+        노트(`classroom-deck.json`)만 바뀌어도 다르다. 받아들일 수 없는 묶음이면 `DeckError`.
+        """
+        folder = self.path_for(classroom_id, deck_id)
+        base = f"/decks/{deck_id}/".encode()
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                members = self._check(zf)
+                on_disk = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+                if {path.as_posix() for _, path in members} != on_disk:
+                    return False
+                for info, path in members:
+                    data = zf.read(info)
+                    if path.suffix in REWRITE_SUFFIXES:
+                        data = data.replace(SENTINEL, base)
+                    if data != folder.joinpath(*path.parts).read_bytes():
+                        return False
+        except zipfile.BadZipFile:
+            raise DeckError(BAD_DECK) from None
+        return True
+
     def copy(self, source_classroom: int, source_deck: int, classroom_id: int, deck_id: int) -> None:
         """다른 묶음(복제 원본)의 파일을 `path_for(강좌, 묶음)`에 둔다(002 AC42, C5).
 

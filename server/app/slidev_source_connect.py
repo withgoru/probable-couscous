@@ -84,13 +84,25 @@ def source_card(request: Request, granted: ReadGuard, db: publish.Db):
         "created_at FROM slidev_sync_runs WHERE classroom_id = ? ORDER BY id DESC LIMIT ?",
         (granted.resource.id, RECENT_RUNS),
     ).fetchall()
+    items: dict[int, list[dict]] = {r["id"]: [] for r in runs}
+    if runs:
+        marks = ", ".join("?" * len(items))
+        for row in db.execute(
+            "SELECT run_id, source_key, session_id, action, reason_kind FROM slidev_sync_items "
+            f"WHERE classroom_id = ? AND run_id IN ({marks}) ORDER BY id",
+            (granted.resource.id, *items),
+        ):
+            items[row["run_id"]].append(
+                {"source_key": row["source_key"], "session_id": row["session_id"], "action": row["action"],
+                 "reason": row["reason_kind"]}
+            )
     return JSONResponse(
         {
             "configured": github is not None,
             "message": None if github is not None else PUBLISH_NOT_CONFIGURED,
             "connection": None if link is None else _connection(github, link),
             "settings_url": None if oauth is None else oauth.settings_url,
-            "runs": [dict(r) for r in runs],
+            "runs": [dict(r) | {"items": items[r["id"]]} for r in runs],
         },
         headers={"Cache-Control": "no-store"},
     )
