@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		ApiError,
 		disconnectSlidevSourceRepo,
@@ -74,6 +74,28 @@
 		failed: { text: '실패', icon: 'warning-circle', cls: 'badge-destructive' }
 	};
 
+	const ERROR_KIND_TEXT: Record<string, string> = {
+		actions_permission: 'Actions 읽기 권한 필요',
+		no_access: '저장소 접근 불가',
+		app_key: 'GitHub 앱 설정 확인 필요',
+		rate_limit: 'GitHub 요청 한도 초과',
+		no_artifact: '산출물 없음',
+		no_sessions: '회차 없음',
+		manifest: '매니페스트 오류',
+		too_large: '산출물 크기 초과',
+		expired: '산출물 보관 기간 만료',
+		archived: '강좌 보관됨',
+		link_changed: '저장소 연결 변경됨',
+		bad_zip: 'zip 형식 오류',
+		duplicate_entry: '중복 zip 항목',
+		path_traversal: '안전하지 않은 zip 경로',
+		symlink: '심볼릭 링크 포함',
+		too_many_files: '파일 수 초과',
+		compression_ratio: '압축 비율 초과'
+	};
+	const errorKindLabel = (kind: string) => ERROR_KIND_TEXT[kind] ?? '실행 실패';
+
+	let alive = true;
 	let data = $state<SlidevSourceCardData | null>(null);
 	let loadFailed = $state(false);
 	let latest = 0;
@@ -94,6 +116,9 @@
 	let lastResult = $state<SlidevSyncResult | null>(null);
 
 	let confirming = $state<'change' | 'disconnect' | null>(null);
+	let heading = $state<HTMLHeadingElement | null>(null);
+	let changeButton = $state<HTMLButtonElement | null>(null);
+	let disconnectButton = $state<HTMLButtonElement | null>(null);
 
 	const installUrl = $derived(slidevSourceInstallUrl(classroomId));
 	const connection = $derived(data?.connection ?? null);
@@ -109,11 +134,11 @@
 		const mine = ++latest;
 		try {
 			const next = await fetchSlidevSource(classroomId);
-			if (mine !== latest) return;
+			if (!alive || mine !== latest) return;
 			data = next;
 			loadFailed = false;
 		} catch {
-			if (mine === latest) loadFailed = true;
+			if (alive && mine === latest) loadFailed = true;
 		}
 	}
 
@@ -124,16 +149,18 @@
 		notice = null;
 		try {
 			await linkSlidevSourceRepo(classroomId, repo.id);
+			if (!alive) return;
 			choosing = null;
 			preview = null;
 			lastResult = null;
 			notice = `${repo.name} 저장소를 연결했습니다.`;
 			await load();
 		} catch (e) {
+			if (!alive) return;
 			actionProblem = problemOf(e, { title: '저장소를 연결하지 못했습니다.', hint: '잠시 뒤 다시 시도해 주세요.' });
 			if (choosing?.phase !== 'list') choosing = { phase: 'failed', ...actionProblem, settingsUrl };
 		} finally {
-			linking = false;
+			if (alive) linking = false;
 		}
 	}
 
@@ -142,10 +169,12 @@
 		actionProblem = null;
 		try {
 			const { repos, settings_url } = await fetchSlidevSourceRepos(classroomId);
+			if (!alive) return;
 			if (repos.length === 0) choosing = { phase: 'empty', settingsUrl: settings_url };
 			else if (repos.length === 1) await linkRepo(repos[0], settings_url);
 			else choosing = { phase: 'list', repos, settingsUrl: settings_url };
 		} catch (e) {
+			if (!alive) return;
 			choosing = {
 				phase: 'failed',
 				...problemOf(e, { title: '연결 가능한 저장소 목록을 불러오지 못했습니다.', hint: '잠시 뒤 다시 시도해 주세요.' }),
@@ -161,13 +190,16 @@
 		notice = null;
 		lastResult = null;
 		try {
-			preview = await previewSlidevSourceSync(classroomId);
+			const next = await previewSlidevSourceSync(classroomId);
+			if (!alive) return;
+			preview = next;
 			notice = '동기화 미리 보기를 불러왔습니다. 아직 변경된 내용은 없습니다.';
 		} catch (e) {
+			if (!alive) return;
 			preview = null;
 			actionProblem = problemOf(e, { title: '동기화 미리 보기를 불러오지 못했습니다.', hint: '잠시 뒤 다시 시도해 주세요.' });
 		} finally {
-			busy = null;
+			if (alive) busy = null;
 		}
 	}
 
@@ -178,6 +210,7 @@
 		notice = null;
 		try {
 			const result = await runSlidevSourceSync(classroomId);
+			if (!alive) return;
 			lastResult = result;
 			preview = null;
 			const meta = RUN_STATUS_META[result.run.status];
@@ -185,10 +218,11 @@
 			await load();
 			void Promise.resolve(onSynced()).catch(() => {});
 		} catch (e) {
+			if (!alive) return;
 			actionProblem = problemOf(e, { title: '동기화를 실행하지 못했습니다.', hint: '잠시 뒤 다시 시도해 주세요.' });
 			await load();
 		} finally {
-			busy = null;
+			if (alive) busy = null;
 		}
 	}
 
@@ -202,6 +236,7 @@
 		} catch (e) {
 			return problemOf(e, { title: '연결을 끊지 못했습니다.', hint: '잠시 뒤 다시 시도해 주세요.' });
 		}
+		if (!alive) return null;
 		preview = null;
 		lastResult = null;
 		actionProblem = null;
@@ -210,28 +245,49 @@
 		return null;
 	}
 
+	/** 확인 창은 초점을 돌려주지 않는다. 누른 버튼으로, 연결을 끊어 버튼이 사라졌으면 카드 제목으로 옮긴다. */
+	async function closeConfirm(done: boolean) {
+		const was = confirming;
+		confirming = null;
+		await tick();
+		if (was === 'change') changeButton?.focus();
+		else if (done) heading?.focus();
+		else disconnectButton?.focus();
+	}
+
 	onMount(() => {
+		alive = true;
 		void load();
 		if (returned && !archived) {
 			if (returned === 'choose') void startChoose();
 			else if (returned in RETURNED_MESSAGES) returnedProblem = RETURNED_MESSAGES[returned];
 		}
 		onReturnedHandled();
+		return () => {
+			alive = false;
+		};
 	});
 </script>
 
 <section class="card min-w-0 gap-4" aria-labelledby="slidev-source-title">
 	<div class="card-header min-w-0">
 		<div class="flex flex-wrap items-center justify-between gap-2">
-			<h2 id="slidev-source-title" class="card-title flex items-center gap-2">
+			<h2 bind:this={heading} id="slidev-source-title" tabindex="-1" class="card-title flex items-center gap-2">
 				<Icon name="github" />Slidev 소스 저장소
 			</h2>
 			{#if canManage}
 				<div class="flex flex-wrap gap-2">
-					<button type="button" class="btn btn-outline min-h-11" disabled={busy !== null} onclick={() => (confirming = 'change')}>
+					<button
+						bind:this={changeButton}
+						type="button"
+						class="btn btn-outline min-h-11"
+						disabled={busy !== null}
+						onclick={() => (confirming = 'change')}
+					>
 						저장소 바꾸기
 					</button>
 					<button
+						bind:this={disconnectButton}
 						type="button"
 						class="btn btn-outline min-h-11 border-destructive text-destructive-strong hover:bg-destructive/10 hover:text-destructive-strong"
 						disabled={busy !== null}
@@ -338,6 +394,13 @@
 				{#if connection.message}
 					<ErrorNotice title={connection.message} hint="연동이 되지 않아도 회차 화면에서 직접 zip으로 올릴 수 있습니다." />
 				{/if}
+				{#if (connection.status === 'permission' || connection.status === 'unreachable') && data?.settings_url}
+					<div>
+						<a href={data.settings_url} class="btn btn-outline min-h-11" target="_blank" rel="noreferrer">
+							GitHub 설치 설정
+						</a>
+					</div>
+				{/if}
 				{#if !archived}
 					<div class="flex flex-wrap gap-2">
 						<button type="button" class="btn btn-outline min-h-11" disabled={busy !== null} onclick={() => void runPreview()}>
@@ -408,7 +471,7 @@
 									{/if}
 								</div>
 								<p class="text-xs text-muted-foreground tabular-nums">
-									추가 {run.added_count} · 갱신 {run.updated_count} · 보류 {run.deferred_count} · 차단 {run.blocked_count}{#if run.error_kind} · 오류 {run.error_kind}{/if}
+									추가 {run.added_count} · 갱신 {run.updated_count} · 보류 {run.deferred_count} · 차단 {run.blocked_count}{#if run.error_kind}{` · 오류 ${errorKindLabel(run.error_kind)}`}{/if}
 								</p>
 							</li>
 						{/each}
@@ -429,7 +492,7 @@
 		busyLabel={confirming === 'change' ? '이동하는 중…' : '연결을 끊는 중…'}
 		tone={confirming === 'disconnect' ? 'destructive' : 'default'}
 		{onConfirm}
-		onDone={() => (confirming = null)}
-		onCancel={() => (confirming = null)}
+		onDone={() => void closeConfirm(true)}
+		onCancel={() => void closeConfirm(false)}
 	/>
 {/if}

@@ -148,7 +148,7 @@ updated: 2026-12-28
   - 완료 기준: Vitest 통과.
   - 관련 원칙: C12, C14
 
-- [ ] **T013. E2E 및 접근성(axe·키보드·390px)**
+- [x] **T013. E2E 및 접근성(axe·키보드·390px)**
   - 대응 AC: AC1, AC3, AC6, AC7, AC8, AC10, AC11, AC12, AC15, AC16
   - 의존: T011, T012
   - 먼저 쓸 테스트: `e2e/slidev-repo-sync.spec.ts`, `e2e/slidev-repo-sync-a11y.spec.ts`
@@ -158,7 +158,7 @@ updated: 2026-12-28
   - 완료 기준: Playwright 통과.
   - 관련 원칙: C8, C12, C14, C18
 
-- [ ] **T014. 문서 정렬(`screens.md`, `professor.md`)**
+- [x] **T014. 문서 정렬(`screens.md`, `professor.md`)**
   - 대응 AC: AC13, AC14
   - 의존: T013
   - 먼저 쓸 테스트: `sdd-check` 통과, 매뉴얼 문구와 구현 문구 대조 기록(`notes/T014.md`).

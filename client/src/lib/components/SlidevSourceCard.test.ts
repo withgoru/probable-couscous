@@ -181,6 +181,25 @@ describe('SlidevSourceCard', () => {
 		const alert = screen.getByRole('alert');
 		expect(alert.textContent).toContain('GitHub 앱에서 Actions 읽기 권한을 승인해 주세요.');
 		expect(alert.textContent).toContain('직접 zip');
+		const settingsLink = screen.getByRole('link', { name: 'GitHub 설치 설정' });
+		expect(settingsLink.getAttribute('href')).toBe('https://github.com/settings/installations');
+		expect(settingsLink.className).toMatch(/min-h-11/);
+	});
+
+	it('동기화 기록의 error_kind는 원시 코드 대신 한국어 문구로 표시한다', async () => {
+		api.fetchSlidevSource.mockResolvedValue({
+			...CONNECTED_CARD,
+			runs: [
+				{ ...CONNECTED_CARD.runs[0], id: 1, status: 'failed', error_kind: 'actions_permission' },
+				{ ...CONNECTED_CARD.runs[0], id: 2, status: 'failed', error_kind: 'some_unknown_code' }
+			]
+		});
+		render(SlidevSourceCard, { classroomId: 7 });
+
+		expect(await screen.findByText(/오류 Actions 읽기 권한 필요/)).toBeTruthy();
+		expect(screen.getByText(/오류 실행 실패/)).toBeTruthy();
+		expect(screen.queryByText(/actions_permission/)).toBeNull();
+		expect(screen.queryByText(/some_unknown_code/)).toBeNull();
 	});
 
 	it('연결 끊기 확인 창을 거쳐 disconnect를 호출한다', async () => {
@@ -193,6 +212,42 @@ describe('SlidevSourceCard', () => {
 		await fireEvent.click(within(dialog).getByRole('button', { name: '연결 끊기' }));
 
 		await waitFor(() => expect(api.disconnectSlidevSourceRepo).toHaveBeenCalledWith(7));
+	});
+
+	it.each(['저장소 바꾸기', '연결 끊기'])('%s 확인 창을 취소·Esc로 닫으면 누른 버튼으로 초점이 돌아온다', async (name) => {
+		api.fetchSlidevSource.mockResolvedValue(CONNECTED_CARD);
+		render(SlidevSourceCard, { classroomId: 7 });
+		const trigger = await screen.findByRole('button', { name });
+
+		for (const close of ['취소', 'Escape']) {
+			await fireEvent.click(trigger);
+			const dialog = await screen.findByRole('alertdialog');
+			if (close === '취소') await fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+			else await fireEvent.keyDown(dialog, { key: 'Escape' });
+			await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+			await waitFor(() => expect(document.activeElement, close).toBe(trigger));
+		}
+	});
+
+	it('연결을 끊으면 버튼이 사라지므로 카드 제목으로 초점을 옮긴다', async () => {
+		api.fetchSlidevSource.mockResolvedValueOnce(CONNECTED_CARD).mockResolvedValue(BASE_CARD);
+		api.disconnectSlidevSourceRepo.mockResolvedValue(undefined);
+		render(SlidevSourceCard, { classroomId: 7 });
+		await fireEvent.click(await screen.findByRole('button', { name: '연결 끊기' }));
+		await fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '연결 끊기' }));
+
+		const heading = screen.getByRole('heading', { name: 'Slidev 소스 저장소' });
+		await waitFor(() => expect(document.activeElement).toBe(heading));
+	});
+
+	it('기록의 오류 문구 앞 가운뎃점 양쪽을 띄운다', async () => {
+		api.fetchSlidevSource.mockResolvedValue({
+			...CONNECTED_CARD,
+			runs: [{ ...CONNECTED_CARD.runs[0], status: 'failed', error_kind: 'no_artifact' }]
+		});
+		render(SlidevSourceCard, { classroomId: 7 });
+		const line = await screen.findByText(/오류 산출물 없음/);
+		expect(line.textContent).toContain('차단 1 · 오류 산출물 없음');
 	});
 
 	it('동기화 실패(422/502/409) 시 서버 오류 문구를 표시한다', async () => {
