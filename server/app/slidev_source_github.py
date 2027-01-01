@@ -10,9 +10,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import http.client
 import ipaddress
 import os
+import re
 import socket
 import ssl
 import tempfile
@@ -20,8 +23,9 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from app.publish_github import _FULL_NAME, _OPENER, GitHubClient, PublishError, _items
 from app.publish_jwt import AppKeyError, app_jwt
@@ -34,12 +38,25 @@ SOCKET_SECONDS = 30.0
 CHUNK = 64 * 1024
 _UNGRANTED = ("permissions requested are not granted", "resource not accessible by integration")
 
+_SHA = re.compile(r"[0-9a-f]{40}")
+
 Resolve = Callable[[str], list[str]]
 OpenConnection = Callable[[str, str, int, float], http.client.HTTPConnection]
 
 
 def resolve_host(host: str) -> list[str]:
     return [info[4][0] for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+
+
+@dataclass(frozen=True)
+class Artifact:
+    id: int
+    run_id: int | None
+    commit_sha: str
+
+
+def _int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 class _Pinned(http.client.HTTPSConnection):
@@ -106,7 +123,11 @@ class SourceRepo:
         resolve: Resolve = resolve_host,
         open_connection: OpenConnection = open_pinned,
         monotonic: Callable[[], float] = time.monotonic,
+        repo_id: int | None = None,
+        default_branch: str | None = None,
     ) -> None:
+        self._repo_id = repo_id
+        self._default_branch = default_branch
         self._client = client
         self._token = token
         self.full_name = full_name
@@ -116,6 +137,61 @@ class SourceRepo:
 
     def __repr__(self) -> str:
         return f"SourceRepo({self.full_name!r})"
+
+    def _get(self, path: str) -> dict:
+        reply = self._client._send("GET", f"/repos/{self.full_name}{path}", self._token)
+        if _ungranted(reply.status, reply.message):
+            raise PublishError("actions_permission")
+        return self._client._expect(reply, 200)
+
+    def latest_artifact(self, name: str) -> Artifact | None:
+        """이 저장소의 기본 브랜치에서 만든, 만료되지 않은 가장 새 산출물. 없으면 None.
+
+        산출물 목록에는 포크의 PR 실행이 올린 것도 섞인다. 그런 것은 남의 코드가 만든 파일이라 읽지 않는다(C3).
+        """
+        listed = self._get(f"/actions/artifacts?per_page=100&name={quote(name, safe='')}").get("artifacts")
+        if not isinstance(listed, list):
+            raise PublishError("unknown")
+        found: list[Artifact] = []
+        for item in listed:
+            run = item.get("workflow_run") if isinstance(item, dict) else None
+            if not isinstance(run, dict) or item.get("expired") is not False or item.get("name") != name:
+                continue
+            sha = run.get("head_sha")
+            if (
+                _int(item.get("id"))
+                and run.get("head_repository_id") == self._repo_id
+                and self._default_branch is not None
+                and run.get("head_branch") == self._default_branch
+                and isinstance(sha, str)
+                and _SHA.fullmatch(sha)
+            ):
+                found.append(Artifact(item["id"], run["id"] if _int(run.get("id")) else None, sha))
+        return max(found, key=lambda a: a.id, default=None)
+
+    def file_blobs(self, commit_sha: str) -> dict[str, tuple[str, int]]:
+        """그 커밋의 파일 {경로: (블롭 번호, 크기)}. 다 읽지 못하면 `unknown`이다."""
+        body = self._get(f"/git/trees/{commit_sha}?recursive=1")
+        entries = body.get("tree")
+        if body.get("truncated") or not isinstance(entries, list):
+            raise PublishError("unknown")
+        found: dict[str, tuple[str, int]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("type") != "blob":
+                continue
+            path, sha, size = entry.get("path"), entry.get("sha"), entry.get("size", 0)
+            if isinstance(path, str) and isinstance(sha, str) and _SHA.fullmatch(sha) and _int(size):
+                found[path] = (sha, size)
+        return found
+
+    def blob(self, sha: str) -> bytes:
+        content = self._get(f"/git/blobs/{sha}").get("content")
+        if not isinstance(content, str):
+            raise PublishError("unknown")
+        try:
+            return base64.b64decode(content)
+        except (binascii.Error, ValueError):
+            raise PublishError("unknown") from None
 
     def download_artifact(self, artifact_id: int, directory: Path, *, max_bytes: int) -> Path:
         """산출물 zip을 `directory`의 새 임시 파일로 받아 경로를 돌려준다. 지우는 것은 부른 쪽이 한다."""
@@ -225,5 +301,9 @@ def open_source(client: GitHubClient, installation_id: int, repo_id: int, **opti
         if item.get("id") == repo_id and isinstance(name, str) and _FULL_NAME.fullmatch(name):
             if any(part in (".", "..") for part in name.split("/")):
                 break
-            return SourceRepo(client, token, name, **options)
+            branch = item.get("default_branch")
+            return SourceRepo(
+                client, token, name, repo_id=repo_id,
+                default_branch=branch if isinstance(branch, str) else None, **options,
+            )
     raise PublishError("no_access")

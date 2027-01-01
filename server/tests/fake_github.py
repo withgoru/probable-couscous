@@ -123,6 +123,8 @@ class FakeGitHub:
         self.read_only_repos: set[str] = set()  # 사용자가 읽기만 할 수 있는 저장소 이름
         self.other_installations: list[dict] = []  # 다른 앱의 설치
         self.pages: dict | None = None  # None이면 Pages가 꺼져 있다(404)
+        self.artifacts: list[dict] = []  # Actions 산출물(012)
+        self.artifact_zips: dict[int, bytes] = {}
         self.before_ref_update: list = []  # ref 갱신 직전에 한 번씩 부른다(다른 사람이 먼저 커밋하는 상황)
         self.blob_delay = 0.0
         self.blob_peak = 0
@@ -167,6 +169,22 @@ class FakeGitHub:
             tree_sha = _sha("tree", json.dumps(tree, sort_keys=True))
             self.trees[tree_sha] = tree
             return self._add_commit(message, tree_sha, [self.head] if self.head else [])
+
+    def add_artifact(
+        self, data: bytes, *, name: str = "classroom-decks", branch: str | None = None,
+        head_repo_id: int | None = None, expired: bool = False,
+    ) -> int:
+        """지금 머리 커밋에서 만들어진 Actions 산출물(012)."""
+        number = 1000 + len(self.artifacts)
+        self.artifacts.append({
+            "id": number, "name": name, "size_in_bytes": len(data), "expired": expired,
+            "workflow_run": {
+                "id": number + 5000, "head_sha": self.head, "head_branch": branch or self.branch,
+                "repository_id": self.repo_id, "head_repository_id": head_repo_id or self.repo_id,
+            },
+        })
+        self.artifact_zips[number] = data
+        return number
 
     def inject(
         self, method: str, pattern: str, status: int, body: dict | None = None,
@@ -268,7 +286,7 @@ class FakeGitHub:
                         if inj.times > 0 and inj.method == method and inj.pattern.search(path):
                             inj.times -= 1
                             return self._send(inj.status, inj.body, inj.headers)
-                    status, payload = outer._route(method, path, body, self.headers.get("Authorization", ""))
+                    status, payload, *extra = outer._route(method, path, body, self.headers.get("Authorization", ""))
                     lost = False
                     for entry in outer._lose:
                         if entry[2] > 0 and entry[0] == method and entry[1].search(path):
@@ -279,7 +297,7 @@ class FakeGitHub:
                     self.close_connection = True
                     self.connection.close()
                     return
-                self._send(status, payload)
+                self._send(status, payload, *extra)
 
             def do_GET(self) -> None:
                 self._serve("GET")
@@ -437,9 +455,28 @@ class FakeGitHub:
             self.trees[sha] = base_files
             return 201, {"sha": sha}
 
+        if rest == "/actions/artifacts" and method == "GET":
+            found = [a for a in reversed(self.artifacts) if params.get("name") in (None, a["name"])]
+            return 200, {"total_count": len(found), "artifacts": page(found)}
+
+        m = re.fullmatch(r"/actions/artifacts/(\d+)/zip", rest)
+        if m and method == "GET":
+            if int(m.group(1)) not in self.artifact_zips:
+                return 404, {"message": "Not Found"}
+            location = f"https://results.blob.core.windows.net/artifacts/{m.group(1)}?sig=secret"
+            return 302, {}, {"Location": location}
+
+        m = re.fullmatch(r"/git/blobs/([0-9a-f]+)", rest)
+        if m and method == "GET":
+            raw = self.blobs.get(m.group(1))
+            if raw is None:
+                return 404, {"message": "Not Found"}
+            return 200, {"sha": m.group(1), "encoding": "base64", "content": base64.encodebytes(raw).decode()}
+
         m = re.fullmatch(r"/git/trees/([0-9a-f]+)", rest)
-        if m and method == "GET":  # 트리 읽기(T017): 바로 아래만, `recursive`면 모든 파일
-            files = self.trees.get(m.group(1))
+        if m and method == "GET":  # 트리 읽기(T017): 바로 아래만, `recursive`면 모든 파일. 커밋 번호도 받는다
+            commit = self.commits.get(m.group(1))
+            files = self.trees.get(commit["tree"] if commit else m.group(1))
             if files is None:
                 return 404, {"message": "Not Found"}
             if params.get("recursive"):

@@ -11,6 +11,7 @@ import io
 import json
 import re
 import zipfile
+import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -487,7 +488,7 @@ def inspect_deck_zip(
             )
     except ZipSafetyError as err:
         return DeckInspection(status="blocked_invalid", reason_code=err.reason_code, message=str(err))
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, OSError, RuntimeError, zlib.error):  # 암호화·모르는 압축 방식·깨진 데이터
         return DeckInspection(status="blocked_invalid", reason_code="bad_zip", message=BAD_ZIP)
 
 
@@ -588,5 +589,5 @@ def inspect_artifact_zip(
                 artifact_cache[entry.artifact] = res
 
             return ArtifactInspection(plan=plan, results=results)
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, RuntimeError, zlib.error):  # 암호화·모르는 압축 방식·깨진 데이터
         raise ZipSafetyError("bad_zip", BAD_ZIP) from None

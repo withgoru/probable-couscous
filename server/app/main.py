@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -58,6 +59,7 @@ from app.session_lifecycle import router as session_lifecycle_router
 from app.session_pdfs import router as session_pdfs_router
 from app.sessions import router as sessions_router
 from app.slide_files import router as slide_files_router
+from app.slidev_source import router as slidev_sync_router
 from app.slidev_source_connect import router as slidev_source_router
 from app.ws_admin import router as ws_admin_router
 from app.ws_class import Presence
@@ -184,6 +186,9 @@ def create_app(
     app.state.pdf_store = PdfStore(settings.pdf_root)  # 회차 슬라이드 PDF(006)
     # 006 공개용 GitHub 앱. 설정이 없으면 None이고 수업 기능에는 영향이 없다. 화면 앞에서 기다리는 요청이라 다시 보내지 않는다
     app.state.publish_github = app.state.publish_oauth = app.state.publish_runner = None
+    app.state.slidev_source_options = {}  # 012 산출물 저장소 접속. 시험이 바꿔 끼운다
+    app.state.slidev_sync_busy = set()  # 동기화 중인 강좌(단일 프로세스)
+    app.state.slidev_sync_lock = threading.Lock()
     app.state.publish_grants = {}  # 연결할 때 확인한 저장소(메모리, 10분)
     if settings.publish_configured:
         app.state.publish_github = GitHubClient(
@@ -246,6 +251,7 @@ def create_app(
     app.include_router(publish_run_router)
     app.include_router(publish_records_router)
     app.include_router(slidev_source_router)
+    app.include_router(slidev_sync_router)
     app.include_router(ws_admin_router)
 
     @app.get("/api/health")
