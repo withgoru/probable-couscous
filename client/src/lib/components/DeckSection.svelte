@@ -143,7 +143,7 @@
 			</div>
 		{:else}
 			<p class="text-sm text-muted-foreground">
-				슬라이드 템플릿으로 빌드한 폴더(dist)를 zip으로 묶어 올려 주세요. 슬라이드 없이도 수업을 시작할 수 있습니다.
+				<strong>classroom(수업용 묶음)</strong> zip을 올려 주세요. 일반 Slidev <code>dist</code>와는 다릅니다. 슬라이드 없이도 수업을 시작할 수 있습니다.
 			</p>
 		{/if}
 
@@ -163,6 +163,32 @@
 			{#if uploading}<p class="text-sm" role="status">올리는 중…</p>{/if}
 		</div>
 		{#if problem}<ErrorNotice title={problem} />{/if}
+		<details class="rounded-md border border-border px-3 py-2 text-sm">
+			<summary class="flex min-h-11 cursor-pointer items-center font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+				수업용 묶음(classroom) 빌드·GitHub Actions 연동 안내
+			</summary>
+			<div class="flex min-w-0 flex-col gap-2 pb-2 text-xs text-muted-foreground">
+				<p>
+					<strong>classroom(수업용 묶음)</strong>은 이 도구에서 슬라이드 동기화·발표자 노트 분리를 위해
+					<code>classroom-deck.json</code>과 고정 기준 경로(<code>/__deck__/</code>)를 포함한 전용 zip입니다.
+				</p>
+				<p class="break-words">
+					로컬 빌드(저장소 스크립트 사용): <code class="break-words">cd slides-template &amp;&amp; npm ci &amp;&amp; npm run build:classroom -- ../slides.md --out deck.zip</code>
+				</p>
+				<p>
+					필수 머리말: <code>routerMode: hash</code>, <code>fonts.provider: none</code>, <code>favicon: false</code>
+				</p>
+				<p class="break-words">
+					GitHub Actions 연동: 기본 브랜치에서 <code>upload-artifact</code>의 <code>name=classroom-decks</code>로 루트에
+					<code>deck-&lt;NN-slug&gt;.zip</code>을 올리고, GitHub 앱의 <code>Actions: read</code> 권한을 승인한 뒤
+					설정 탭에서 동기화하세요. 산출물이 100MB를 넘으면 회차별로 나누거나 여기서 직접 zip으로 올리세요.
+				</p>
+				<div>
+					<a href="/courses/{classroomId}/settings" class="btn btn-outline min-h-11">설정 탭에서 저장소 연동하기</a>
+				</div>
+				<p>저장소 연동 여부와 관계없이 위의 직접 zip 업로드는 언제든 사용할 수 있습니다.</p>
+			</div>
+		</details>
 		{#if deck}
 			<button
 				type="button"

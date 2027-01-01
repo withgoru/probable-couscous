@@ -447,3 +447,22 @@ describe('저장 알림 (AC52)', () => {
 			expect(el.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 });
+
+describe('수업용 묶음 빌드·GitHub Actions 연동 안내 (012 AC12, AC14)', () => {
+	it('classroom 뜻, slides-template build:classroom 명령, 필수 머리말, Actions 안내를 제공하고 별도 npm 패키지 안내는 없다', () => {
+		setup(session('scheduled', null));
+		expect(screen.getAllByText(/classroom\(수업용 묶음\)/).length).toBeGreaterThanOrEqual(1);
+		const text = document.body.textContent ?? '';
+		expect(text).toContain('npm run build:classroom');
+		expect(text).toContain('routerMode: hash');
+		expect(text).toContain('fonts.provider: none');
+		expect(text).toContain('favicon: false');
+		expect(text).toContain('classroom-decks');
+		expect(text).toContain('deck-<NN-slug>.zip');
+		expect(text).toContain('Actions: read');
+		expect(text).toContain('100MB');
+		expect(text).not.toContain('npm install -g');
+		expect(text).not.toContain('npx ');
+		expect(input().disabled).toBe(false);
+	});
+});

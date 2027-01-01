@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { goto, invalidate } from '$app/navigation';
+	import { goto, invalidate, replaceState } from '$app/navigation';
 	import { cloneClassroom, type Classroom } from '#lib/api.js';
 	import AbsenceExemptionSettings from '#lib/components/AbsenceExemptionSettings.svelte';
 	import ArchiveDialog from '#lib/components/ArchiveDialog.svelte';
@@ -12,6 +12,7 @@
 	import ClassroomForm from '#lib/components/ClassroomForm.svelte';
 	import ErrorNotice from '#lib/components/ErrorNotice.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import SlidevSourceCard from '#lib/components/SlidevSourceCard.svelte';
 	import type { CourseLayoutData } from '../+layout.js';
 
 	// 009 T017. 설정 탭: 이 강좌에만 적용되는 설정과 보관, 분반 만들기·새 학기로 복제. 값과 동작은 기존 관리 페이지와 같고 새 설정은 없다.
@@ -20,6 +21,11 @@
 	const classroom = $derived(data.classroom);
 	const archived = $derived(classroom?.status === 'archived');
 	const cloneLabel = $derived(archived ? '새 학기로 복제' : '분반 만들기');
+	// 012: GitHub에서 돌아오면 주소에 `?source=`가 붙는다. 카드가 한 번 처리한 뒤 지운다.
+	const returnedSource = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('source');
+	function clearReturnedSource() {
+		if (returnedSource !== null) replaceState(location.pathname, {});
+	}
 
 	let cloning = $state(false);
 	let cloneKey = $state(0);
@@ -84,6 +90,13 @@
 				<ChatWordsSettings classroomId={classroom.id} {archived} />
 				<AssistantSettings classroomId={classroom.id} {archived} />
 			</div>
+			<SlidevSourceCard
+				classroomId={classroom.id}
+				{archived}
+				returned={returnedSource}
+				onReturnedHandled={clearReturnedSource}
+				onSynced={() => invalidate('app:sessions')}
+			/>
 		{/key}
 
 		{#if made}
