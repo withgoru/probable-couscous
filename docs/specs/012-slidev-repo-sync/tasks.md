@@ -51,7 +51,7 @@ updated: 2026-12-28
 
 ### GitHub 다운스코핑 · SSRF 방어 (묶음 2)
 
-- [ ] **T004. 단일 콜백 `purpose` 구분과 소스 저장소 연결 API**
+- [x] **T004. 단일 콜백 `purpose` 구분과 소스 저장소 연결 API**
   - 대응 AC: AC1, AC2, AC4
   - 의존: T001, T002
   - 먼저 쓸 테스트: `test_slidev_source_link.py`
@@ -63,7 +63,7 @@ updated: 2026-12-28
   - 완료 기준: `GET …/slidev-source`, install, repos, link(POST/DELETE) 통과.
   - 관련 원칙: C5, C6, C8
 
-- [ ] **T005. SSRF 방어 및 2중 zip 스트리밍 다운로드 (`slidev_source_github.py`)**
+- [x] **T005. SSRF 방어 및 2중 zip 스트리밍 다운로드 (`slidev_source_github.py`)**
   - 대응 AC: AC2, AC5, AC15
   - 의존: T004
   - 먼저 쓸 테스트: `test_slidev_source_ssrf.py` (`@pytest.mark.constitution`)

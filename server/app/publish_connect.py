@@ -10,6 +10,7 @@ from __future__ import annotations
 import hmac
 import re
 import sqlite3
+from dataclasses import dataclass
 from typing import Annotated
 from urllib.parse import quote
 
@@ -45,6 +46,25 @@ STATE_PATH = "/api/publish/github"
 SETUP_COOKIE = "publish_setup"
 SETUP_PATH = "/api/classrooms"
 
+
+
+@dataclass(frozen=True)
+class Flow:
+    """단일 콜백을 함께 쓰는 연결 흐름(012 T004). state 쿠키의 `flow`가 어느 것인지 담는다."""
+
+    name: str
+    action: Action
+    back: str  # 돌아갈 화면. `{}`에 강좌 번호
+    cookie: str  # 저장소 고르기 쿠키
+    purpose: str  # 그 쿠키의 서명 용도
+
+
+PUBLISH = Flow("publish", Action.PUBLISH_RUN, "/courses/{}/publish?publish=", SETUP_COOKIE, "setup")
+SOURCE = Flow(
+    "slidev_source", Action.SLIDEV_SYNC_RUN, "/courses/{}/settings?source=", "slidev_source_setup", "source_setup"
+)
+FLOWS = {flow.name: flow for flow in (PUBLISH, SOURCE)}
+
 Db = Annotated[sqlite3.Connection, Depends(get_db)]
 ReadGuard = Annotated[Granted, Depends(guard(Action.PUBLISH_READ, load_classroom))]
 RunGuard = Annotated[Granted, Depends(guard(Action.PUBLISH_RUN, load_classroom))]
@@ -76,11 +96,13 @@ def _redirect_uri(request: Request) -> str:
     return request.app.state.settings.base_url.rstrip("/") + STATE_PATH + "/setup"
 
 
-def _to_github(request: Request, classroom_id: int, professor: int, *, installing: bool) -> RedirectResponse:
+def _to_github(
+    request: Request, classroom_id: int, professor: int, *, installing: bool, flow: Flow = PUBLISH
+) -> RedirectResponse:
     _, oauth = _configured(request)
     state = new_token()
     cookie = sign(
-        {"state": state, "classroom": classroom_id, "professor": professor, "installing": installing},
+        {"state": state, "classroom": classroom_id, "professor": professor, "installing": installing, "flow": flow.name},
         purpose="state",
         **_signing(request),
     )
@@ -121,9 +143,10 @@ def setup(
     ):
         return back("/courses?publish=expired")
     classroom_id = started["classroom"]
-    card = f"/courses/{classroom_id}/publish?publish="
+    flow = FLOWS[started.get("flow", PUBLISH.name)]
+    card = flow.back.format(classroom_id)
     classroom = load_classroom(classroom_id, db)
-    if classroom is None or not decide(granted.actor, Action.PUBLISH_RUN, classroom):
+    if classroom is None or not decide(granted.actor, flow.action, classroom):
         return back(card + "refused")
     if error:
         return back(card + ("cancelled" if error == "access_denied" else "github"))
@@ -138,7 +161,7 @@ def setup(
         found = {repo: i for repo, i in found.items() if i == installation_id}
     if not found:
         if installation_id is None and not started["installing"]:
-            return _to_github(request, classroom_id, granted.actor.github_id, installing=True)
+            return _to_github(request, classroom_id, granted.actor.github_id, installing=True, flow=flow)
         return back(card + "not_installed")
     response = back(card + "choose")
     now = request.app.state.clock.now().timestamp()
@@ -149,16 +172,16 @@ def setup(
     grants[grant] = (now + COOKIE_SECONDS, found)
     cookie = sign(
         {"classroom": classroom_id, "professor": granted.actor.github_id, "grant": grant},
-        purpose="setup",
+        purpose=flow.purpose,
         **_signing(request),
     )
-    _set_cookie(request, response, SETUP_COOKIE, cookie, SETUP_PATH)
+    _set_cookie(request, response, flow.cookie, cookie, SETUP_PATH)
     return response
 
 
-def _allowed(request: Request, granted: Granted) -> dict[int, int]:
+def _allowed(request: Request, granted: Granted, flow: Flow = PUBLISH) -> dict[int, int]:
     """방금 인증에서 확인한, 이 교수가 쓸 수 있는 저장소 `{저장소 번호: 설치 번호}`. 메모리에만 10분 둔다."""
-    data = unsign(request.cookies.get(SETUP_COOKIE), purpose="setup", **_signing(request))
+    data = unsign(request.cookies.get(flow.cookie), purpose=flow.purpose, **_signing(request))
     if data is None or data["classroom"] != granted.resource.id or data["professor"] != granted.actor.github_id:
         raise HTTPException(status_code=409, detail=EXPIRED)
     entry = request.app.state.publish_grants.get(data["grant"])
