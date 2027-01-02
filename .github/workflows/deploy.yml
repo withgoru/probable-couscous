@@ -1,0 +1,68 @@
+# Fly.io 배포. 손으로 실행할 때만 돈다(C18: 수업 시간에는 배포하지 않는다). push나 PR 트리거를 넣지 않는다.
+# 되돌리려면 이전 vYYYY.MM.DD-N 태그로 다시 실행한다.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "배포할 태그(vYYYY.MM.DD-N) 또는 main의 커밋 SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# 배포는 한 번에 하나. 진행 중인 배포는 끊지 않는다
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    # 저장소 설정 Environments > production 의 'Deployment branches and tags'에서 허용 ref를 제한해야
+    # 다른 브랜치의 워크플로로 실행하는 것이 막힌다(이 줄만으로는 제한되지 않는다)
+    environment: production
+    timeout-minutes: 30
+    steps:
+      # ci.yml과 같은 버전 태그. 첫 실제 배포 전에 커밋 해시로 고정한다(C17)
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 배포할 ref 확인
+        env:
+          REF: ${{ inputs.ref }} # 셸에 직접 끼워 넣지 않는다
+        run: |
+          if [[ "$REF" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+$ ]]; then
+            target="refs/tags/$REF"
+          elif [[ "$REF" =~ ^[0-9a-f]{7,40}$ ]]; then
+            target="$REF"
+          else
+            echo "::error::ref는 vYYYY.MM.DD-N 태그나 커밋 SHA(7~40자리 16진수)여야 합니다."
+            exit 1
+          fi
+          if ! sha=$(git rev-parse --verify --quiet "${target}^{commit}"); then
+            echo "::error::저장소에 없는 태그 또는 커밋입니다. 태그를 push했는지 확인하세요."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::main에 들어간 커밋만 배포할 수 있습니다(C18)."
+            exit 1
+          fi
+          git checkout --detach "$sha"
+          echo "배포 대상: $REF ($sha)"
+
+      # 액션은 커밋 해시로 고정한다(C17). superfly/flyctl-actions 1.6
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+        with:
+          version: "0.5.46"
+
+      # --ha=false: 머신을 하나만 둔다(SQLite, 메모리의 방 상태)
+      - name: 배포
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --strategy immediate --remote-only --ha=false

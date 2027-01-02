@@ -1,0 +1,47 @@
+# Fly.io 설정. 배포는 GitHub Actions `Deploy`를 손으로 실행한다(C18). 비밀값은 `fly secrets set`으로만 넣는다(C17).
+
+app = "probable-couscous"
+primary_region = "nrt" # 도쿄. 서울에서 가장 가까운 Fly 리전
+kill_signal = "SIGTERM"
+kill_timeout = "30s" # uvicorn의 --timeout-graceful-shutdown(20초)보다 길게
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DATABASE_PATH = "/data/classroom.db"
+  DATA_DIR = "/data"
+  CLIENT_DIST = "/app/client_dist"
+
+# SQLite와 슬라이드·PDF 파일. 볼륨 하나에 머신 하나만 붙는다
+[[mounts]]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # 수업 연결(WebSocket)과 메모리의 방 상태가 끊기지 않게 항상 한 대를 켜 둔다
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  # 학생 한 명이 WebSocket 하나를 수업 내내 잡는다. 방 200명에 여유를 둔다(머신이 하나라 넘치면 갈 곳이 없다)
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 800
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "30s" # 시작할 때 DB 마이그레이션을 적용한다
+
+# 200명 수업 + PDF 작업 프로세스(pypdf, RLIMIT_AS 1GiB)를 고려한 시작값.
+# PDF 작업 하나가 상한까지 써도 서버에 약 1GB가 남도록 2GB로 둔다. CPU는 첫 접속이 몰릴 때를 위해 2개.
+# 이 사양에서 200명 부하는 아직 측정하지 않았다. 수업 전에 확인하고 모자라면 performance 등급으로 올린다.
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"
