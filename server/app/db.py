@@ -8,8 +8,9 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from starlette.requests import HTTPConnection
@@ -158,10 +159,80 @@ def migrate(conn: sqlite3.Connection, directory: str | Path, clock: Clock) -> li
     return done
 
 
-def get_db(request: HTTPConnection) -> Iterator[sqlite3.Connection]:
-    """요청(WebSocket 연결 포함)마다 연결을 하나 열고 끝나면 닫는다. 같은 요청 안에서는 같은 연결을 쓴다."""
-    conn = connect(request.app.state.settings.database_path)
+class ConnectionPool:
+    """DB 파일 하나의 연결을 다시 쓴다. 새 연결은 첫 질의에 스키마를 모두 읽어, 요청이 몰리면 느려진다(#518).
+
+    한 연결은 한 번에 한 곳만 빌린다. 쉬는 연결은 `max_idle`개(스레드풀 크기)까지만 두고, 넘치면 닫는다.
+    빌리는 수는 막지 않는다(WebSocket은 연결이 끊길 때까지 하나를 쓴다).
+    """
+
+    def __init__(self, path: str | Path, max_idle: int = 40) -> None:
+        self.path = Path(path)
+        self.in_use = 0
+        self._max_idle = max_idle
+        self._idle: list[sqlite3.Connection] = []
+        self._generation = 0  # `close()`마다 늘어난다. 그 전에 빌려 간 연결은 돌려받을 때 닫는다
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            conn = self._idle.pop() if self._idle else None
+            generation = self._generation
+        if conn is None:
+            conn = connect(self.path)
+        with self._lock:
+            self.in_use += 1
+        try:
+            yield conn
+        finally:
+            self._give_back(conn, generation)
+
+    def _give_back(self, conn: sqlite3.Connection, generation: int) -> None:
+        keep = False
+        try:
+            if conn.in_transaction:  # 끝내지 않은 트랜잭션이 다음 요청에 넘어가지 않게 한다(C13)
+                conn.rollback()
+            keep = True
+        except sqlite3.Error:
+            keep = False  # 닫혔거나 망가진 연결은 버린다. 여기서 던지면 처리 중이던 원래 예외가 가려진다
+        finally:
+            with self._lock:
+                self.in_use -= 1
+                keep = keep and generation == self._generation and len(self._idle) < self._max_idle
+                if keep:
+                    self._idle.append(conn)
+            if not keep:
+                with suppress(sqlite3.Error):
+                    conn.close()
+
+    def close(self) -> None:
+        """쉬는 연결을 모두 닫는다(서버 종료). 그 뒤에 빌리면 새로 연다."""
+        with self._lock:
+            idle, self._idle = self._idle, []
+            self._generation += 1
+        for conn in idle:
+            conn.close()
+
+
+@contextmanager
+def borrow(request: HTTPConnection) -> Iterator[sqlite3.Connection]:
+    """앱의 풀에서 연결을 빌려 블록이 끝나면 돌려준다. 풀이 없거나 다른 DB 파일이면 열고 닫는다."""
+    state = request.app.state
+    path = state.settings.database_path
+    pool: ConnectionPool | None = getattr(state, "db_pool", None)
+    if pool is not None and pool.path == Path(path):
+        with pool.connection() as conn:
+            yield conn
+        return
+    conn = connect(path)
     try:
         yield conn
     finally:
         conn.close()
+
+
+def get_db(request: HTTPConnection) -> Iterator[sqlite3.Connection]:
+    """요청(WebSocket 연결 포함)마다 연결을 하나 빌려주고 끝나면 돌려받는다. 같은 요청 안에서는 같은 연결을 쓴다."""
+    with borrow(request) as conn:
+        yield conn

@@ -532,7 +532,10 @@ async def run_approval(base: str, setup: dict, prof: httpx2.Client, per_student:
             return await enter(base, setup["token"], email)
 
     entered = await asyncio.gather(*(guarded(e) for e in setup["emails"]))
-    limits = httpx2.Limits(max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS)
+    # 쉬는 연결은 서버(uvicorn keep-alive 5초)보다 먼저 버린다. 같으면 서버가 닫는 순간에 다시 써서 ReadError가 난다
+    limits = httpx2.Limits(
+        max_connections=BROWSER_CONNECTIONS, max_keepalive_connections=BROWSER_CONNECTIONS, keepalive_expiry=4
+    )
     students = [
         httpx2.AsyncClient(base_url=base, headers={"Origin": base}, timeout=120, limits=limits, cookies=e.cookies)
         for e in entered

@@ -122,6 +122,7 @@ def test_listing_cost_does_not_grow_with_the_number_of_sessions(world, monkeypat
             return conn
 
         monkeypatch.setattr(db_module, "connect", tracing)
+        world.app.state.db_pool.close()  # 쉬는 연결을 비워 다음 요청이 추적하는 연결을 새로 열게 한다(#518)
         try:
             assert prof.get(f"/api/classrooms/{cid}/sessions").status_code == 200
         finally:
@@ -129,6 +130,7 @@ def test_listing_cost_does_not_grow_with_the_number_of_sessions(world, monkeypat
         return len(statements)
 
     few = count_statements()
+    assert few > 0
     for n in range(1, 40):
         sid = create(prof, cid, str(n))
         add_pdf(world, cid, sid)

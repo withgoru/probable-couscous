@@ -14,16 +14,17 @@
 
 import re
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from app.authz import Action, ClassroomRef, Granted, classroom_ref
+from app.authz import Action, ClassroomRef, classroom_ref
 from app.class_access import NOT_FOUND as NO_SUCH_DECK
 from app.class_access import guard_class
-from app.db import get_db
+from app.db import borrow
 from app.deck_store import META_NAME, DeckStore
 
 router = APIRouter()
@@ -35,10 +36,8 @@ LONG_CACHE = "private, max-age=31536000, immutable"
 NO_CACHE = "private, no-cache"
 SECURITY = {"Content-Security-Policy": "frame-ancestors 'self'", "X-Content-Type-Options": "nosniff"}
 
-Db = Annotated[sqlite3.Connection, Depends(get_db)]
 
-
-def load_deck_classroom(deck_id: int, db: Db) -> ClassroomRef | None:
+def load_deck_classroom(deck_id: int, db: sqlite3.Connection) -> ClassroomRef | None:
     """살아 있는 묶음이 속한 강좌. 지웠거나 없으면 None(→ 404)."""
     row = db.execute(
         "SELECT c.id, c.owner_github_id, c.status, c.deleted_at FROM decks d JOIN classrooms c ON c.id = d.classroom_id "
@@ -46,9 +45,6 @@ def load_deck_classroom(deck_id: int, db: Db) -> ClassroomRef | None:
         (deck_id,),
     ).fetchone()
     return None if row is None else classroom_ref(row)
-
-
-ViewGuard = Annotated[Granted, Depends(guard_class(Action.CLASS_VIEW, load_deck_classroom))]
 
 
 def _student_access(db: sqlite3.Connection, deck_id: int) -> str | None:
@@ -67,6 +63,32 @@ def _student_access(db: sqlite3.Connection, deck_id: int) -> str | None:
     return "live" if row["status"] == "live" else None
 
 
+@dataclass(frozen=True)
+class DeckAccess:
+    classroom_id: int
+    professor: bool  # 교수와 프로젝터(교수 로그인)만 늘 받는다
+    student: str | None  # 학생이 받을 수 있는 까닭(`_student_access`)
+
+
+_check_view = guard_class(Action.CLASS_VIEW, load_deck_classroom)
+
+
+def deck_access(deck_id: int, request: Request) -> DeckAccess:
+    """권한 가드(C8). 판정은 `guard_class` 그대로이고, DB 연결을 빌려 확인한 뒤 바로 돌려준다(#518).
+    `get_db` 의존성으로 받으면 파일을 다 보낼 때까지 연결을 붙잡아, 몰릴 때 연결이 요청 수만큼 늘어난다."""
+    with borrow(request) as db:
+        granted = _check_view(request, db, load_deck_classroom(deck_id, db))
+        professor = granted.actor.kind == "professor"
+        student = None if professor else _student_access(db, deck_id)
+    return DeckAccess(granted.resource.id, professor, student)
+
+
+# 라우트 전수 점검(`authz.routes_without_authz`)이 알아보는 표식
+deck_access.__authz_guard__ = True  # type: ignore[attr-defined]
+deck_access.__authz_action__ = Action.CLASS_VIEW  # type: ignore[attr-defined]
+ViewGuard = Annotated[DeckAccess, Depends(deck_access)]
+
+
 def _safe_target(folder: Path, relative: str) -> Path | None:
     parts = PurePosixPath(relative).parts
     if any(part in ("..", ".") or "\\" in part for part in parts):
@@ -81,11 +103,9 @@ def _safe_target(folder: Path, relative: str) -> Path | None:
 
 
 @router.get("/decks/{deck_id}/{path:path}")
-def deck_file(deck_id: int, path: str, granted: ViewGuard, request: Request, db: Db):
+def deck_file(deck_id: int, path: str, granted: ViewGuard, request: Request):
     store: DeckStore = request.app.state.deck_store
-    classroom_id = granted.resource.id
-    professor = granted.actor.kind == "professor"  # 교수와 프로젝터(교수 로그인)만 늘 받는다
-    access = None if professor else _student_access(db, deck_id)
+    classroom_id, professor, access = granted.classroom_id, granted.professor, granted.student
     if not professor and access is None:
         # 없거나 지운 묶음과 같은 응답. 이어서 하거나 공개한 뒤에 막힌 응답이 남지 않게 저장하지 않는다
         raise HTTPException(status_code=404, detail=NO_SUCH_DECK, headers={"Cache-Control": "no-store"})
