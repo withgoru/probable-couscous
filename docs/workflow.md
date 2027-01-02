@@ -124,10 +124,11 @@ CI와 규칙 파일은 저장소에 들어 있지만, **아래 설정은 GitHub 
 4. **라벨과 마일스톤**: 라벨은 [Sane GitHub Labels](https://medium.com/@dave_lunny/sane-github-labels-c5d2e6004b63) 체계(`Status:`, `Type:`, `Priority:` 접두어, 20개), 마일스톤 `M1`, `M2`, `M3`.
 5. **GitHub CLI**: Claude Code가 PR을 열려면 `gh auth login`이 필요합니다. 없으면 Claude Code가 PR 제목과 본문만 출력합니다.
 
-## 배포 (미결정)
+## 배포
 
-GitHub Flow는 "main은 배포 가능"을 전제로 합니다. 이 프로젝트는 수업 중에 서비스가 바뀌면 안 되므로 아래를 제안합니다. 확정은 plan이나 별도 결정으로 합니다.
+GitHub Flow는 "main은 배포 가능"을 전제로 합니다. 이 프로젝트는 수업 중에 서비스가 바뀌면 안 되므로 머지와 배포를 분리합니다.
 
-- 배포는 머지와 분리합니다. 태그(`v2026.11.17-1` 형식)를 만들고 **수동 실행**으로 배포합니다.
-- **수업 시간에는 배포하지 않습니다**(constitution C18). 되돌리기는 이전 태그로 다시 배포합니다.
-- 배포 대상(개인 서버, 클라우드 등)과 방법은 아직 정하지 않았습니다.
+- 배포 대상은 **Fly.io**(`nrt` 리전 단일 머신 + 영구 Volume `/data`, 커스텀 도메인 자동 HTTPS)입니다.
+- `vYYYY.MM.DD-N` 태그를 push한 뒤 GitHub Actions **`Deploy`**(`workflow_dispatch`)를 **수동 실행**해 배포합니다.
+- **수업 시간에는 배포하지 않습니다**(constitution C18). 되돌리기는 이전 `vYYYY.MM.DD-N` 태그로 다시 배포합니다.
+- 최초 설정, 시크릿, 백업·복구, 수업 전 점검 절차는 [docs/deploy.md](deploy.md)에 정리되어 있습니다.

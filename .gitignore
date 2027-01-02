@@ -37,6 +37,8 @@ htmlcov/
 *.sqlite-shm
 *.sqlite-wal
 server/data/
+# 백업 묶음 (학생 개인정보가 포함될 수 있으므로 커밋 금지, C11)
+backups/
 
 # --- Node (client/: SvelteKit, Tailwind, Vitest, Playwright; Slidev builds) ---
 node_modules/
